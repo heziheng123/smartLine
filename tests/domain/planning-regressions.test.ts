@@ -13,6 +13,9 @@ import type { Task } from '../../src/types/index.ts';
 import { isValidCalendarDate, makeLocalDayjs } from '../../src/utils/dateSafe.ts';
 import { analyzeProjectTaskCompletion } from '../../src/domain/projectTaskCompletion.ts';
 import { planProjectTaskEffects } from '../../src/domain/projectTaskEffects.ts';
+import { planAutoSchedule } from '../../src/components/dailySchedule/autoSchedule.ts';
+import { preciseMinutesInSlot } from '../../src/components/dailySchedule/conversion.ts';
+import { DEFAULT_TIME_SLOT_CONFIGS, type TimeBlock, type TimeSlot } from '../../src/components/dailySchedule/types.ts';
 
 const task = (id: string, date: string, patch: Record<string, unknown> = {}): Task => ({
   id,
@@ -78,6 +81,36 @@ test('review generation enforces the configured gap within the same batch', () =
   assert.deepEqual(result.tasks.map((item) => item.dueDate), ['2026-01-02', '2026-01-05']);
   assert.equal(new Set(result.tasks.map((item) => item.createdAt)).size, 1);
   assert.match(result.tasks[0].createdAt ?? '', /^\d{4}-\d{2}-\d{2}T/);
+});
+
+test('review generation identifies rounds for which the entire spreading window is full', () => {
+  const result = generateTasks(
+    { topicName: '新主题', startDate: '2026-01-01', intervals: [1], complexity: 'normal' },
+    [review('full-1', '主题一', '2026-01-02', 1), review('full-2', '主题二', '2026-01-03', 1)],
+    { ...DEFAULT_EBB_SETTINGS, dailyTaskLimit: 1, maxSpreadDays: 1 },
+  );
+  assert.equal(result.tasks[0].dueDate, '2026-01-02');
+  assert.deepEqual(result.overflowTaskIds, [result.tasks[0].id]);
+});
+
+test('automatic scheduling repacks tasks of the same urgency and prioritizes overdue work', () => {
+  const capacities = new Map<TimeSlot, number>([['morning', 75], ['afternoon', 75], ['evening', 15]]);
+  const candidates = [30, 30, 45, 45].map((duration) => ({ duration, urgency: 'due' as const }));
+  const filled = planAutoSchedule(candidates, capacities);
+  assert.deepEqual(filled.overflow, []);
+  assert.deepEqual(filled.assignments.map(({ slot }) => slot), ['morning', 'afternoon', 'morning', 'afternoon']);
+  const overdue = { duration: 75, urgency: 'overdue' as const };
+  const ranked = planAutoSchedule([...candidates, overdue], capacities);
+  assert.equal(ranked.assignments.find(({ item }) => item === overdue)?.slot, 'morning');
+});
+
+test('precise blocks reserve only the union of occupied minutes within each slot', () => {
+  const block = (id: string, startTime: string, endTime: string, event?: TimeBlock['event']): TimeBlock => ({
+    id, sourceId: id, name: id, source: 'free', startTime, endTime, event,
+  });
+  const blocks = [block('legacy', '10:00', '13:00'), block('exam', '11:00', '12:30', {})];
+  assert.equal(preciseMinutesInSlot(blocks, DEFAULT_TIME_SLOT_CONFIGS[0]), 120);
+  assert.equal(preciseMinutesInSlot(blocks, DEFAULT_TIME_SLOT_CONFIGS[1]), 60);
 });
 
 test('legacy review creation time is restored deterministically from generated ids', () => {

@@ -117,6 +117,22 @@ const documentKey = (id: string) => DOCUMENT_PREFIX + id;
 const syncKey = (id: string) => SYNC_PREFIX + id;
 const emergencyKey = (id: string) => EMERGENCY_PREFIX + id;
 
+function clearSupersededEmergency(document: MindMapDocument): void {
+  try {
+    const key = emergencyKey(document.id);
+    const raw = localStorage.getItem(key);
+    if (!raw) return;
+    const previous = JSON.parse(raw) as Partial<MindMapDocument> | null;
+    if (previous?.id !== document.id) return;
+    const superseded = typeof previous.updatedAt === 'number' && previous.updatedAt < document.updatedAt;
+    if ((superseded || raw === JSON.stringify(document)) && localStorage.getItem(key) === raw) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // A storage restriction or invalid emergency entry cannot invalidate the durable write.
+  }
+}
+
 export class MindMapRepository {
   private storage: Storage | null = null;
   private assetStorage: Storage | null = null;
@@ -186,18 +202,28 @@ export class MindMapRepository {
   }
 
   async loadDocument(id: string): Promise<MindMapDocument | null> {
+    let recovered: MindMapDocument | null = null;
     try {
       const emergency = localStorage.getItem(emergencyKey(id));
       if (emergency) {
-        const recovered = normalizeMindMapDocument(JSON.parse(emergency));
-        if (recovered?.id === id) return this.migrateInlineImages(recovered);
+        const candidate = normalizeMindMapDocument(JSON.parse(emergency));
+        if (candidate?.id === id) recovered = candidate;
       }
     } catch {
       // IndexedDB remains the source of truth if the emergency journal is invalid.
     }
-    const raw = await this.getStorage().getItem<unknown>(documentKey(id));
+    let raw: unknown;
+    try {
+      raw = await this.getStorage().getItem<unknown>(documentKey(id));
+    } catch (error) {
+      if (!recovered) throw error;
+      return this.migrateInlineImages(recovered);
+    }
     const document = normalizeMindMapDocument(raw);
-    return document?.id === id ? this.migrateInlineImages(document) : null;
+    if (document?.id !== id) return recovered ? this.migrateInlineImages(recovered) : null;
+    if (recovered && recovered.updatedAt >= document.updatedAt) return this.migrateInlineImages(recovered);
+    if (recovered) clearSupersededEmergency(document);
+    return this.migrateInlineImages(document);
   }
 
   schedule(document: MindMapDocument, index: MindMapIndex, callbacks: SaveCallbacks = {}) {
@@ -220,7 +246,7 @@ export class MindMapRepository {
         await this.getStorage().setItem(documentKey(pending.document.id), pending.document);
         await this.getStorage().setItem(INDEX_KEY, pending.index);
         await this.syncDocumentAssetReferences(pending.document);
-        localStorage.removeItem(emergencyKey(pending.document.id));
+        clearSupersededEmergency(pending.document);
         pending.onSaved?.();
       } catch (error) {
         pending.onError?.(error);
@@ -238,7 +264,7 @@ export class MindMapRepository {
       await this.getStorage().setItem(documentKey(document.id), document);
       await this.getStorage().setItem(INDEX_KEY, index);
       await this.syncDocumentAssetReferences(document);
-      localStorage.removeItem(emergencyKey(document.id));
+      clearSupersededEmergency(document);
     });
   }
 
@@ -247,6 +273,7 @@ export class MindMapRepository {
       await this.getStorage().setItem(documentKey(document.id), document);
       await this.getStorage().setItem(INDEX_KEY, index);
       await this.syncDocumentAssetReferences(document);
+      clearSupersededEmergency(document);
     });
   }
 

@@ -37,6 +37,25 @@ export function durationMinutes(start: string, end: string): number {
   return timeToMinutes(end) - timeToMinutes(start);
 }
 
+/** Count occupied minutes once even if precise blocks overlap after a sync merge. */
+export function fixedEventMinutesInSlot(blocks: TimeBlock[], slot: TimeSlotConfig): number {
+  return preciseMinutesInSlot(blocks.filter((block) => block.source === 'free' && block.event), slot);
+}
+
+export function preciseMinutesInSlot(blocks: TimeBlock[], slot: TimeSlotConfig): number {
+  const intervals = blocks.map((block) => ({
+    start: Math.max(timeToMinutes(block.startTime), slot.startHour * 60),
+    end: Math.min(timeToMinutes(block.endTime), slot.endHour * 60),
+  })).filter(({ start, end }) => start < end).sort((a, b) => a.start - b.start);
+  let used = 0;
+  let coveredUntil = slot.startHour * 60;
+  for (const { start, end } of intervals) {
+    used += Math.max(0, end - Math.max(start, coveredUntil));
+    coveredUntil = Math.max(coveredUntil, end);
+  }
+  return used;
+}
+
 /** 画布参数 */
 export const GRID_CONFIG = {
   /** 显示起始小时 */
@@ -253,17 +272,18 @@ export function convertBlocksToItems(
   );
 
   const items: ScheduledItem[] = [];
+  const counts = new Map<TimeSlot, number>();
 
   for (const block of sorted) {
     const startMin = timeToMinutes(block.startTime);
-    // 根据开始分钟确定时段
-    let slot: TimeSlot = 'morning';
-    for (const cfg of configs) {
-      if (startMin >= cfg.startHour * 60 && startMin < cfg.endHour * 60) {
-        slot = cfg.slot;
-        break;
-      }
-    }
+    const endMin = timeToMinutes(block.endTime);
+    const config = configs.find((cfg) => startMin >= cfg.startHour * 60 && startMin < cfg.endHour * 60)
+      ?? configs.find((cfg) => startMin < cfg.endHour * 60 && endMin > cfg.startHour * 60)
+      ?? configs.find((cfg) => startMin < cfg.startHour * 60)
+      ?? configs.at(-1);
+    const slot = config?.slot ?? 'morning';
+    const order = counts.get(slot) ?? 0;
+    counts.set(slot, order + 1);
 
     items.push({
       id: block.id,
@@ -271,10 +291,12 @@ export function convertBlocksToItems(
       name: block.name,
       source: block.source,
       timeSlot: slot,
-      order: items.filter((i) => i.timeSlot === slot).length,
+      order,
       completed: block.completed,
       completedDate: block.completedDate,
       color: block.color,
+      categoryColor: block.categoryColor,
+      duration: endMin - startMin,
       detail: block.detail,
     });
   }

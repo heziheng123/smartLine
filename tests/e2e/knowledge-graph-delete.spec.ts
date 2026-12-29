@@ -166,18 +166,22 @@ test('deleting a leaf removes only that section', async ({ page }) => {
 
 test('one delete traverses an arbitrary-depth chain even when store order is reversed', async ({ page }) => {
   await page.goto('/');
-  const result = await page.evaluate(async () => {
+  await page.getByTitle('知识大盘').click();
+  await expect(page.getByLabel('知识大盘视图')).toBeVisible();
+  const rootId = await page.evaluate(async () => {
     const { useGraphStore } = await import('/src/testing/workspaceStoreAccess.ts');
     const { parseGraphOutline } = await import('/src/graph/outlineImport.ts');
-    const { inspectGraphNodes } = await import('/src/graph/integrity.ts');
-    await useGraphStore.getState().hydrateStore();
-    const store = useGraphStore.getState();
-    const imported = store.addNodes(parseGraphOutline('# A\n## B\n### C\n#### D\n##### E'));
-    useGraphStore.setState({ nodes: [...imported].reverse() });
-    const before = inspectGraphNodes(useGraphStore.getState().nodes, imported[0].id);
-    useGraphStore.getState().deleteNode(imported[0].id);
-    return { before, remaining: useGraphStore.getState().nodes.length };
+    return useGraphStore.getState().addNodes(parseGraphOutline('# A\n## B\n### C\n#### D\n##### E'))[0].id;
   });
+  await expect.poll(async () => (await persistedNodes(page)).length).toBe(5);
+  const result = await page.evaluate(async (id) => {
+    const { useGraphStore } = await import('/src/testing/workspaceStoreAccess.ts');
+    const { inspectGraphNodes } = await import('/src/graph/integrity.ts');
+    useGraphStore.setState(({ nodes }) => ({ nodes: [...nodes].reverse() }));
+    const before = inspectGraphNodes(useGraphStore.getState().nodes, id);
+    useGraphStore.getState().deleteNode(id);
+    return { before, remaining: useGraphStore.getState().nodes.length };
+  }, rootId);
   expect(result.before).toMatchObject({ totalNodes: 5, directChildren: 1, reachableNodes: 5,
     missingParentNodes: 0, unreachableNodes: 0 });
   expect(result.remaining).toBe(0);

@@ -17,6 +17,7 @@ import { projectPlanningAdapter, projectReferenceSnapshot, useProjectPlanningSna
 import { addDays, diffDays, todayStr } from '@/utils/dateSafe';
 import {
   MIND_MAP_SCHEMA_VERSION,
+  MIND_MAP_NOTE_MAX_LENGTH,
   createMindMapGroup,
   createMindMapNode,
   createMindMapSection,
@@ -88,6 +89,7 @@ import { renderMindMapWebGl } from './webglRenderer';
 import { MindMapOutline } from './MindMapOutline';
 import { MindMapConfirmDialog, type MindMapConfirmDialogState } from './ConfirmDialog';
 import { MindMapMultiSelectionPanel } from './MindMapMultiSelectionPanel';
+import { NodeDocumentEditor } from './NodeDocumentEditor';
 import { mindMapSummaryConnector, traceMindMapBoundary } from './semanticGeometry';
 import { moveMindMapOutlineNode, setMindMapOutlineCollapsed, type OutlineDropPosition } from './treeInteractions';
 import { buildMindMapTimelineLayer, DEFAULT_TIMELINE_VISIBILITY, timelineTemporalState, TIMELINE_SUMMARY_SCALE, timelineDetailScale, type TimelineFocus, type TimelineVisibility } from './timelineLayer';
@@ -884,6 +886,20 @@ export default function MindMapCanvas({
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [camera, setCameraState] = useState(document.viewport);
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
+  const [documentTab, setDocumentTab] = useState<'document' | 'properties'>('properties');
+  const [documentExpanded, setDocumentExpanded] = useState(false);
+  const [documentWidth, setDocumentWidth] = useState(() => {
+    const saved = Number(window.localStorage.getItem('mind-map-document-width'));
+    return saved >= 400 && saved <= 680 ? saved : 460;
+  });
+  const documentPanelRef = useRef<HTMLElement>(null);
+  const documentResize = useRef<{ x: number; width: number; next: number } | null>(null);
+  useEffect(() => { window.localStorage.setItem('mind-map-document-width', String(documentWidth)); }, [documentWidth]);
+  useEffect(() => {
+    const workspace = surfaceRef.current?.parentElement;
+    workspace?.style.setProperty('--document-width', `${documentWidth}px`);
+    return () => { workspace?.style.removeProperty('--document-width'); };
+  }, [documentWidth]);
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<string[]>([]);
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
   const [selectedProjectReferenceId, setSelectedProjectReferenceId] = useState<string | null>(null);
@@ -908,6 +924,7 @@ export default function MindMapCanvas({
   const [commandOpen, setCommandOpen] = useState(false);
   const [commandSearch, setCommandSearch] = useState('');
   const [searchCursor, setSearchCursor] = useState(0);
+  const [documentSearchTarget, setDocumentSearchTarget] = useState<{ nodeId: string; offset: number; query: string } | null>(null);
   const [markdownSlashCursor, setMarkdownSlashCursor] = useState(0);
   const [expandedMarkdownNodeIds, setExpandedMarkdownNodeIds] = useState<Set<string>>(() => new Set());
   const [resourceError, setResourceError] = useState<string | null>(null);
@@ -935,6 +952,7 @@ export default function MindMapCanvas({
     undo,
     redo,
     flushSave,
+    saveStatus,
   } = useMindMapStore(useShallow((state) => ({
     execute: state.execute,
     createNode: state.createNode,
@@ -948,6 +966,7 @@ export default function MindMapCanvas({
     undo: state.undo,
     redo: state.redo,
     flushSave: state.flushSave,
+    saveStatus: state.saveStatus,
   })));
   const projectPlanning = useProjectPlanningSnapshot();
   const legacyLifeTimeline = useLifeTimelineSnapshot();
@@ -2111,6 +2130,26 @@ export default function MindMapCanvas({
     setEditing({ nodeId: null, connectFromId: parentId, treePlacement: position ? 'manual' : 'auto', x: next.x, y: next.y, width: 180, height: 56, draft: '' });
   };
 
+  const createChildFromDocument = (parentId: string, selectedText: string): string | null => {
+    const parent = document.nodes[parentId];
+    if (!parent || parent.locked) return null;
+    const title = selectedText.replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!title) return null;
+    const base = createMindMapNode(suggestedChildPosition(parent), 'text', { text: title });
+    const node = selectedText.length > 80 ? { ...base, note: selectedText } : base;
+    const edge = createMindMapEdge(parentId, node.id, { relationship: 'tree', order: siblingEdges(parentId).length });
+    execute('从文档创建子节点', (current) => {
+      const next = {
+        ...current,
+        nodes: { ...current.nodes, [node.id]: { ...node, branchSide: current.settings.mode === 'mind-map' && current.mindMapRootId === parentId ? nextMindMapBranchSide(current, parentId) : node.branchSide } },
+        edges: { ...current.edges, [edge.id]: edge },
+        zOrder: [...current.zOrder, node.id],
+      };
+      return next.settings.mode === 'mind-map' ? layoutMindMap(next) : layoutMindMapBranch(next, findMindMapTreeRoot(next, parentId), treeDirection);
+    });
+    return node.id;
+  };
+
   const createSiblingNode = (nodeId: string, sourceDocument = document) => {
     const node = sourceDocument.nodes[nodeId];
     if (!node || node.locked) return;
@@ -2870,6 +2909,7 @@ export default function MindMapCanvas({
   };
 
   const handleWheel = useCallback((event: WheelEvent) => {
+    if (event.target instanceof Node && documentPanelRef.current?.contains(event.target)) return;
     event.preventDefault();
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -3759,6 +3799,20 @@ export default function MindMapCanvas({
   } : null;
   const editingTopLeft = editingRect ? worldToView(editingRect, camera) : null;
   const selectedNode = selectedNodeIds.length === 1 ? document.nodes[selectedNodeIds[0]] ?? null : null;
+  useEffect(() => {
+    if (documentSearchTarget && selectedNode?.id !== documentSearchTarget.nodeId) setDocumentSearchTarget(null);
+  }, [documentSearchTarget, selectedNode?.id]);
+  const documentWidthMax = Math.min(680, Math.max(400, (surfaceRef.current?.clientWidth ?? window.innerWidth) - 320));
+  const displayedDocumentWidth = Math.min(documentWidth, documentWidthMax);
+  useEffect(() => {
+    if (!selectedNode || documentTab !== 'document' || documentExpanded || size.width <= 0) return;
+    const scale = cameraRef.current.scale;
+    const centerX = (selectedNode.x + selectedNode.width / 2) * scale;
+    const viewX = centerX + cameraRef.current.x;
+    if (viewX < 90 || viewX > size.width - 90) {
+      updateCamera({ ...cameraRef.current, x: size.width / 2 - centerX }, true);
+    }
+  }, [documentTab, documentExpanded, selectedNode, size.width, updateCamera]);
   const selectedEdge = selectedEdgeIds.length === 1 ? document.edges[selectedEdgeIds[0]] ?? null : null;
   const selectedSection = selectedSectionId ? document.sections[selectedSectionId] ?? null : null;
   const selectedProjectReference = selectedProjectReferenceId
@@ -3767,13 +3821,28 @@ export default function MindMapCanvas({
   const selectedTimeline = selectedTimelineId ? document.timelineSections[selectedTimelineId] ?? null : null;
   const internalLinkTargets = Object.values(document.nodes);
   const selectedBacklinks = selectedNode ? mindMapBacklinks(internalLinkTargets, selectedNode) : [];
+  const targetPath = (id: string) => {
+    const names: string[] = [];
+    const seen = new Set<string>();
+    let current: string | null = id;
+    while (current && !seen.has(current) && names.length < 20) {
+      seen.add(current);
+      names.unshift(document.nodes[current]?.text || '未命名节点');
+      current = treeParentId(current);
+    }
+    return names.join(' / ');
+  };
   const activeRelationTarget = interaction?.type === 'connect' ? hitConnectable(interaction.currentWorld) : null;
   const normalizedSearch = commandSearch.trim().toLocaleLowerCase();
   const searchResults = normalizedSearch
     ? [
         ...Object.values(renderDocument.nodes)
           .filter((node) => `${node.icon ?? ''} ${node.text} ${(node.tags ?? []).join(' ')} ${node.note ?? ''}`.toLocaleLowerCase().includes(normalizedSearch))
-          .map((node) => ({ kind: 'node' as const, id: node.id, label: node.text || '空节点', x: node.x, y: node.y })),
+          .map((node) => {
+            const offset = node.note.toLocaleLowerCase().indexOf(normalizedSearch);
+            return { kind: 'node' as const, id: node.id, label: node.text || '空节点', x: node.x, y: node.y, offset,
+              snippet: offset >= 0 ? node.note.slice(Math.max(0, offset - 28), offset + normalizedSearch.length + 36).replace(/\s+/g, ' ') : '' };
+          }),
         ...Object.values(renderDocument.edges)
           .filter((edge) => edge.label.toLocaleLowerCase().includes(normalizedSearch))
           .map((edge) => {
@@ -3839,6 +3908,10 @@ export default function MindMapCanvas({
     setSelectedTimelineId(null);
     setCommandSearch('');
     setCommandOpen(false);
+    if (result.kind === 'node' && result.offset >= 0) {
+      setDocumentSearchTarget({ nodeId: result.id, offset: result.offset, query: normalizedSearch });
+      setDocumentTab('document');
+    } else setDocumentSearchTarget(null);
     const scale = cameraRef.current.scale;
     updateCamera({
       x: size.width / 2 - result.x * scale,
@@ -3871,6 +3944,7 @@ export default function MindMapCanvas({
   const focusOutlineNode = (nodeId: string) => {
     const node = document.nodes[nodeId];
     if (!node) return;
+    setDocumentSearchTarget(null);
     setSelectedNodeIds([nodeId]);
     setSelectedEdgeIds([]);
     setSelectedSectionId(null);
@@ -3915,7 +3989,8 @@ export default function MindMapCanvas({
   return (
     <div
       ref={surfaceRef}
-      className={`${styles.surface} ${inspectorOpen ? styles.surfaceWithInspector : ''}`}
+      className={`${styles.surface} ${inspectorOpen ? styles.surfaceWithInspector : ''} ${inspectorOpen && selectedNode && documentTab === 'document' && !documentExpanded ? styles.surfaceWithDocument : ''}`}
+      style={{ '--document-width': `${documentWidth}px` } as CSSProperties}
       data-renderer={webglActive ? 'webgl' : 'canvas2d'}
       tabIndex={0}
       aria-label="思维导图画布"
@@ -4864,7 +4939,7 @@ export default function MindMapCanvas({
                     onClick={() => revealSearchResult(result)}
                   >
                     <span>{result.kind === 'node' ? '节点' : '连线'}</span>
-                    {result.label}
+                    <strong className={styles.searchResultText}>{result.label}{result.kind === 'node' && result.snippet && <small className={styles.searchSnippet}>{result.snippet}</small>}</strong>
                   </button>
                 ))}
               </div>
@@ -5023,13 +5098,52 @@ export default function MindMapCanvas({
           <span>空白处拖动平移，Shift 拖动框选，滚轮缩放</span>
         </div>
       )}
-      {inspectorOpen && (
+      {inspectorOpen && selectedNode && documentTab === 'document' && <aside ref={documentPanelRef} className={`${styles.inspector} ${styles.documentInspector} ${documentExpanded ? styles.documentInspectorExpanded : ''}`} style={{ '--document-width': `${documentWidth}px` } as CSSProperties} aria-label="节点文档面板" data-document-focus={documentExpanded || undefined}>
+        {!documentExpanded && <div className={styles.documentResizeHandle} role="separator" aria-label="调整文档侧栏宽度" aria-orientation="vertical" aria-valuemin={400} aria-valuemax={documentWidthMax} aria-valuenow={displayedDocumentWidth} tabIndex={0}
+          onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); documentResize.current = { x: event.clientX, width: displayedDocumentWidth, next: displayedDocumentWidth }; event.currentTarget.setPointerCapture(event.pointerId); }}
+          onPointerMove={(event) => { if (!documentResize.current) return; const next = Math.max(400, Math.min(documentWidthMax, documentResize.current.width + documentResize.current.x - event.clientX)); documentResize.current.next = next; documentPanelRef.current?.style.setProperty('--document-width', `${next}px`); surfaceRef.current?.parentElement?.style.setProperty('--document-width', `${next}px`); }}
+          onPointerUp={(event) => { if (!documentResize.current) return; setDocumentWidth(documentResize.current.next); documentResize.current = null; event.currentTarget.releasePointerCapture(event.pointerId); }}
+          onPointerCancel={() => { documentPanelRef.current?.style.setProperty('--document-width', `${documentWidth}px`); surfaceRef.current?.parentElement?.style.setProperty('--document-width', `${documentWidth}px`); documentResize.current = null; }}
+          onKeyDown={(event) => { if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return; event.preventDefault(); setDocumentWidth((width) => Math.max(400, Math.min(documentWidthMax, width + (event.key === 'ArrowLeft' ? 20 : -20)))); }} />}
+        <NodeDocumentEditor
+          key={`${document.id}:${selectedNode.id}`}
+          documentId={document.id}
+          node={selectedNode}
+          targets={internalLinkTargets}
+          saveStatus={saveStatus}
+          onSave={(id, markdown, expected) => {
+            const current = useMindMapStore.getState().document;
+            if (current?.id !== document.id || (current.nodes[id]?.note !== expected && current.nodes[id]?.note !== markdown)) return false;
+            updateNode(id, { note: markdown });
+            useMindMapStore.getState().saveEmergency();
+            return useMindMapStore.getState().document?.nodes[id]?.note === markdown;
+          }}
+          onPersist={async () => {
+            const state = useMindMapStore.getState();
+            if (state.document?.id !== document.id) return false;
+            state.saveEmergency();
+            await state.flushSave();
+            const latest = useMindMapStore.getState();
+            return latest.document?.id === document.id && latest.saveStatus !== 'error';
+          }}
+          onNavigate={focusOutlineNode}
+          onCreateChild={(text) => createChildFromDocument(selectedNode.id, text)}
+          backlinks={selectedBacklinks}
+          targetPath={targetPath}
+          searchTarget={documentSearchTarget}
+          onShowProperties={() => { setDocumentExpanded(false); setDocumentTab('properties'); }}
+          expanded={documentExpanded}
+          onExpandedChange={setDocumentExpanded}
+        />
+      </aside>}
+      {inspectorOpen && (!selectedNode || documentTab === 'properties') && (
         <aside
           className={`${styles.inspector} ${selectedTimeline ? styles.timelineInspector : ''}`}
           aria-label={selectedTimeline ? '时间线属性' : selectedProjectReference ? '项目引用属性' : selectedNode ? '节点属性' : selectedEdge ? '连线属性' : selectedSection ? '区域属性' : '多选编辑'}
         >
           <div className={styles.inspectorHeader}>
             <strong>{selectedTimeline ? '时间线' : selectedProjectReference ? '项目引用' : selectedNode ? '节点' : selectedEdge ? '连线' : selectedSection ? '区域' : `批量编辑 ${selectedNodeIds.length} 个节点`}</strong>
+            {selectedNode && <button type="button" className={styles.documentEntry} onClick={() => setDocumentTab('document')}>打开文档</button>}
             <button
               type="button"
               aria-label="关闭属性面板"
@@ -5569,7 +5683,7 @@ export default function MindMapCanvas({
                 <label><span>优先级</span><select aria-label="任务优先级" value={selectedNode.priority} onChange={(event) => updateNode(selectedNode.id, { priority: event.target.value as MindMapNode['priority'] })}><option value="none">无</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label>
                 <label><span>进度</span><input key={`${selectedNode.id}-progress`} type="number" aria-label="节点进度" min="0" max="100" placeholder="未设置" defaultValue={selectedNode.progress ?? ''} onBlur={(event) => updateNode(selectedNode.id, { progress: event.target.value === '' ? null : Math.max(0, Math.min(100, Number(event.target.value) || 0)) })} /></label>
                 <label><span>截止日</span><input type="date" aria-label="任务截止日" value={selectedNode.dueDate ?? ''} onChange={(event) => updateNode(selectedNode.id, { dueDate: event.target.value || null })} /></label>
-                <label className={styles.noteEditor}><span>备注</span><textarea key={`${selectedNode.id}-note`} aria-label="节点备注 Markdown" defaultValue={selectedNode.note} maxLength={20_000} rows={5} placeholder="支持 Markdown，可在下方预览" onBlur={(event) => event.target.value !== selectedNode.note && updateNode(selectedNode.id, { note: event.target.value })} /></label>
+                <label className={styles.noteEditor}><span>文档摘要</span><textarea key={`${selectedNode.id}-note`} aria-label="节点备注 Markdown" defaultValue={selectedNode.note} maxLength={MIND_MAP_NOTE_MAX_LENGTH} rows={5} placeholder="可切换到文档进行写作" onBlur={(event) => event.target.value !== selectedNode.note && updateNode(selectedNode.id, { note: event.target.value })} /></label>
                 {selectedNode.note && <details className={styles.notePreview} open>
                   <summary>备注预览</summary>
                   <div onClick={(event) => {

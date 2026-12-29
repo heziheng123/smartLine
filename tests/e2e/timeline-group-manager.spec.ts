@@ -94,6 +94,7 @@ test('large group editor keeps later tasks selectable', async ({ page }) => {
       groups: [],
     });
   });
+  await page.getByTitle('项目规划').click();
   await page.getByTitle('更多').click();
   await page.getByRole('menuitem', { name: '新建项目分组' }).click();
   const editor = page.getByRole('dialog', { name: '新建分组' });

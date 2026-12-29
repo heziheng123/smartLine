@@ -51,14 +51,43 @@ test('batch editor keeps offscreen rows editable and saves the last row', async 
   const lastRow = dialog.locator(`tbody tr[data-index="${taskCount - 1}"]`);
   await expect(lastRow).toBeVisible();
   await lastRow.locator('input').first().fill('Edited last task');
+  await page.evaluate(async () => {
+    const { useTimelineStore } = await import('/src/testing/workspaceStoreAccess.ts');
+    const store = useTimelineStore.getState();
+    const project = store.tasks.find((task) => task.id === 'batch-project')!;
+    const original = project.blocks.find((block) => block.type === 'smart-task' && block.id === 'batch-119')!;
+    if (original.type !== 'smart-task') throw new Error('missing test task');
+    store.updateBlockHeader(project.id, original.id, { duration: 75 });
+    store.extendTaskBlocks(project.id, [{ ...original, id: 'added-during-batch', header: { ...original.header, title: 'New while editing' } }]);
+  });
   await dialog.getByRole('button', { name: /确认修改/ }).click();
   await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(async () => {
+    const { useTimelineStore } = await import('/src/testing/workspaceStoreAccess.ts');
+    return useTimelineStore.getState().tasks.find((task) => task.id === 'batch-project')!.blocks
+      .flatMap((block) => block.type === 'smart-task' && (block.id === 'batch-119' || block.id === 'added-during-batch')
+        ? [[block.header.title, block.header.duration]] : []);
+  })).toEqual([['Edited last task', 75], ['New while editing', 30]]);
 
   await more.click();
   await page.getByRole('button', { name: '编辑任务详情' }).click();
   const reopened = page.getByRole('dialog', { name: /批量编辑任务/ });
   await reopened.locator('.bi-table-wrap').evaluate((element) => { element.scrollTop = element.scrollHeight; });
   await expect(reopened.locator(`tbody tr[data-index="${taskCount - 1}"] input`).first()).toHaveValue('Edited last task');
+});
+
+test('batch editor reports a concurrent edit to the same field', async ({ page }) => {
+  await page.getByTitle('更多操作').click();
+  await page.getByRole('button', { name: '编辑任务详情' }).click();
+  const dialog = page.getByRole('dialog', { name: /批量编辑任务/ });
+  await dialog.locator('tbody tr[data-index="0"] input').first().fill('My title');
+  await page.evaluate(async () => {
+    const { useTimelineStore } = await import('/src/testing/workspaceStoreAccess.ts');
+    useTimelineStore.getState().updateBlockHeader('batch-project', 'batch-0', { title: 'Updated elsewhere' });
+  });
+  await dialog.getByRole('button', { name: /确认修改/ }).click();
+  await expect(dialog.getByRole('alert')).toContainText('已在其他位置修改');
+  await expect(dialog.locator('tbody tr[data-index="0"] input').first()).toHaveValue('My title');
 });
 
 test('batch import renders visible rows and imports the entire file', async ({ page }) => {

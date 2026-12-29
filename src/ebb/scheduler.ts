@@ -223,7 +223,8 @@ export interface GenerateTasksInput {
 
 export interface GenerateTasksResult {
   tasks: ReviewTask[];
-  conflicts: number; // 去重时顺延的次数
+  conflicts: number;
+  overflowTaskIds: string[];
 }
 
 /**
@@ -247,6 +248,7 @@ export function generateTasks(
   }
 
   let conflicts = 0;
+  const overflowTaskIds: string[] = [];
   const tasks: ReviewTask[] = [];
   const createdAt = new Date().toISOString();
 
@@ -257,7 +259,7 @@ export function generateTasks(
   // 收集同主题已有日期集合
   const topicDates = new Set<string>();
   for (const t of existingTasks) {
-    if (getReviewTopicKey(t) === topicKey) topicDates.add(t.dueDate);
+    if (!t.isArchived && getReviewTopicKey(t) === topicKey) topicDates.add(t.dueDate);
   }
   const schedulingTasks = [...existingTasks];
   const schedulingRounds = new Map(computeRounds(existingTasks).roundMap);
@@ -278,11 +280,16 @@ export function generateTasks(
       conflicts++;
     }
 
-    // smartSpread：若启用设置，检查日负载
+    const roundOrder = firstRoundOrder + tasks.length;
+    let overflow = false;
     if (settings) {
-      const spread = smartSpreadDate(dueDate, schedulingTasks, topicKey, settings, topicDates, schedulingRounds);
-      if (spread !== dueDate) conflicts++;
-      dueDate = spread;
+      const points = input.complexity ? getPointWeight(roundOrder, input.complexity, settings.complexityConfigs) : 0;
+      const spread = findSpreadDate(dueDate, schedulingTasks, topicKey, settings, topicDates, schedulingRounds, points);
+      overflow = spread === null;
+      if (spread !== null) {
+        if (spread !== dueDate) conflicts++;
+        dueDate = spread;
+      }
     }
 
     topicDates.add(dueDate);
@@ -293,7 +300,7 @@ export function generateTasks(
       createdAt,
       dueDate,
       originalDueDate: dueDate,
-      roundOrder: firstRoundOrder + tasks.length,
+      roundOrder,
       isCompleted: false,
       tag: input.tag,
       outlineNodeId: input.outlineNodeId,
@@ -301,12 +308,13 @@ export function generateTasks(
       baseDurationMinutes: input.baseDurationMinutes,
       smStatus: 'scheduled',
     };
+    if (overflow) overflowTaskIds.push(task.id);
     tasks.push(task);
     schedulingTasks.push(task);
     schedulingRounds.set(task.id, task.roundOrder!);
   }
 
-  return { tasks, conflicts };
+  return { tasks, conflicts, overflowTaskIds };
 }
 
 /** 校验生成输入 */
@@ -357,12 +365,25 @@ export function smartSpreadDate(
   topicDates: Set<string>,
   knownRounds?: ReadonlyMap<string, number>,
 ): string {
+  return findSpreadDate(initialDate, existingTasks, topicKey, settings, topicDates, knownRounds) ?? initialDate;
+}
+
+function findSpreadDate(
+  initialDate: string,
+  existingTasks: ReviewTask[],
+  topicKey: string,
+  settings: EbbSettings,
+  topicDates: Set<string>,
+  knownRounds?: ReadonlyMap<string, number>,
+  additionalPoints = 0,
+): string | null {
   const { dailyTaskLimit, dailyPointLimit, maxSpreadDays, minTopicGapDays } = settings;
   const sameTopicTasks = minTopicGapDays > 0
-    ? existingTasks.filter((task) => getReviewTopicKey(task) === topicKey)
+    ? existingTasks.filter((task) => !task.isArchived && getReviewTopicKey(task) === topicKey)
     : [];
   const tasksByDate = new Map<string, ReviewTask[]>();
   for (const task of existingTasks) {
+    if (task.isArchived) continue;
     const day = tasksByDate.get(task.dueDate) ?? [];
     day.push(task);
     tasksByDate.set(task.dueDate, day);
@@ -395,13 +416,12 @@ export function smartSpreadDate(
       const round = roundMap.get(t.id) ?? 0;
       return sum + (t.complexity ? getPointWeight(round, t.complexity, settings.complexityConfigs) : 0);
     }, 0);
-    if (dayPoints >= dailyPointLimit) continue;
+    if (dayPoints >= dailyPointLimit || dayPoints + additionalPoints > dailyPointLimit) continue;
 
     return candidate;
   }
 
-  // 全部失败：返回原始日期
-  return initialDate;
+  return null;
 }
 
 // ── 完成顺序约束 ────────────────────────────────────────────

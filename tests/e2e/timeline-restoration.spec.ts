@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test('restored timeline can scroll through many projects and open the last project', async ({ page }) => {
   await page.goto('/');
+  await page.getByRole('tab', { name: '项目规划' }).click();
   await expect(page.locator('.tl-year-card')).toBeVisible();
   await page.evaluate(async () => {
     const { useTimelineStore } = await import('/src/testing/workspaceStoreAccess.ts');

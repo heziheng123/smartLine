@@ -530,7 +530,7 @@ export const useMindMapStore = create<MindMapStore>((set, get) => {
     },
 
     updateNode: (id, updates) => {
-      get().execute('修改节点', (document) => {
+      get().execute(Object.keys(updates).length === 1 && 'note' in updates ? '编辑节点文档' : '修改节点', (document) => {
         const node = document.nodes[id];
         if (!node) return document;
         const nextNode = { ...node, ...updates, id, createdAt: node.createdAt, updatedAt: Date.now() };

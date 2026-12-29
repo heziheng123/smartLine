@@ -1,0 +1,43 @@
+import { expect, test } from '@playwright/test';
+
+test('mobile WebKit touch editing keeps the caret, selection and formatting', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible({ timeout: 30_000 });
+  await page.getByTitle('地图工作区').tap();
+  const canvas = page.getByTestId('mind-map-canvas');
+  await expect(canvas).toBeVisible();
+  await canvas.dblclick({ position: { x: 160, y: 230 } });
+  await page.getByLabel('新节点文本').fill('手机文档');
+  await page.getByLabel('新节点文本').press('Enter');
+  await page.getByLabel('新节点文本').press('Escape');
+  await canvas.tap({ position: { x: 160, y: 230 } });
+  await page.getByRole('button', { name: '打开文档' }).tap();
+  await page.getByLabel('更多文档操作').tap();
+  await expect(page.getByRole('button', { name: '导入 .md' })).toBeInViewport();
+  await page.getByLabel('更多文档操作').tap();
+  await page.getByRole('button', { name: 'Markdown', exact: true }).tap();
+  const editor = page.getByLabel('节点文档正文');
+  await editor.tap();
+  await editor.fill('手机输入和选区');
+  await editor.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(0, 2));
+  await page.getByRole('toolbar', { name: '文档格式' }).getByRole('button', { name: '粗体' }).tap();
+  await expect(editor).toHaveValue('**手机**输入和选区');
+  await page.getByRole('button', { name: '可视化' }).tap();
+  const visual = page.getByRole('textbox', { name: '可视化文档编辑器' });
+  await expect(visual.locator('strong')).toHaveText('手机');
+  await visual.evaluate((root) => {
+    const text = [...root.querySelectorAll('p')][0].lastChild;
+    if (!text) throw new Error('missing visual text');
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 2);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  });
+  await page.getByRole('toolbar', { name: '文档格式' }).getByRole('button', { name: '粗体' }).tap();
+  await expect(visual.locator('b, strong')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Markdown', exact: true }).tap();
+  await expect(editor).toHaveValue('**手机****输入**和选区');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});

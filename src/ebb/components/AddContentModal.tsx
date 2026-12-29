@@ -48,6 +48,7 @@ const AddContentModal: React.FC<AddContentModalProps> = ({ open, onClose, onGene
   const [intervalsText, setIntervalsText] = useState(formatIntervals(getIntervalsForComplexity('normal')));
   const [intervalsDirty, setIntervalsDirty] = useState(false);
   const [preview, setPreview] = useState<ReturnType<typeof generateTasks> | null>(null);
+  const [previewBaseline, setPreviewBaseline] = useState<{ tasks: typeof reviewTasks; settings: typeof ebbSettings } | null>(null);
   const [error, setError] = useState('');
 
   const intervals = useMemo(() => parseIntervals(intervalsText), [intervalsText]);
@@ -100,6 +101,7 @@ const AddContentModal: React.FC<AddContentModalProps> = ({ open, onClose, onGene
     try {
       const result = generateTasks(input, reviewTasks, ebbSettings);
       setPreview(result);
+      setPreviewBaseline({ tasks: reviewTasks, settings: ebbSettings });
     } catch (e) {
       setError((e as Error).message);
     }
@@ -112,6 +114,11 @@ const AddContentModal: React.FC<AddContentModalProps> = ({ open, onClose, onGene
       const result = generateTasks(input, reviewTasks, ebbSettings);
       if (result.tasks.length === 0) {
         setError('未生成任何任务');
+        return;
+      }
+      if (result.overflowTaskIds.length > 0) {
+        setPreview(result);
+        setPreviewBaseline({ tasks: reviewTasks, settings: ebbSettings });
         return;
       }
       addReviewTasks(result.tasks);
@@ -131,6 +138,11 @@ const AddContentModal: React.FC<AddContentModalProps> = ({ open, onClose, onGene
 
   const handleConfirmPreview = useCallback(() => {
     if (!preview || preview.tasks.length === 0) return;
+    if (previewBaseline?.tasks !== reviewTasks || previewBaseline.settings !== ebbSettings) {
+      handlePreview();
+      setError('复习计划已有更新，请查看最新预览后确认。');
+      return;
+    }
     addReviewTasks(preview.tasks);
     onGenerated?.();
     setTopicName('');
@@ -140,7 +152,7 @@ const AddContentModal: React.FC<AddContentModalProps> = ({ open, onClose, onGene
     setBaseDurationMinutes(getDefaultReviewBaseDuration('normal'));
     setPreview(null);
     onClose();
-  }, [preview, addReviewTasks, onGenerated, onClose]);
+  }, [preview, previewBaseline, reviewTasks, ebbSettings, handlePreview, addReviewTasks, onGenerated, onClose]);
 
   if (!open) return null;
 
@@ -161,7 +173,7 @@ const AddContentModal: React.FC<AddContentModalProps> = ({ open, onClose, onGene
               type="text"
               className="eb-field-input"
               value={topicName}
-              onChange={(e) => setTopicName(e.target.value.slice(0, 100))}
+              onChange={(e) => { setTopicName(e.target.value.slice(0, 100)); setPreview(null); }}
               placeholder="如：考研政治马原第一章"
               maxLength={100}
               autoFocus
@@ -175,7 +187,7 @@ const AddContentModal: React.FC<AddContentModalProps> = ({ open, onClose, onGene
                 type="text"
                 className="eb-field-input"
                 value={tag}
-                onChange={(e) => setTag(e.target.value)}
+                onChange={(e) => { setTag(e.target.value); setPreview(null); }}
                 placeholder="如：政治"
               />
             </label>
@@ -185,7 +197,7 @@ const AddContentModal: React.FC<AddContentModalProps> = ({ open, onClose, onGene
                 type="date"
                 className="eb-field-input"
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
+                onChange={(e) => { setStartDate(e.target.value); setPreview(null); }}
               />
             </label>
           </div>
@@ -266,12 +278,15 @@ const AddContentModal: React.FC<AddContentModalProps> = ({ open, onClose, onGene
                 <span className="eb-preview-title">预览复习计划</span>
                 <span className="eb-preview-count">{preview.tasks.length} 个任务</span>
               </div>
+              {preview.overflowTaskIds.length > 0 && <p className="eb-field-error" role="alert">
+                {preview.overflowTaskIds.length} 轮在允许顺延的范围内找不到满足容量或间隔要求的日期。以下标记的轮次保留原定日期，请确认后入库。
+              </p>}
               <div className="eb-preview-list">
                 {preview.tasks.map((t, i) => {
                   return (
                     <div key={t.id} className="eb-preview-row">
                       <span className="eb-preview-round">第 {i + 1} 轮</span>
-                      <span className="eb-preview-date">{t.dueDate}</span>
+                      <span className="eb-preview-date">{t.dueDate}{preview.overflowTaskIds.includes(t.id) ? ' · 需确认' : ''}</span>
                       <span className="eb-preview-weekday">约 {getReviewRoundDuration(t, i + 1)} 分钟</span>
                       <span className="eb-preview-weekday">{['周日','周一','周二','周三','周四','周五','周六'][getDayOfWeek(t.dueDate)]}</span>
                     </div>

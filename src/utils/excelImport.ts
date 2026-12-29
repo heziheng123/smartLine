@@ -4,7 +4,7 @@
 // 纯前端本地处理，无后端依赖
 // ============================================================
 
-import type { SmartTaskBlock, SmartTaskHeader, Task } from '@/types';
+import type { Block, SmartTaskBlock, SmartTaskHeader, Task } from '@/types';
 import { genBlockId, getTagColor, getValidGraphNodeIds, isQuantityTask } from './blocks';
 import { addDays, isValidCalendarDate, makeLocalDayjs, todayStr, formatDateLocal } from './dateSafe';
 
@@ -582,6 +582,77 @@ export function mergeBatchEditRows(rows: ParsedRow[], existingBlocks: SmartTaskB
   }
 
   return merged;
+}
+
+const batchEditFields = [
+  ['title', ['title']],
+  ['tag', ['tag', 'tagColor']],
+  ['date', ['date']],
+  ['deadline', ['deadline']],
+  ['duration', ['duration']],
+  ['complexity', ['complexity']],
+  ['graphNodeName', ['graphNodeId', 'graphNodeIds']],
+  ['remark', []],
+] as const;
+
+export function mergeConcurrentBatchEdit(
+  rows: ParsedRow[],
+  baselineRows: ParsedRow[],
+  baselineBlocks: SmartTaskBlock[],
+  currentBlocks: Block[],
+): Block[] {
+  const baselineById = new Map(baselineBlocks.map((block) => [block.id, block]));
+  const rowsById = new Map(rows.map((row) => [row._rowId, row]));
+  const currentSmart = currentBlocks.filter((block): block is SmartTaskBlock => block.type === 'smart-task');
+  const currentById = new Map(currentSmart.map((block) => [block.id, block]));
+  const deleted = new Set<string>();
+  const changes = new Map<string, (typeof batchEditFields)[number][]>();
+  const changedRows: ParsedRow[] = [];
+  const conflict = (block: SmartTaskBlock) => new Error(`“${block.header.title}”已在其他位置修改，请重新打开表格后再试。`);
+  for (const initial of baselineRows) {
+    const id = initial._rowId;
+    const before = baselineById.get(id);
+    if (!before) continue;
+    const current = currentById.get(id);
+    const row = rowsById.get(id);
+    if (!row) {
+      if (current && JSON.stringify(current) !== JSON.stringify(before)) throw conflict(before);
+      deleted.add(id);
+      continue;
+    }
+    if (!row.title || row._error) throw new Error(`请修正“${before.header.title}”这一行，或使用删除按钮移除任务。`);
+    const fields = batchEditFields.filter(([field]) => row[field] !== initial[field]);
+    if (!fields.length) continue;
+    if (!current || fields.some(([field, keys]) => field === 'remark'
+      ? current.body !== before.body
+      : keys.some((key) => JSON.stringify(current.header[key]) !== JSON.stringify(before.header[key])))) {
+      throw conflict(before);
+    }
+    const editsDate = fields.some(([field]) => field === 'date');
+    const editsDeadline = fields.some(([field]) => field === 'deadline');
+    const date = editsDate ? row.date : current.header.date;
+    const deadline = editsDeadline ? row.deadline : current.header.deadline;
+    if ((editsDate || editsDeadline) && date && deadline && deadline < date) {
+      throw new Error(`“${current.header.title}”的截止日期不能早于最新的排期日期，请检查后重试。`);
+    }
+    changes.set(id, fields);
+    changedRows.push(row);
+  }
+  const edited = mergeBatchEditRows(changedRows, currentSmart);
+  const editedById = new Map(edited.map((block) => [block.id, block]));
+  const merged = currentBlocks.flatMap<Block>((block) => {
+    if (deleted.has(block.id)) return [];
+    const next = editedById.get(block.id);
+    if (block.type !== 'smart-task' || !next) return [block];
+    const header = { ...block.header };
+    let body = block.body;
+    for (const [field, keys] of changes.get(block.id) ?? []) {
+      if (field === 'remark') body = next.body;
+      for (const key of keys) Object.assign(header, { [key]: next.header[key] });
+    }
+    return [{ ...block, header, body }];
+  });
+  return [...merged, ...mapRowsToBlocks(rows.filter((row) => !baselineById.has(row._rowId) && row.title && !row._error))];
 }
 
 function resolveGraphNodeIds(

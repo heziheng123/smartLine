@@ -256,17 +256,3 @@ export function projectShiftDailyPlacementsMatch(
   return current.length === expected.length
     && current.every((signature, index) => signature === expected[index]);
 }
-
-export function projectShiftTaskDatesMatch(task: Task, expected: Task): boolean {
-  if (task.start !== expected.start || task.end !== expected.end) return false;
-  const currentDates = new Map(
-    getProjectTaskBlocks(task.blocks ?? []).map((block) => [block.id, block.header.date]),
-  );
-  const expectedDates = new Map(
-    getProjectTaskBlocks(expected.blocks ?? []).map((block) => [block.id, block.header.date]),
-  );
-  return [...expectedDates].every(
-    ([blockId, expectedDate]) =>
-      currentDates.has(blockId) && currentDates.get(blockId) === expectedDate,
-  );
-}

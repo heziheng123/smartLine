@@ -1,20 +1,23 @@
-import React, { useDeferredValue, useMemo, useRef, useState, useTransition } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { createPortal } from 'react-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AlertTriangle, CalendarRange, X } from 'lucide-react';
-import { previewProjectShift, shiftProjectSchedule } from '@/services/projectShiftCommands';
+import { previewProjectShift, resolveShiftProject, shiftProjectSchedule } from '@/services/projectShiftCommands';
+import { useTimelineStore } from '@/store';
+import { useDailyScheduleStore } from '@/components/dailySchedule/store';
 
 interface ProjectShiftDialogProps {
   taskId: string;
   taskName: string;
   onClose: () => void;
   onApplied: (result: { text: string; operationId: string }) => void;
+  returnFocusRef: React.RefObject<HTMLButtonElement>;
 }
 
 const actionLabel = (days: number) => days > 0 ? `顺延 ${days} 天` : `提前 ${Math.abs(days)} 天`;
 type TaskSort = 'date-asc' | 'date-desc' | 'original';
 
-const ProjectShiftDialog: React.FC<ProjectShiftDialogProps> = ({ taskId, taskName, onClose, onApplied }) => {
+const ProjectShiftDialog: React.FC<ProjectShiftDialogProps> = ({ taskId, taskName, onClose, onApplied, returnFocusRef }) => {
   const [daysInput, setDaysInput] = useState('1');
   const [days, setDays] = useState(1);
   const [isPending, startTransition] = useTransition();
@@ -23,6 +26,45 @@ const ProjectShiftDialog: React.FC<ProjectShiftDialogProps> = ({ taskId, taskNam
   const [taskQuery, setTaskQuery] = useState('');
   const [error, setError] = useState('');
   const listParentRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const onCloseRef = useRef(onClose);
+  const task = useTimelineStore((state) => resolveShiftProject(taskId, state));
+  const schedules = useDailyScheduleStore((state) => state.schedules);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const returnFocus = returnFocusRef.current;
+    (searchRef.current ?? dialog)?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab' || !dialog) return;
+      const focusable = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), summary')]
+        .filter((element) => element.getClientRects().length > 0);
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first || !last) return;
+      if (document.activeElement === dialog || !dialog.contains(document.activeElement)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      returnFocus?.focus();
+    };
+  }, [returnFocusRef]);
   // 天数输入防抖：输入不堵，预览在 transition 中计算
   const changeDays = (value: number) => {
     const clamped = Number.isFinite(value) ? Math.max(-365, Math.min(365, Math.trunc(value))) : 1;
@@ -32,12 +74,13 @@ const ProjectShiftDialog: React.FC<ProjectShiftDialogProps> = ({ taskId, taskNam
   };
   // 全量候选只算一次骨架（selected==null 时复用为预览，避免双重全量计算）
   const basePreviewState = useMemo(() => {
+    if (!task) return { preview: null, error: '项目已经不存在，请刷新后重试' };
     try {
-      return { preview: previewProjectShift(taskId, days), error: '' };
+      return { preview: previewProjectShift(taskId, days, undefined, { task, schedules }), error: '' };
     } catch (cause) {
       return { preview: null, error: cause instanceof Error ? cause.message : '无法读取项目任务' };
     }
-  }, [days, taskId]);
+  }, [days, taskId, task, schedules]);
   const candidates = useMemo(() => basePreviewState.preview?.project.tasks ?? [], [basePreviewState]);
   const visibleCandidates = useMemo(() => {
     const query = taskQuery.trim().toLocaleLowerCase();
@@ -50,20 +93,23 @@ const ProjectShiftDialog: React.FC<ProjectShiftDialogProps> = ({ taskId, taskNam
       .map(({ task }) => task);
   }, [candidates, taskQuery, taskSort]);
   const selectedSet = useMemo(
-    () => new Set(selectedBlockIds ?? candidates.map((task) => task.blockId)),
+    () => {
+      const previous = selectedBlockIds && new Set(selectedBlockIds);
+      return new Set(candidates.filter((task) => !previous || previous.has(task.blockId)).map((task) => task.blockId));
+    },
     [selectedBlockIds, candidates],
   );
   const selectedIds = useMemo(() => [...selectedSet], [selectedSet]);
   const selected = useDeferredValue(selectedIds);
   const previewPending = selected !== selectedIds || isPending;
   const previewState = useMemo(() => {
-    if (selectedBlockIds === null) return basePreviewState;
+    if (selectedBlockIds === null || !task) return basePreviewState;
     try {
-      return { preview: previewProjectShift(taskId, days, selected), error: '' };
+      return { preview: previewProjectShift(taskId, days, selected, { task, schedules }), error: '' };
     } catch (cause) {
       return { preview: null, error: cause instanceof Error ? cause.message : '无法生成调整预览' };
     }
-  }, [basePreviewState, days, selected, selectedBlockIds, taskId]);
+  }, [basePreviewState, days, selected, selectedBlockIds, taskId, task, schedules]);
   const preview = previewState.preview;
   // O(1) 查表替代渲染期 find
   const nextByBlockId = useMemo(() => {
@@ -72,7 +118,11 @@ const ProjectShiftDialog: React.FC<ProjectShiftDialogProps> = ({ taskId, taskNam
     return map;
   }, [preview]);
   const selectedCount = selectedSet.size;
+  const visibleSelectedCount = visibleCandidates.filter((task) => selectedSet.has(task.blockId)).length;
   const deadlineRisks = preview?.project.tasks.filter((task) => task.exceedsDeadline) ?? [];
+  const impactTitle = deadlineRisks.length > 0
+    ? (preview?.daily.collisionFallbacks ? '截止风险与时间冲突' : '截止风险')
+    : '时间冲突';
   const movedDailyCount = preview
     ? preview.daily.movedSlotItems + preview.daily.movedTimeBlocks + preview.daily.collisionFallbacks
     : 0;
@@ -88,9 +138,19 @@ const ProjectShiftDialog: React.FC<ProjectShiftDialogProps> = ({ taskId, taskNam
   };
 
   const toggleAll = () => setSelectedBlockIds(allSelected ? [] : candidates.map((task) => task.blockId));
+  const toggleVisible = () => setSelectedBlockIds((current) => {
+    const next = new Set(current ?? candidates.map((task) => task.blockId));
+    if (visibleCandidates.every((task) => next.has(task.blockId))) {
+      visibleCandidates.forEach((task) => next.delete(task.blockId));
+    } else {
+      visibleCandidates.forEach((task) => next.add(task.blockId));
+    }
+    return [...next];
+  });
 
   const apply = () => {
-    const result = shiftProjectSchedule(taskId, days, [...selectedSet]);
+    if (!preview) return;
+    const result = shiftProjectSchedule(taskId, days, [...selectedSet], { task: preview.project.previousTask, schedules });
     if (!result.ok) {
       setError(result.error);
       return;
@@ -108,11 +168,11 @@ const ProjectShiftDialog: React.FC<ProjectShiftDialogProps> = ({ taskId, taskNam
     <div className="psd-overlay" role="presentation" onMouseDown={(event) => {
       if (event.target === event.currentTarget) onClose();
     }}>
-      <section className="psd-dialog" role="dialog" aria-modal="true" aria-label="批量调整排期">
+      <section ref={dialogRef} className="psd-dialog" role="dialog" aria-modal="true" aria-label="批量调整排期" tabIndex={-1}>
         <header className="psd-header">
           <div>
             <span><CalendarRange size={15} />批量调整排期</span>
-            <h2>{taskName}</h2>
+            <h2 title={taskName}>{taskName}</h2>
           </div>
           <button type="button" onClick={onClose} aria-label="关闭批量调整排期"><X size={18} /></button>
         </header>
@@ -150,6 +210,7 @@ const ProjectShiftDialog: React.FC<ProjectShiftDialogProps> = ({ taskId, taskNam
               <div className="psd-task-controls">
                 {candidates.length > 0 && <>
                   <input
+                    ref={searchRef}
                     type="search"
                     aria-label="查找任务"
                     placeholder="查找任务标题"
@@ -172,7 +233,12 @@ const ProjectShiftDialog: React.FC<ProjectShiftDialogProps> = ({ taskId, taskNam
                     <option value="original">原始顺序</option>
                   </select>
                 </>}
-                {taskQuery.trim() && <small>匹配 {visibleCandidates.length} 项</small>}
+                {taskQuery.trim() && <small>匹配 {visibleCandidates.length} 项 · 已选 {visibleSelectedCount} 项</small>}
+                {taskQuery.trim() && visibleCandidates.length > 0 && (
+                  <button type="button" onClick={toggleVisible}>
+                    {visibleSelectedCount === visibleCandidates.length ? '取消选择结果' : '选择当前结果'}
+                  </button>
+                )}
                 <button type="button" onClick={toggleAll} disabled={candidates.length === 0}>
                   {taskQuery.trim() ? (allSelected ? '取消全选全部' : '全选全部') : (allSelected ? '取消全选' : '全选')}
                 </button>
@@ -193,6 +259,25 @@ const ProjectShiftDialog: React.FC<ProjectShiftDialogProps> = ({ taskId, taskNam
             )}
           </section>
 
+          {preview && (preview.daily.collisionFallbacks > 0 || deadlineRisks.length > 0) && (
+            <details className="psd-impact-details">
+              <summary>查看{impactTitle}（{deadlineRisks.length + preview.daily.collisionFallbacks} 项）</summary>
+              <div>
+                {preview.daily.collisionFallbacks > 0 && <div className="psd-warning"><AlertTriangle size={15} />{preview.daily.collisionFallbacks} 个时间块在新日期发生冲突，将保留在对应的上午、下午或晚上时段。</div>}
+                {deadlineRisks.length > 0 && (
+                  <div className="psd-risk-list">
+                    <strong><AlertTriangle size={15} />调整后晚于截止日期</strong>
+                    {deadlineRisks.slice(0, 5).map((task) => <div key={task.blockId}><span>{task.title}</span><em>{task.toDate} ＞ {task.deadline}</em></div>)}
+                    {deadlineRisks.length > 5 && <small>另有 {deadlineRisks.length - 5} 个任务</small>}
+                  </div>
+                )}
+              </div>
+            </details>
+          )}
+          {(error || previewState.error) && <div className="psd-error" role="alert">{error || previewState.error}</div>}
+        </div>
+
+        <footer className="psd-footer">
           {preview && (
             <>
               <div className="psd-summary" aria-label="批量调整预览">
@@ -200,26 +285,21 @@ const ProjectShiftDialog: React.FC<ProjectShiftDialogProps> = ({ taskId, taskNam
                 <div><strong>{movedDailyCount}</strong><span>个每日安排将移动</span></div>
                 <div className={deadlineRisks.length > 0 ? 'is-warning' : ''}><strong>{deadlineRisks.length}</strong><span>个截止日期风险</span></div>
               </div>
-              {preview.daily.collisionFallbacks > 0 && <div className="psd-warning"><AlertTriangle size={15} />{preview.daily.collisionFallbacks} 个时间块在新日期发生冲突，将保留在对应的上午、下午或晚上时段。</div>}
-              {deadlineRisks.length > 0 && (
-                <div className="psd-risk-list">
-                  <strong><AlertTriangle size={15} />调整后晚于截止日期</strong>
-                  {deadlineRisks.slice(0, 5).map((task) => <div key={task.blockId}><span>{task.title}</span><em>{task.toDate} ＞ {task.deadline}</em></div>)}
-                  {deadlineRisks.length > 5 && <small>另有 {deadlineRisks.length - 5} 个任务</small>}
-                </div>
-              )}
+              <div className="psd-project-impact">
+                <span>项目日期</span>
+                <span className="psd-impact-range">{preview.project.previousTask.start}—{preview.project.previousTask.end}</span>
+                {preview.project.projectRangeMoved
+                  ? <><span aria-hidden="true">→</span><span className="psd-impact-range is-new">{preview.project.shiftedStart}—{preview.project.shiftedEnd}</span></>
+                  : <strong>保持不变</strong>}
+              </div>
             </>
           )}
-          {(error || previewState.error) && <div className="psd-error" role="alert">{error || previewState.error}</div>}
-        </div>
-
-        <footer className="psd-footer">
-          <span>{preview && selectedCount > 0
-            ? (preview.project.projectRangeMoved ? '全部可调整任务已选，项目日期同步移动；可撤销' : '仅移动已选任务及每日安排；可撤销')
-            : '确认后可立即撤销本次调整'}</span>
-          <div>
-            <button type="button" onClick={onClose}>取消</button>
-            <button type="button" className="is-primary" disabled={!preview || previewPending || selectedCount === 0} onClick={apply}>确认{actionLabel(days)}</button>
+          <div className="psd-footer-actions">
+            <span>确认后可立即撤销本次调整</span>
+            <div>
+              <button type="button" onClick={onClose}>取消</button>
+              <button type="button" className="is-primary" disabled={!preview || previewPending || selectedCount === 0} onClick={apply}>确认{actionLabel(days)}</button>
+            </div>
           </div>
         </footer>
       </section>

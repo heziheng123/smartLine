@@ -62,6 +62,21 @@ test('new commands clear redo and history keeps only the configured limit', () =
   assert.deepEqual(history.redo, []);
 });
 
+test('continuous document saves use one undo entry and preserve the first draft', () => {
+  const before = createEmptyMindMapDocument('长文档', { id: 'doc', now: 1 });
+  const node = createTextMindMapNode({ x: 0, y: 0 }, { id: 'n', now: 1 });
+  before.nodes = { n: node };
+  const middle = { ...before, nodes: { n: { ...node, note: 'a'.repeat(100_000) } } };
+  const after = { ...middle, nodes: { n: { ...middle.nodes.n, note: 'b'.repeat(100_000) } } };
+  const first = createHistoryEntry('编辑节点文档', before, middle);
+  const second = createHistoryEntry('编辑节点文档', middle, after);
+  assert.ok(first && second);
+  const history = pushHistory(pushHistory(emptyMindMapHistory(), first), second);
+  assert.equal(history.undo.length, 1);
+  assert.equal(applyHistoryEntry(after, history.undo[0], 'undo').nodes.n.note, '');
+  assert.equal(applyHistoryEntry(before, history.undo[0], 'redo').nodes.n.note, after.nodes.n.note);
+});
+
 test('brain-map mode and its centre topic are undoable document state', () => {
   const before = createEmptyMindMapDocument('脑图', { id: 'mind-map-history', now: 1 });
   before.nodes.root = createTextMindMapNode({ x: 0, y: 0 }, { id: 'root', now: 1 });

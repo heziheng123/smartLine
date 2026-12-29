@@ -1035,7 +1035,7 @@ try {
           '2026-07-17': {
             date: '2026-07-17',
             items: [],
-            blocks: [{ id: 'tb1', sourceId: 'project::missing::block', name: '异常', source: 'project', startTime: '25:00', endTime: '09:00' }],
+            blocks: [{ id: 'tb1', sourceId: 'project-blk:missing::block', name: '异常', source: 'project', startTime: '08:00', endTime: '09:00' }],
           },
         },
       },
@@ -1045,8 +1045,14 @@ try {
     assert.equal(result.errors.length, 0);
     assert.ok(result.summary.issues.some((issue) => /知识节点/.test(issue)));
     assert.ok(result.summary.issues.some((issue) => /重复/.test(issue)));
-    assert.ok(result.summary.issues.some((issue) => /时间/.test(issue)));
+    assert.ok(result.summary.issues.some((issue) => /每日安排.*引用/.test(issue)));
     assert.ok(result.summary.issues.some((issue) => /轮次/.test(issue)));
+    for (const startTime of ['9:00', '25:00', '09:00', '10:00']) {
+      valid.daily.schedules['2026-07-17'].blocks[0].startTime = startTime;
+      const invalid = backupModule.validateWorkspaceBackup(valid);
+      assert.ok(invalid.errors.some((issue) => /2026-07-17.*时间无效/.test(issue)));
+      assert.equal(invalid.backup, undefined);
+    }
   });
 
   check('人生时期进入完整工作区备份并接受严格日期校验', () => {

@@ -14,8 +14,7 @@ test('workspace audit report can be downloaded from backup settings', async ({ p
     ].every((store) => store.getState().isHydrated);
   })).toBe(true);
 
-  await page.getByTitle('更多').click();
-  await page.getByRole('menuitem', { name: '同步与备份' }).click();
+  await page.getByRole('button', { name: /打开同步与备份/ }).click();
   const dialog = page.getByRole('dialog', { name: '云同步与完整备份' });
   await dialog.getByText('开发者详情：房间号、诊断、旧人生地图').click();
 

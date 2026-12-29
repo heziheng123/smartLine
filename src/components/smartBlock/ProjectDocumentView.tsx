@@ -54,7 +54,7 @@ function weekdayShort(dateStr: string): string {
   return `周${WEEKDAY_SHORT[getDayOfWeek(dateStr)]}`;
 }
 import { getValidGraphNodeIds } from '@/utils/blocks';
-import type { Block, Task, SmartTaskBlock, SmartTaskHeader, TextBlock } from '@/types';
+import type { Task, SmartTaskBlock, SmartTaskHeader, TextBlock } from '@/types';
 import { useTimelineStore } from '@/store';
 import { useGraphStore } from '@/graph/store';
 import { useShallow } from 'zustand/react/shallow';
@@ -74,7 +74,7 @@ import BatchEditDialog from '@/components/BatchEditDialog';
 import { openProjectTaskCreate } from './projectTaskCreate';
 import ProjectDocumentControls from './ProjectDocumentControls';
 import ProjectShiftDialog from './ProjectShiftDialog';
-import { mergeBatchEditRows, type ParsedRow } from '@/utils/excelImport';
+import { mergeConcurrentBatchEdit, type ParsedRow } from '@/utils/excelImport';
 import { deleteProjectTask, updateProjectTask } from '@/services/projectTaskCommands';
 import { useOperationHistory } from '@/services/operationHistory';
 import { requestCompletedBindingStrategy } from '@/graph/bindingDecision';
@@ -118,8 +118,9 @@ const ProjectDocumentView: React.FC<ProjectDocumentViewProps> = ({
   const [metaExpanded, setMetaExpanded] = useState(false);
   const [slashMenu, setSlashMenu] = useState<{ position: { top: number; left: number }; blockId: string } | null>(null);
   const [showBatchImport, setShowBatchImport] = useState(false);
-  const [showBatchEdit, setShowBatchEdit] = useState(false);
+  const [batchEditBaseline, setBatchEditBaseline] = useState<SmartTaskBlock[] | null>(null);
   const [showProjectShift, setShowProjectShift] = useState(false);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
   const [expandAll, setExpandAll] = useState<boolean | null>(null);
   const [showExpandMenu, setShowExpandMenu] = useState(false);
   const [collapsedDates, setCollapsedDates] = useState<Set<string>>(new Set());
@@ -307,7 +308,7 @@ const ProjectDocumentView: React.FC<ProjectDocumentViewProps> = ({
     () => groupedByDate.groups.reduce((sum, g) => sum + g.blocks.length, 0),
     [groupedByDate],
   );
-  const hasBatchDialog = showBatchImport || showBatchEdit || showProjectShift;
+  const hasBatchDialog = showBatchImport || batchEditBaseline !== null || showProjectShift;
   useEffect(() => {
     if (hasBatchDialog || renderBudget >= totalSmartCount) return;
     let cancelled = false;
@@ -417,24 +418,19 @@ const ProjectDocumentView: React.FC<ProjectDocumentViewProps> = ({
 
   // ── 批量编辑确认：将修改后的 blocks 整体合并回 task ──
   const handleBatchEditConfirm = useCallback(
-    async (rows: ParsedRow[]) => {
-      // 批量编辑目前只处理 smart-task，我们需要保留原来的 text blocks
-      const timelineState = useTimelineStore.getState();
-      const latestTask = timelineState.tasks.find((candidate) => candidate.id === task.id)
-        ?? timelineState.groups
-          .flatMap((group) => group.children)
-          .find((candidate) => candidate.id === task.id);
-      const currentBlocks = latestTask?.blocks ?? [];
+    async (rows: ParsedRow[], baselineRows: ParsedRow[]) => {
+      if (!batchEditBaseline) return;
+      const getLatestTask = () => {
+        const { tasks, groups } = useTimelineStore.getState();
+        return tasks.find((candidate) => candidate.id === task.id)
+          ?? groups.flatMap((group) => group.children).find((candidate) => candidate.id === task.id);
+      };
+      const latestTask = getLatestTask();
+      if (!latestTask) throw new Error('原项目已被删除，无法应用批量修改。');
+      const currentBlocks = latestTask.blocks ?? [];
+      const mergedBlocks = mergeConcurrentBatchEdit(rows, baselineRows, batchEditBaseline, currentBlocks);
       const currentSmartBlocks = currentBlocks.filter((block): block is SmartTaskBlock => block.type === 'smart-task');
-      const editedSmartBlocks = mergeBatchEditRows(rows, currentSmartBlocks);
-      const editedById = new Map(editedSmartBlocks.map((block) => [block.id, block]));
-      const mergedBlocks = currentBlocks.flatMap<Block>((block) => {
-        if (block.type !== 'smart-task') return [block];
-        const edited = editedById.get(block.id);
-        return edited ? [edited] : [];
-      });
-      const existingIds = new Set(currentSmartBlocks.map((block) => block.id));
-      mergedBlocks.push(...editedSmartBlocks.filter((block) => !existingIds.has(block.id)));
+      const editedById = new Map(getSmartTaskBlocks(mergedBlocks).map((block) => [block.id, block]));
 
       const completedBindingChanges = currentSmartBlocks.flatMap((currentBlock) => {
         const editedBlock = editedById.get(currentBlock.id);
@@ -456,6 +452,9 @@ const ProjectDocumentView: React.FC<ProjectDocumentViewProps> = ({
           graphNodes: nodes,
         });
         if (!bindingStrategy) return;
+        if (getLatestTask()?.blocks !== latestTask.blocks) {
+          throw new Error('项目任务刚刚更新，请重新确认批量修改。');
+        }
         completedBindingChanges.forEach(({ editedBlock }) => {
           useTimelineStore.getState().updateBlockHeader(
             task.id,
@@ -470,9 +469,9 @@ const ProjectDocumentView: React.FC<ProjectDocumentViewProps> = ({
       }
 
       updateTaskBlocks(task.id, mergedBlocks);
-      setShowBatchEdit(false);
+      setBatchEditBaseline(null);
     },
-    [nodes, updateTaskBlocks, task.id]
+    [batchEditBaseline, nodes, updateTaskBlocks, task.id]
   );
 
   // ── 拖拽排序 & 跨日排期 ──
@@ -907,6 +906,7 @@ const ProjectDocumentView: React.FC<ProjectDocumentViewProps> = ({
 
           <div className="pdv-expand-toggle">
             <button
+              ref={moreButtonRef}
               type="button"
               className="pdv-btn"
               onClick={() => setShowExpandMenu(!showExpandMenu)}
@@ -954,7 +954,7 @@ const ProjectDocumentView: React.FC<ProjectDocumentViewProps> = ({
                 <button
                   type="button"
                   className="pdv-expand-option pdv-expand-option--icon"
-                  onClick={() => { setShowBatchEdit(true); setShowExpandMenu(false); }}
+                  onClick={() => { setBatchEditBaseline(smartBlocks); setShowExpandMenu(false); }}
                 >
                   <ListTree size={14} /> 编辑任务详情
                 </button>
@@ -1059,11 +1059,11 @@ const ProjectDocumentView: React.FC<ProjectDocumentViewProps> = ({
       )}
 
       {/* ── 批量编辑对话框 ── */}
-      {showBatchEdit && createPortal(
+      {batchEditBaseline && createPortal(
         <BatchEditDialog
           task={currentTask}
-          initialBlocks={smartBlocks}
-          onClose={() => setShowBatchEdit(false)}
+          initialBlocks={batchEditBaseline}
+          onClose={() => setBatchEditBaseline(null)}
           onConfirm={handleBatchEditConfirm}
         />,
         document.body,
@@ -1074,6 +1074,7 @@ const ProjectDocumentView: React.FC<ProjectDocumentViewProps> = ({
           taskName={currentTask.name}
           onClose={() => setShowProjectShift(false)}
           onApplied={setShiftFeedback}
+          returnFocusRef={moreButtonRef}
         />
       )}
     </aside>

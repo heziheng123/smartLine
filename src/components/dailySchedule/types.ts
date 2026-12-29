@@ -68,6 +68,8 @@ export interface TimeBlock {
   startTime: string;
   /** 结束时间（HH:mm 格式，如 "15:30"） */
   endTime: string;
+  /** Fixed event metadata on a free time block. */
+  event?: { location?: string };
   /** @deprecated 状态现在是实时计算派生的，不需要持久化 */
   completed?: boolean;
   /** 生活安排的权威完成日期。 */

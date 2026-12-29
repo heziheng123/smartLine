@@ -177,7 +177,7 @@ test('non-final rounds stay direct while daily schedule uses the same final-roun
   await expect(page.getByRole('dialog', { name: '这是当前最后一轮复习' })).toHaveCount(0);
   await expect(page.getByLabel('取消第 1 轮完成')).toBeVisible();
 
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   const card = page.locator('.ds-item').filter({ hasText: '末轮提醒测试' });
   await expect(card).toBeVisible();
   await card.getByRole('button', { name: '完成：末轮提醒测试' }).click();

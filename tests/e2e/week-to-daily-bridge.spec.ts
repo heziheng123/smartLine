@@ -53,11 +53,16 @@ test('milestones appear on their exact date without becoming schedulable tasks',
     });
   }, { selectedDate: today, otherDate: nextWeek });
 
-  await page.getByTitle('每日安排').click();
-  const headerMilestones = page.locator('.ds-header-milestones');
+  await page.getByTitle('日程').click();
+  const board = page.locator('.ds-body');
+  await expect(board).toBeVisible();
+  const useEventDrawer = await board.getAttribute('data-event-layout') === 'drawer';
+  if (useEventDrawer) await page.getByRole('button', { name: /^今日事件/ }).click();
+  const headerMilestones = page.getByRole('region', { name: '今日事件' });
   await expect(headerMilestones).toContainText('版本上线');
   await expect(headerMilestones).toContainText('验收评审');
   await expect(headerMilestones).not.toContainText('下周节点');
+  if (useEventDrawer) await page.getByRole('button', { name: '关闭事件侧栏' }).click();
   await expect(page.locator('.ds-day-overview')).toContainText('0 项待安排');
 
   await page.getByTitle('周矩阵').click();

@@ -33,21 +33,21 @@ const businessSnapshot = async (page: Page) => page.evaluate(async () => {
   });
 });
 
-const stableBusinessSnapshot = async (page: Page) => {
-  let previous = await businessSnapshot(page);
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    await page.waitForTimeout(100);
-    const current = await businessSnapshot(page);
-    if (current === previous) return current;
-    previous = current;
-  }
-  return previous;
+const waitForBusinessHydration = async (page: Page) => {
+  await expect.poll(() => page.evaluate(async () => {
+    const stores = await import('/src/testing/workspaceStoreAccess.ts');
+    return [
+      stores.useTimelineStore, stores.useDailyScheduleStore, stores.useEbbStore,
+      stores.useGraphStore, stores.useLifeMapStore,
+    ].every((store) => store.getState().isHydrated);
+  }), { timeout: 20_000 }).toBe(true);
 };
 
 test('opening and closing the mind map leaves every existing business store unchanged', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible();
-  const before = await stableBusinessSnapshot(page);
+  await waitForBusinessHydration(page);
+  const before = await businessSnapshot(page);
 
   await page.getByTitle('地图工作区').click();
   await expect(page.getByTestId('mind-map-workspace')).toBeVisible();
@@ -61,7 +61,7 @@ test('opening and closing the mind map leaves every existing business store unch
   await page.getByTitle('项目规划').click();
   await expect(page.getByTitle('项目规划')).toHaveAttribute('aria-selected', 'true');
 
-  expect(await stableBusinessSnapshot(page)).toBe(before);
+  expect(await businessSnapshot(page)).toBe(before);
 });
 
 for (const viewport of [
@@ -73,12 +73,13 @@ for (const viewport of [
     test.skip(testInfo.project.name !== 'desktop-chromium');
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     await page.goto('/');
-    const before = await stableBusinessSnapshot(page);
-  await page.getByTitle('地图工作区').click();
+    await waitForBusinessHydration(page);
+    const before = await businessSnapshot(page);
+    await page.getByTitle('地图工作区').click();
     await expect(page.getByTestId('mind-map-workspace')).toBeVisible();
     await page.getByTestId('mind-map-title').fill(`隔离验收 ${viewport.width}`);
     await expect(page.getByTestId('mind-map-save-status')).toHaveText('已保存');
     await page.getByTitle('项目规划').click();
-    expect(await stableBusinessSnapshot(page)).toBe(before);
+    expect(await businessSnapshot(page)).toBe(before);
   });
 }

@@ -54,9 +54,13 @@ export function extractMindMapWikiLinks(source: string) {
 
 export function mindMapBacklinks(nodes: Iterable<MindMapNode>, target: MindMapNode) {
   const targetName = target.text.trim().toLocaleLowerCase();
-  if (!targetName) return [];
-  return [...nodes].filter((node) => node.id !== target.id && extractMindMapWikiLinks(`${node.text}\n${node.note}`)
-    .some((name) => name.toLocaleLowerCase() === targetName));
+  return [...nodes].filter((node) => {
+    if (node.id === target.id) return false;
+    const source = `${node.text}\n${node.note}`;
+    return (source.includes('#mind-map-node:') && [...source.matchAll(/#mind-map-node:([\w%.-]+)/g)].some((match) => {
+      try { return decodeURIComponent(match[1]) === target.id; } catch { return false; }
+    })) || Boolean(targetName && source.includes('[[') && extractMindMapWikiLinks(source).some((name) => name.toLocaleLowerCase() === targetName));
+  });
 }
 
 export function setMindMapTaskChecked(source: string, taskIndex: number, checked: boolean) {
@@ -67,26 +71,56 @@ export function setMindMapTaskChecked(source: string, taskIndex: number, checked
   });
 }
 
-export function renderMindMapMarkdown(source: string, linkTargets: Iterable<Pick<MindMapNode, 'id' | 'text'>> = []) {
+export function renderMindMapMarkdown(
+  source: string,
+  linkTargets: Iterable<Pick<MindMapNode, 'id' | 'text'>> = [],
+  { readOnly = false } = {},
+) {
   const links = new Map<string, string>();
   for (const target of linkTargets) {
     const name = target.text.trim().toLocaleLowerCase();
     if (name && !links.has(name)) links.set(name, target.id);
   }
-  const resolved = (source || '').replace(/\[\[([^\]\n]{1,200})\]\]/g, (original, rawName: string) => {
-    const name = rawName.trim();
-    const id = links.get(name.toLocaleLowerCase());
-    return id ? `[${name.replace(/([\\\]])/g, '\\$1')}](#mind-map-node:${encodeURIComponent(id)})` : original;
-  });
   const renderer = new marked.Renderer();
   renderer.code = ({ text, lang }) => {
     const highlighted = highlightCode(text, lang ?? '');
     const language = highlighted.language ? ` data-language="${highlighted.language}"` : '';
-    return `<pre${language}><code>${highlighted.html}</code></pre>`;
+    const sourceLanguage = lang?.trim() ? ` data-source-language="${escapeHtml(lang.trim())}"` : '';
+    return `<pre${language}${sourceLanguage}><code>${highlighted.html}</code></pre>`;
   };
-  const html = marked.parse(resolved, { async: false, breaks: true, gfm: true, renderer })
-    .replace(/ disabled=""(?= type="checkbox")/g, '');
-  return DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
+  const html = marked.parse(source || '', { async: false, breaks: true, gfm: true, renderer });
+  const safeHtml = DOMPurify.sanitize(readOnly ? html : html.replace(/ disabled=""(?= type="checkbox")/g, ''), { USE_PROFILES: { html: true } });
+  if (!source.includes('[[') || links.size === 0 || typeof document === 'undefined') return safeHtml;
+  const root = document.createElement('div');
+  root.innerHTML = safeHtml;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  for (let current = walker.nextNode(); current; current = walker.nextNode()) {
+    if (!current.parentElement?.closest('a, code, pre')) textNodes.push(current as Text);
+  }
+  for (const node of textNodes) {
+    const value = node.textContent ?? '';
+    const matches = [...value.matchAll(/\[\[([^\]\n]{1,200})\]\]/g)];
+    if (!matches.length) continue;
+    const fragment = document.createDocumentFragment();
+    let cursor = 0;
+    for (const match of matches) {
+      const name = match[1].trim();
+      const id = links.get(name.toLocaleLowerCase());
+      fragment.append(value.slice(cursor, match.index));
+      if (id) {
+        const anchor = document.createElement('a');
+        anchor.setAttribute('href', `#mind-map-node:${encodeURIComponent(id)}`);
+        anchor.setAttribute('data-wiki-link', 'true');
+        anchor.textContent = name;
+        fragment.append(anchor);
+      } else fragment.append(match[0]);
+      cursor = match.index + match[0].length;
+    }
+    fragment.append(value.slice(cursor));
+    node.replaceWith(fragment);
+  }
+  return root.innerHTML;
 }
 
 export function renderMindMapLatex(source: string) {

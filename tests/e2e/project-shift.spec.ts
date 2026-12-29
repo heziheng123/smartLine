@@ -83,13 +83,28 @@ test('project shift moves eligible tasks and daily placements as one undoable op
     };
   }).toEqual({ old: 0, next: ['project-blk:shift-project::shift-standard'] });
 
+  await page.evaluate(async () => {
+    const { useTimelineStore } = await import('/src/testing/workspaceStoreAccess.ts');
+    const store = useTimelineStore.getState();
+    const project = store.tasks.find((task) => task.id === 'shift-project')!;
+    const original = project.blocks.find((block) => block.type === 'smart-task' && block.id === 'shift-standard')!;
+    store.updateTask({
+      ...project,
+      name: 'Renamed after the shift',
+      blocks: [
+        ...project.blocks.map((block) => block.id === original.id ? { ...block, body: '<p>Later notes</p>' } : block),
+        { ...original, id: 'added-after-shift', body: '<p>New task</p>' },
+      ],
+    });
+  });
   await page.getByRole('status').getByRole('button', { name: '撤销' }).click();
   await expect(page.getByRole('status')).toHaveCount(0);
   await expect.poll(async () => {
-    const data = await readIndexedValue<{ tasks?: Array<{ id: string; start: string; blocks: Array<{ id: string; header: { date?: string } }> }> }>(page, 'timeline_data', 'smart-timeline-data');
+    const data = await readIndexedValue<{ tasks?: Array<{ id: string; name: string; start: string; blocks: Array<{ id: string; body: string; header: { date?: string } }> }> }>(page, 'timeline_data', 'smart-timeline-data');
     const project = data?.tasks?.find((task) => task.id === 'shift-project');
-    return { start: project?.start, date: project?.blocks.find((block) => block.id === 'shift-standard')?.header.date };
-  }).toEqual({ start: today, date: today });
+    const restored = project?.blocks.find((block) => block.id === 'shift-standard');
+    return { start: project?.start, date: restored?.header.date, body: restored?.body, name: project?.name, added: project?.blocks.some((block) => block.id === 'added-after-shift') };
+  }).toEqual({ start: today, date: today, body: '<p>Later notes</p>', name: 'Renamed after the shift', added: true });
 });
 
 test('batch schedule adjustment previews selection and both directions before applying', async ({ page }) => {
@@ -99,6 +114,12 @@ test('batch schedule adjustment previews selection and both directions before ap
   await page.getByRole('button', { name: '批量调整排期' }).click();
 
   const dialog = page.getByRole('dialog', { name: '批量调整排期' });
+  await expect(dialog).toContainText('1个截止日期风险');
+  await page.evaluate(async () => {
+    const { useTimelineStore } = await import('/src/testing/workspaceStoreAccess.ts');
+    useTimelineStore.getState().updateBlockHeader('shift-project', 'shift-standard', { deadline: undefined });
+  });
+  await expect(dialog.getByText('1个截止日期风险')).toHaveCount(0);
   const taskCheckbox = dialog.locator('.psd-task-list input[type="checkbox"]');
   await expect(taskCheckbox).toBeChecked();
   await dialog.getByRole('button', { name: '取消全选' }).click();

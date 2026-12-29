@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   MIND_MAP_SCHEMA_VERSION,
+  MIND_MAP_NOTE_MAX_LENGTH,
   MindMapVersionError,
   createEmptyMindMapDocument,
   createMindMapEdge,
@@ -142,6 +143,14 @@ test('task metadata is normalized and snapshots retain restorable documents', ()
   })));
   assert.equal(snapshots.length, 12);
   assert.equal(restoreMindMapSnapshot(snapshots[0])?.id, document.id);
+});
+
+test('long node documents survive normalization without silent truncation', () => {
+  const document = createEmptyMindMapDocument('长文', { id: 'long-note', now: 1 });
+  document.nodes.chapter = { ...node('chapter'), note: '文'.repeat(50_000) };
+  assert.equal(normalizeMindMapDocument(document)?.nodes.chapter.note.length, 50_000);
+  document.nodes.chapter.note = '文'.repeat(MIND_MAP_NOTE_MAX_LENGTH + 1);
+  assert.equal(normalizeMindMapDocument(document)?.nodes.chapter.note.length, MIND_MAP_NOTE_MAX_LENGTH);
 });
 
 test('semantic presentation, icon and tags survive normalization with bounded values', () => {

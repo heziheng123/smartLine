@@ -466,6 +466,17 @@
   transform: translateX(-50%);
 }
 
+@media (min-width: 1100px) {
+  .canvas:has([aria-label='节点文档面板']) .floatingToolbar {
+    left: calc((100% - var(--document-width, 460px)) / 2);
+    max-width: calc(100% - var(--document-width, 460px) - 24px);
+  }
+}
+
+@media (max-width: 1099px) {
+  .canvas:has([aria-label='节点文档面板']) .floatingToolbar { display: none; }
+}
+
 .floatingToolbar button {
   display: inline-flex;
   min-width: max-content;

@@ -29,7 +29,7 @@ const openProjectTaskCard = async (page: Page, taskTitle = 'E2E完成撤销任�
   const card = page.locator('.stb-card').filter({ hasText: taskTitle });
   await page.locator('.pdv-container').waitFor({ state: 'visible', timeout: 1_500 }).catch(() => undefined);
   if (!await page.locator('.pdv-container').isVisible()) {
-    await page.locator('.tl-seg').filter({ hasText: 'E2E项目' }).first().click();
+    await page.locator('.tl-seg').filter({ hasText: 'E2E项目' }).first().press('Enter');
   }
   await expect(card).toBeVisible();
   return card;
@@ -48,7 +48,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('completion from daily schedule stays committed without creating a history-library entry', async ({ page }) => {
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   const card = page.locator('.ds-item').filter({ hasText: 'E2E完成撤销任务' });
   await expect(card).toBeVisible();
   await card.locator('.ds-item-check').click();
@@ -56,12 +56,12 @@ test('completion from daily schedule stays committed without creating a history-
   await expect(page.getByTitle('最近操作与回收站')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => localStorage.getItem('line-operation-history-v2'))).toBeNull();
   await page.reload();
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   await expect(page.locator('.ds-item').filter({ hasText: 'E2E完成撤销任务' })).toHaveClass(/ds-item--completed/);
 });
 
 test('daily pool uses compact drag-only cards without schedule buttons', async ({ page }) => {
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   if ((page.viewportSize()?.width ?? 1200) <= 900) {
     await page.locator('.ds-task-pool-trigger').click();
     await expect(page.getByLabel('待安排任务池')).toHaveClass(/ds-right--open/);
@@ -77,6 +77,7 @@ test('daily pool uses compact drag-only cards without schedule buttons', async (
 });
 
 test('permanent task deletion requires confirmation and leaves no recycle entry', async ({ page }) => {
+  await page.getByRole('tab', { name: '项目规划' }).click();
   const project = page.locator('.tl-seg').filter({ hasText: 'E2E项目' }).first();
   await expect(project).toBeVisible();
   await project.click({ button: 'right' });
@@ -93,7 +94,7 @@ test('permanent task deletion requires confirmation and leaves no recycle entry'
   await expect(project).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => localStorage.getItem('line-recycle-bin-v1'))).toBeNull();
 
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   await expect(page.locator('.ds-item').filter({ hasText: 'E2E完成撤销任务' })).toHaveCount(0);
 });
 
@@ -136,7 +137,7 @@ test('batch edit can explicitly clear a schedule date and keep the task unschedu
   await page.locator('.bi-dialog').getByRole('button', { name: '取消' }).click();
 
   await page.getByLabel('关闭项目文档').click();
-  await page.getByRole('tab', { name: '每日安排' }).click();
+  await page.getByRole('tab', { name: '日程' }).click();
   await expect(page.locator('.ds-item').filter({ hasText: 'E2E完成撤销任务' })).toHaveCount(0);
 });
 
@@ -172,25 +173,25 @@ test('legacy quantity task without a start date is repaired and returns to the d
   const projectCard = page.locator('.stb-card').filter({ hasText: '待恢复背诵任务' });
   await expect(projectCard).toBeVisible();
   await expect(projectCard).not.toContainText('未排期');
-  await page.getByRole('tab', { name: '每日安排' }).click();
+  await page.getByRole('tab', { name: '日程' }).click();
   await expect(page.locator('.ds-pool-item').filter({ hasText: '待恢复背诵任务' })).toBeVisible();
 });
 
 test('operation history is not persisted across refresh', async ({ page }) => {
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   const card = page.locator('.ds-item').filter({ hasText: 'E2E完成撤销任务' });
   await card.locator('.ds-item-check').click();
   await expect(card).toHaveClass(/ds-item--completed/);
   await expect.poll(() => page.evaluate(() => localStorage.getItem('line-operation-history-v2'))).toBeNull();
   await page.reload();
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   const refreshedCard = page.locator('.ds-item').filter({ hasText: 'E2E完成撤销任务' });
   await expect(refreshedCard).toHaveClass(/ds-item--completed/);
   await expect(page.getByTitle('最近操作与回收站')).toHaveCount(0);
 });
 
 test('multiple operations never surface a central history list', async ({ page }) => {
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   const card = page.locator('.ds-item').filter({ hasText: 'E2E完成撤销任务' });
   await card.locator('.ds-item-check').click();
   await card.locator('.ds-item-check').click();
@@ -218,7 +219,7 @@ test('EBB completion remains committed without a global undo library', async ({ 
 });
 
 test('daily schedule drag between slots remains committed after refresh', async ({ page }) => {
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   const afternoon = page.getByTestId('daily-slot-afternoon');
   await page.waitForFunction(() => typeof (window as typeof window & { __e2eDailyDragEnd?: unknown }).__e2eDailyDragEnd === 'function');
   await page.evaluate(() => (window as typeof window & { __e2eDailyDragEnd: (result: unknown) => void }).__e2eDailyDragEnd({
@@ -228,7 +229,7 @@ test('daily schedule drag between slots remains committed after refresh', async 
   }));
   await expect(afternoon.locator('.ds-item').filter({ hasText: 'E2E完成撤销任务' })).toBeVisible();
   await page.reload();
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   await expect(page.getByTestId('daily-slot-afternoon').locator('.ds-item').filter({ hasText: 'E2E完成撤销任务' })).toBeVisible();
 });
 
@@ -255,7 +256,7 @@ test('week matrix drag reschedule remains committed after refresh', async ({ pag
 });
 
 test('daily schedule keeps the real drag transform and visual feedback', async ({ page }) => {
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   const mobilePoolTrigger = page.locator('.ds-task-pool-trigger');
   const compactPool = (page.viewportSize()?.width ?? 1200) <= 900;
   if (compactPool) {
@@ -339,7 +340,7 @@ test('project quantity task suggests a daily target and keeps its daily duration
   await batchDialog.getByRole('button', { name: '取消' }).click();
   await page.getByRole('button', { name: '关闭项目文档' }).click();
 
-  await page.getByRole('tab', { name: '每日安排' }).click();
+  await page.getByRole('tab', { name: '日程' }).click();
 
   const poolCard = page.locator('.ds-pool-item').filter({ hasText: '考研数学题库' });
   await expect(poolCard).toContainText('剩余 800 题');
@@ -391,7 +392,7 @@ test('project quantity task suggests a daily target and keeps its daily duration
   await expect(afternoonCard.getByRole('button', { name: '补到 80 题' })).toContainText('补45');
 
   await page.reload();
-  await page.getByRole('tab', { name: '每日安排' }).click();
+  await page.getByRole('tab', { name: '日程' }).click();
   const refreshedCard = page.getByTestId('daily-slot-afternoon').locator('.ds-item').filter({ hasText: '考研数学题库' });
   await expect(refreshedCard).not.toHaveClass(/ds-item--completed/);
   await expect(refreshedCard).toContainText('今日 35/80 题');
@@ -400,7 +401,7 @@ test('project quantity task suggests a daily target and keeps its daily duration
   await expect(refreshedCard).toContainText('今日 80/80 题');
   await expect(page.getByTitle('最近操作与回收站')).toHaveCount(0);
   await page.reload();
-  await page.getByRole('tab', { name: '每日安排' }).click();
+  await page.getByRole('tab', { name: '日程' }).click();
   const completedCard = page.getByTestId('daily-slot-afternoon').locator('.ds-item').filter({ hasText: '考研数学题库' });
   await expect(completedCard).toHaveClass(/ds-item--completed/);
   await expect(completedCard).toContainText('今日 80/80 题');

@@ -3,6 +3,7 @@ import type { LifeMapData } from '@/lifeMap/types';
 import { repairMindMapTreeForest } from './treeValidation';
 
 export const MIND_MAP_SCHEMA_VERSION = 13;
+export const MIND_MAP_NOTE_MAX_LENGTH = 200_000;
 export const DEFAULT_DOCUMENT_TITLE = '未命名思维导图';
 
 export type MindMapSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
@@ -634,7 +635,7 @@ function normalizeNode(value: unknown, now: number): MindMapNode | null {
       ? [...new Set(value.summarySourceIds.slice(0, 200).flatMap((sourceId) => safeId(sourceId) ?? []))]
       : [],
     colorMode: value.colorMode === 'inherit' || value.colorMode === 'custom' ? value.colorMode : 'auto',
-    note: safeString(value.note, '', 20_000),
+    note: safeString(value.note, '', MIND_MAP_NOTE_MAX_LENGTH),
     taskStatus: value.taskStatus === 'todo' || value.taskStatus === 'doing' || value.taskStatus === 'done' ? value.taskStatus : 'none',
     priority: value.priority === 'low' || value.priority === 'medium' || value.priority === 'high' ? value.priority : 'none',
     dueDate: /^\d{4}-\d{2}-\d{2}$/.test(safeString(value.dueDate, '', 10)) ? safeString(value.dueDate, '', 10) : null,

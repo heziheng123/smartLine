@@ -112,6 +112,33 @@ const daily = {
   },
 };
 
+test('quick review creation shows a warning before committing a round outside its planning limits', async ({ page }) => {
+  test.setTimeout(60_000);
+  const filledDays = [dueDates[0], addDays(today, 2)];
+  await openEbbLibrary(page);
+  await page.evaluate(async (dates) => {
+    const { useEbbStore } = await import('/src/ebb/store.ts');
+    const { ebbSettings } = useEbbStore.getState();
+    const reviewTasks = dates.map((dueDate, index) => ({
+      id: `full-day-${index}`, topicName: `已有计划 ${index}`, dueDate, originalDueDate: dueDate,
+      roundOrder: 1, isCompleted: false, complexity: 'normal' as const, smStatus: 'scheduled' as const,
+    }));
+    useEbbStore.getState().replaceEbbData({
+      reviewTasks, inboxItems: [], outlineNodes: [], ebbSettings: { ...ebbSettings, dailyTaskLimit: 1, maxSpreadDays: 1 },
+    });
+  }, filledDays);
+  await page.getByRole('button', { name: '快速添加复习内容' }).click();
+  const editor = page.locator('.eb-modal').filter({ hasText: '添加学习内容' });
+  await editor.getByLabel(/学习内容名称/).fill('新学习内容');
+  await editor.getByLabel(/学习日期/).fill(today);
+  await editor.getByLabel(/复习间隔/).fill('1');
+  await editor.getByRole('button', { name: '直接入库' }).click();
+  await expect(editor.getByRole('alert')).toContainText('1 轮在允许顺延的范围内找不到');
+  await expect(editor.getByText(`${filledDays[0]} · 需确认`)).toBeVisible();
+  await editor.getByRole('button', { name: /确认入库/ }).click();
+  await expectReviewTaskCount(page, 3);
+});
+
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(({ taskData, reviewData, dateData }) => {
     if (sessionStorage.getItem('ebb-batch-test-seeded') === '1') return;
@@ -211,7 +238,7 @@ test('batch trim updates rounds, daily references and knowledge color without hi
   await nodeLabel.evaluate((element) => element.parentElement?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
   await expect(page.getByLabel('学习状态总览')).toContainText('已掌握');
 
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   await page.locator('.ds-date-input').fill(dueDates[2]);
   await expect(page.locator('.ds-item').filter({ hasText: '批量颜色联动知识' })).toHaveCount(0);
   await expect(page.getByTitle('最近操作与回收站')).toHaveCount(0);
@@ -326,7 +353,7 @@ test('appended rounds preserve existing daily arrangements without creating a hi
   await expectReviewTaskCount(page, 5);
   await expect(page.getByTitle('最近操作与回收站')).toHaveCount(0);
 
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   await page.locator('.ds-date-input').fill(dueDates[2]);
   await expect(page.locator('.ds-item').filter({ hasText: '批量颜色联动知识' })).toBeVisible();
 });

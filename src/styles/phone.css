@@ -33,17 +33,18 @@
 
   .tl-app--phone .tl-dock-btn {
     width: 44px;
-    min-width: 44px;
     height: 44px;
     gap: 5px;
-    flex: 0 0 44px;
+    flex: 0 1 44px;
+    min-width: 0;
     border-radius: 13px;
     transition: width .18s ease, flex-basis .18s ease, background-color .18s ease;
   }
 
   .tl-app--phone .tl-dock-btn--active {
     width: 64px;
-    flex-basis: 64px;
+    flex: 0 1 64px;
+    min-width: 46px;
     padding-inline: 9px;
   }
 

@@ -60,7 +60,7 @@ function isValidClockTime(value: unknown): value is string {
   return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
-function isValidTimeRange(startTime: unknown, endTime: unknown): boolean {
+export function isValidTimeRange(startTime: unknown, endTime: unknown): boolean {
   return isValidClockTime(startTime) && isValidClockTime(endTime) && startTime < endTime;
 }
 
@@ -90,11 +90,13 @@ export function normalizeDailySchedules(
     });
     const blocks = (Array.isArray(day.blocks) ? day.blocks : []).flatMap((block) => {
       if (!block || typeof block.id !== 'string' || usedIds.has(block.id)) return [];
-      if (!isValidClockTime(block.startTime) || !isValidClockTime(block.endTime)) return [];
-      if (block.startTime >= block.endTime) return [];
+      if (!isValidTimeRange(block.startTime, block.endTime)) return [];
       usedIds.add(block.id);
+      const { event, ...timeBlock } = block;
+      const fixedEvent = block.source === 'free' && event && typeof event === 'object' && !Array.isArray(event);
       return [{
-        ...block,
+        ...timeBlock,
+        ...(fixedEvent ? { event: typeof event.location === 'string' ? { location: event.location } : {} } : {}),
         completedDate: block.source === 'free' && block.completedDate !== date
           ? undefined
           : block.completedDate,
@@ -195,7 +197,7 @@ interface DailyScheduleStore {
   addTimeBlock: (date: string, block: Omit<TimeBlock, 'id'>) => void;
 
   /** 更新时间块 */
-  updateTimeBlock: (date: string, blockId: string, patch: Partial<TimeBlock>) => void;
+  updateTimeBlock: (date: string, blockId: string, patch: Partial<TimeBlock>, targetDate?: string) => void;
 
   /** 删除时间块 */
   removeTimeBlock: (date: string, blockId: string) => void;
@@ -416,20 +418,22 @@ export const useDailyScheduleStore = create<WithLiveblocks<DailyScheduleStore>>(
           });
         },
 
-        updateTimeBlock: (date, blockId, patch) => {
+        updateTimeBlock: (date, blockId, patch, targetDate = date) => {
           set((state) => {
+            const day = state.schedules[date];
+            const existing = day?.blocks.find((block) => block.id === blockId);
+            if (!day || !existing) return state;
+            const candidate = { ...existing, ...patch };
+            if (!isValidTimeRange(candidate.startTime, candidate.endTime)) return state;
             const schedules = { ...state.schedules };
-            const day = schedules[date];
-            if (!day) return state;
-            const blocks = (day.blocks ?? []).map((b) =>
-              b.id === blockId
-                ? (() => {
-                    const candidate = { ...b, ...patch };
-                    return isValidTimeRange(candidate.startTime, candidate.endTime) ? candidate : b;
-                  })()
-                : b,
-            );
-            schedules[date] = { ...day, blocks };
+            if (targetDate === date) {
+              schedules[date] = { ...day, blocks: day.blocks.map((block) => block.id === blockId ? candidate : block) };
+            } else {
+              const target = schedules[targetDate] ?? { date: targetDate, items: [], blocks: [] };
+              if ([...target.items, ...target.blocks].some((entry) => entry.id === blockId)) return state;
+              schedules[date] = { ...day, blocks: day.blocks.filter((block) => block.id !== blockId) };
+              schedules[targetDate] = { ...target, blocks: [...target.blocks, candidate] };
+            }
             saveSchedules(schedules);
             return { schedules };
           });

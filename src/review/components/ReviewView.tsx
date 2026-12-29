@@ -29,8 +29,8 @@ import { cleanExpiredVoiceAudio, eraseVoiceAudio, localReviewDeviceId, prepareVo
 import AnnotatedReviewText from '@/review/components/AnnotatedReviewText';
 import ReviewArchive from '@/review/components/ReviewArchive';
 import VoiceCaptureButton from '@/review/components/VoiceCaptureButton';
-import { loadDailyReviews, loadReviewSyncStates, loadReviewTextDrafts, saveDailyReview, saveDailyReviews, saveReviewSyncStates, saveReviewTextDrafts, type ReviewSyncState } from '@/review/repository';
-import { enqueueReviewSync, fetchRemoteReview, flushReviewOutbox, recordReviewServerRevision, resolveReviewConflict, sterilizeAsrDraft, structureReview, transcribeVoiceSegment, type PersonalTerm } from '@/review/sync';
+import { loadDailyReviews, loadReviewSyncStates, loadReviewTextDrafts, saveDailyReview, updateDailyReviews, saveReviewTextDrafts, type ReviewSyncState } from '@/review/repository';
+import { enqueueReviewSync, fetchRemoteReview, flushReviewOutbox, recordReviewRemoteConflict, recordReviewServerRevision, resolveReviewConflict, sterilizeAsrDraft, structureReview, transcribeVoiceSegment, type PersonalTerm } from '@/review/sync';
 import { useAuth } from '@/auth/AuthContext';
 import { todayStr } from '@/utils/dateSafe';
 
@@ -93,7 +93,12 @@ export default function ReviewView({ targetDate, onClose, initialMode = 'today' 
       }));
       if (!active) return;
       reviewsRef.current = repaired; setReviews(repaired); setTextDrafts(drafts); setSyncStates(states);
-      if (repaired.some((item, index) => item !== storedReviews[index])) await saveDailyReviews(repaired);
+      const repairs = new Map(repaired.flatMap((item, index) => item === storedReviews[index]
+        ? [] : [[item.id, { before: storedReviews[index], after: item }] as const]));
+      if (repairs.size) await updateDailyReviews((current) => current.map((item) => {
+        const repair = repairs.get(item.id);
+        return repair && item.updatedAt === repair.before.updatedAt && item.revision === repair.before.revision ? repair.after : item;
+      }));
     }).catch(() => { if (active) setStorageError('无法恢复本地录音，请暂时不要清理浏览器数据。'); });
     return () => { active = false; };
   }, []);
@@ -334,9 +339,8 @@ export default function ReviewView({ targetDate, onClose, initialMode = 'today' 
           void saveDailyReview(remote.review).catch(() => setStorageError('云端复盘未能缓存到本机。'));
           void recordReviewServerRevision(remote.review.id, remote.serverRevision).then(setSyncStates).catch(() => setStorageError('云端版本未能保存，请稍后重试同步。'));
         } else if (local && remote && remote.serverRevision > (syncStates[local.id]?.serverRevision ?? 0)) {
-          const next = { ...syncStates, [local.id]: { serverRevision: remote.serverRevision, status: 'conflict' as const, error: '云端已有更新，本机内容已保留。', remoteReview: remote.review } };
-          setSyncStates(next);
-          void saveReviewSyncStates(next).catch(() => setStorageError('同步冲突状态未能保存，请暂时不要关闭页面。'));
+          void recordReviewRemoteConflict(local.id, remote).then(setSyncStates)
+            .catch(() => setStorageError('同步冲突状态未能保存，请暂时不要关闭页面。'));
         }
         setReviewDate(date);
         changePage('today');

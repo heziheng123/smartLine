@@ -3,13 +3,11 @@ import {
   planProjectDailyShift,
   planProjectShift,
   projectShiftDailyPlacementsMatch,
-  projectShiftTaskDatesMatch,
   type ProjectDailyShiftPlan,
   type ProjectShiftPlan,
 } from '@/domain/projectShift';
 import { useTimelineStore } from '@/store';
-import { getUniqueTasks } from '@/store/timelineData';
-import type { Task } from '@/types';
+import type { SmartTaskBlock, Task } from '@/types';
 import { recordOperation, registerUndoExecutor } from './operationHistory';
 
 export interface ProjectShiftPreview {
@@ -47,38 +45,86 @@ function schedulesFromSnapshots(
   return schedules;
 }
 
-function resolveProject(taskId: string): Task | undefined {
-  const state = useTimelineStore.getState();
-  return getUniqueTasks(state.tasks, state.groups).find((task) => task.id === taskId);
+export function resolveShiftProject(taskId: string, state = useTimelineStore.getState()): Task | undefined {
+  const direct = state.tasks.find((task) => task.id === taskId);
+  if (direct) return direct;
+  for (const group of state.groups) {
+    const child = group.children.find((task) => task.id === taskId);
+    if (child) return child;
+  }
+  return undefined;
 }
 
-export function previewProjectShift(taskId: string, days: number, selectedBlockIds?: readonly string[]): ProjectShiftPreview {
-  const task = resolveProject(taskId);
+interface ProjectShiftBaseline {
+  task: Task;
+  schedules: ProjectDailyShiftPlan['nextSchedules'];
+}
+
+export function previewProjectShift(
+  taskId: string, days: number, selectedBlockIds?: readonly string[], baseline?: ProjectShiftBaseline,
+): ProjectShiftPreview {
+  const task = baseline?.task ?? resolveShiftProject(taskId);
   if (!task) throw new Error('项目已经不存在，请刷新后重试');
   const project = planProjectShift(task, days, selectedBlockIds);
-  const daily = planProjectDailyShift(useDailyScheduleStore.getState().schedules, project.tasks);
+  const daily = planProjectDailyShift(baseline?.schedules ?? useDailyScheduleStore.getState().schedules, project.tasks);
   return { project, daily };
 }
 
 function restoreProjectShift(payload: ProjectShiftUndoPayload): void | string {
-  const current = resolveProject(payload.taskId);
+  const current = resolveShiftProject(payload.taskId);
   if (!current) return '项目已经不存在';
-  if (!projectShiftTaskDatesMatch(current, payload.expectedTask)) return '项目任务在顺延后又发生了变化';
+  const { previousTask, expectedTask } = payload;
+  const fields = ['start', 'end'] as const;
+  const restoredTask = { ...current };
+  for (const field of fields) {
+    if (previousTask[field] === expectedTask[field]) continue;
+    if (current[field] !== expectedTask[field]) return '项目起止日期在改期后又发生了变化';
+    restoredTask[field] = previousTask[field];
+  }
+  const currentBlocks = current.blocks ?? [];
+  const indexById = new Map(currentBlocks.map((block, index) => [block.id, index]));
+  const expectedById = new Map(expectedTask.blocks?.map((block) => [block.id, block]));
+  const restoredBlocks = [...currentBlocks];
+  for (const before of previousTask.blocks ?? []) {
+    const after = expectedById.get(before.id);
+    if (before.type !== 'smart-task' || after?.type !== 'smart-task') continue;
+    const changed = (['date', 'frozenAt'] as const).filter((field) => before.header[field] !== after.header[field]);
+    if (!changed.length) continue;
+    const index = indexById.get(before.id);
+    const block = index === undefined ? undefined : currentBlocks[index];
+    if (index === undefined || block?.type !== 'smart-task'
+      || changed.some((field) => block.header[field] !== after.header[field])) {
+      return '项目任务的排期在改期后又发生了变化';
+    }
+    const header: SmartTaskBlock['header'] = { ...block.header };
+    for (const field of changed) header[field] = before.header[field];
+    restoredBlocks[index] = { ...block, header };
+  }
 
   const daily = useDailyScheduleStore.getState();
   if (!projectShiftDailyPlacementsMatch(daily.schedules, payload.expectedDailySchedules, payload.sourceIds)) {
     return '顺延后的每日安排又发生了变化';
   }
   daily.removeBySourceIds(payload.sourceIds);
-  useTimelineStore.getState().updateTask(payload.previousTask);
+  useTimelineStore.getState().updateTask({
+    ...restoredTask, blocks: restoredBlocks, blocksUpdatedAt: new Date().toISOString(),
+  });
   daily.restoreSourceSnapshots(payload.dailySnapshots);
 }
 
-export function shiftProjectSchedule(taskId: string, days: number, selectedBlockIds?: readonly string[]): ProjectShiftCommandResult {
+export function shiftProjectSchedule(
+  taskId: string,
+  days: number,
+  selectedBlockIds?: readonly string[],
+  baseline?: ProjectShiftBaseline,
+): ProjectShiftCommandResult {
   const timeline = useTimelineStore.getState();
   const daily = useDailyScheduleStore.getState();
   if (!timeline.isHydrated || !daily.isHydrated) {
     return { ok: false, error: '项目或每日安排仍在加载，请稍后重试' };
+  }
+  if (baseline && (baseline.task !== resolveShiftProject(taskId, timeline) || baseline.schedules !== daily.schedules)) {
+    return { ok: false, error: '项目或每日安排刚刚更新，请检查最新预览后再确认' };
   }
 
   let preview: ProjectShiftPreview;

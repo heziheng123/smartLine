@@ -218,6 +218,13 @@
 
 }
 
+@media (min-width: 760px) {
+  .surfaceWithDocument {
+    box-sizing: border-box;
+    padding-right: min(var(--document-width, 460px), calc(100% - 320px));
+  }
+}
+
 .projectReferenceActions button:first-child {
   color: var(--mm-accent);
   cursor: crosshair;
@@ -1638,6 +1645,8 @@
 .searchResults button:hover {
   background: var(--mm-surface-muted);
 }
+.searchResultText { display: inline-grid; max-width: calc(100% - 40px); vertical-align: middle; font-weight: 500; }
+.searchSnippet { overflow: hidden; color: var(--mm-text-muted); font-size: 11px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 
 .editor {
   position: absolute;
@@ -1738,6 +1747,55 @@
   -webkit-backdrop-filter: blur(16px) saturate(1.3);
 }
 
+.documentInspector {
+  position: fixed;
+  z-index: 10;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(var(--document-width, 460px), calc(100% - 320px));
+  height: 100vh;
+  max-height: none;
+  border: 0;
+  border-left: 1px solid var(--mm-border);
+  border-radius: 0;
+  background: var(--mm-surface);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.documentResizeHandle {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 10px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.documentResizeHandle:hover,
+.documentResizeHandle:focus-visible { background: color-mix(in srgb, var(--mm-accent) 22%, transparent); outline: 0; }
+
+.documentInspectorExpanded {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  width: 100vw;
+  height: 100vh;
+  max-height: none;
+  border: 0;
+  background: #f3f4f7;
+}
+
+@media (max-width: 759px) {
+  .documentInspector { left: 0; width: 100%; }
+  .documentResizeHandle { display: none; }
+  :global(.tl-app:has([aria-label='节点文档面板']) .tl-dock-wrapper) { display: none; }
+}
+
 .inspectorHeader {
   display: flex;
   min-height: 48px;
@@ -1767,6 +1825,15 @@
 .inspectorHeader button:hover {
   color: var(--mm-text);
   background: var(--mm-surface-muted);
+}
+
+.inspectorHeader .documentEntry {
+  width: auto;
+  min-width: 76px;
+  padding: 0 10px;
+  white-space: nowrap;
+  color: var(--mm-accent);
+  background: color-mix(in srgb, var(--mm-accent) 10%, var(--mm-surface));
 }
 
 .inspectorFields {
@@ -2601,6 +2668,27 @@
     max-height: min(48vh, 360px);
     overflow-y: auto;
     border-radius: var(--mm-radius-panel);
+  }
+
+  .documentInspector {
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    height: 100%;
+    max-height: none;
+  }
+
+  .documentResizeHandle { display: none; }
+
+  .documentInspectorExpanded {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+    transform: none;
   }
 
   .contextMenu {

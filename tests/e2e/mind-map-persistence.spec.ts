@@ -90,6 +90,36 @@ test('a pending edit is recovered from the emergency journal after pagehide', as
   await expect(page.getByTestId('mind-map-title')).toHaveValue('异常关闭恢复图');
 });
 
+test('an older save cannot clear a newer emergency journal', async ({ page }) => {
+  await openMindMap(page);
+  const recoveredTitle = await page.evaluate(async () => {
+    const { mindMapRepository, useMindMapStore } = await import('/src/mindMap/testing.ts');
+    const state = useMindMapStore.getState();
+    const older = state.document!;
+    const newer = { ...older, title: '较新的未落盘文档', updatedAt: older.updatedAt + 1 };
+    mindMapRepository.saveEmergency(newer);
+    mindMapRepository.schedule(older, state.index!);
+    await mindMapRepository.flush();
+    return JSON.parse(localStorage.getItem(`mind-map:emergency:${older.id}`) ?? 'null')?.title;
+  });
+  expect(recoveredTitle).toBe('较新的未落盘文档');
+});
+
+test('an old emergency journal cannot shadow a newer durable document', async ({ page }) => {
+  await openMindMap(page);
+  const result = await page.evaluate(async () => {
+    const { mindMapRepository, useMindMapStore } = await import('/src/mindMap/testing.ts');
+    const state = useMindMapStore.getState();
+    const older = state.document!;
+    const durable = { ...older, title: '更新的持久化版本', updatedAt: older.updatedAt + 1 };
+    await mindMapRepository.saveNow(durable, state.index);
+    mindMapRepository.saveEmergency(older);
+    const loaded = await mindMapRepository.loadDocument(older.id);
+    return [loaded?.title, localStorage.getItem(`mind-map:emergency:${older.id}`)];
+  });
+  expect(result).toEqual(['更新的持久化版本', null]);
+});
+
 test('a failed IndexedDB save keeps the edit in memory and the emergency journal', async ({ page }) => {
   await openMindMap(page);
   const result = await page.evaluate(async () => {

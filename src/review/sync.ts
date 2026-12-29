@@ -2,126 +2,190 @@ import { mergeDailyReviews, type DailyReview } from './model';
 import {
   loadReviewOutbox,
   loadReviewSyncStates,
+  mutateReviewSync,
   updateDailyReviews,
-  saveReviewOutbox,
-  saveReviewSyncStates,
   type ReviewOutboxJob,
   type ReviewSyncState,
 } from './repository';
 
-let activeFlush: Promise<Record<string, ReviewSyncState>> | null = null;
-let mutations = Promise.resolve();
-const newOperationId = () => `review-${crypto.randomUUID()}`;
+type SyncStates = Record<string, ReviewSyncState>;
+type RemoteReview = { review: DailyReview; serverRevision: number };
+let activeFlush: Promise<SyncStates> | null = null;
+let followUpFlush: Promise<SyncStates> | null = null;
 
-function serialize<T>(operation: () => Promise<T>): Promise<T> {
-  const next = mutations.catch(() => undefined).then(operation);
-  mutations = next.then(() => undefined, () => undefined);
-  return next;
-}
-
-function pendingState(current: ReviewSyncState | undefined): ReviewSyncState {
-  return { serverRevision: current?.serverRevision ?? null, status: 'sync_pending' };
-}
-
-export async function enqueueReviewSync(review: DailyReview): Promise<Record<string, ReviewSyncState>> {
-  return serialize(async () => {
-  const [jobs, states] = await Promise.all([loadReviewOutbox(), loadReviewSyncStates()]);
-  const current = states[review.id];
-  // A newer server copy must be merged explicitly before another full-document
-  // write is queued. Otherwise the edit after a 409 can overwrite remote-only data.
-  if (current?.status === 'conflict' && current.remoteReview) return states;
-  const job: ReviewOutboxJob = {
-    operationId: newOperationId(), review, baseRevision: current?.serverRevision ?? null, attempts: 0, createdAt: new Date().toISOString(),
+function makeJob(review: DailyReview, baseRevision: number | null): ReviewOutboxJob {
+  return {
+    operationId: `review-${crypto.randomUUID()}`,
+    review,
+    baseRevision,
+    attempts: 0,
+    createdAt: new Date().toISOString(),
   };
-  const nextJobs = [...jobs.filter((item) => item.review.id !== review.id), job];
-  const nextStates = { ...states, [review.id]: pendingState(current) };
-  await Promise.all([saveReviewOutbox(nextJobs), saveReviewSyncStates(nextStates)]);
-  return nextStates;
+}
+
+export function enqueueReviewSync(review: DailyReview): Promise<SyncStates> {
+  return mutateReviewSync((jobs, states) => {
+    const current = states[review.id];
+    if (current?.status === 'conflict' && current.remoteReview) return { result: states };
+    const serverRevision = current?.serverRevision ?? null;
+    const next = { ...states, [review.id]: { serverRevision, status: 'sync_pending' as const } };
+    return {
+      result: next,
+      states: next,
+      jobs: [...jobs.filter((job) => job.review.id !== review.id), makeJob(review, serverRevision)],
+    };
   });
 }
 
-export async function resolveReviewConflict(review: DailyReview): Promise<{ states: Record<string, ReviewSyncState>; review: DailyReview }> {
-  return serialize(async () => {
-  const [jobs, states] = await Promise.all([loadReviewOutbox(), loadReviewSyncStates()]);
-  const current = states[review.id];
-  if (!current?.remoteReview || current.serverRevision === null) return { states, review };
-  const merged = mergeDailyReviews(review, current.remoteReview);
-  const job: ReviewOutboxJob = {
-    operationId: newOperationId(), review: merged, baseRevision: current.serverRevision, attempts: 0, createdAt: new Date().toISOString(),
-  };
-  const nextStates = { ...states, [review.id]: { serverRevision: current.serverRevision, status: 'sync_pending' as const } };
-  await Promise.all([saveReviewOutbox([...jobs.filter((item) => item.review.id !== review.id), job]), saveReviewSyncStates(nextStates)]);
-  return { states: nextStates, review: merged };
+export function resolveReviewConflict(review: DailyReview): Promise<{ states: SyncStates; review: DailyReview }> {
+  return mutateReviewSync((jobs, states) => {
+    const current = states[review.id];
+    if (!current?.remoteReview || current.serverRevision === null) return { result: { states, review } };
+    const merged = mergeDailyReviews(review, current.remoteReview);
+    const next = { ...states, [review.id]: { serverRevision: current.serverRevision, status: 'sync_pending' as const } };
+    return {
+      result: { states: next, review: merged },
+      states: next,
+      jobs: [...jobs.filter((job) => job.review.id !== review.id), makeJob(merged, current.serverRevision)],
+    };
   });
 }
 
-export async function fetchRemoteReview(reviewDate: string): Promise<{ review: DailyReview; serverRevision: number } | null> {
+export async function fetchRemoteReview(reviewDate: string): Promise<RemoteReview | null> {
   const response = await fetch(`/api/reviews/${encodeURIComponent(reviewDate)}`, { headers: { Accept: 'application/json' } });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error('无法读取云端复盘。');
-  return response.json() as Promise<{ review: DailyReview; serverRevision: number }>;
+  return response.json() as Promise<RemoteReview>;
 }
 
-export function recordReviewServerRevision(reviewId: string, serverRevision: number): Promise<Record<string, ReviewSyncState>> {
-  return serialize(async () => {
-    const [states, jobs] = await Promise.all([loadReviewSyncStates(), loadReviewOutbox()]);
+export function recordReviewServerRevision(reviewId: string, serverRevision: number): Promise<SyncStates> {
+  return mutateReviewSync((jobs, states) => {
     const current = states[reviewId];
-    if (current && (current.serverRevision ?? -1) >= serverRevision) return states;
-    const next = { ...states, [reviewId]: current?.status === 'conflict'
-      ? { ...current, serverRevision }
-      : { serverRevision, status: jobs.some((job) => job.review.id === reviewId) ? 'sync_pending' as const : 'synced' as const } };
-    await Promise.all([
-      saveReviewSyncStates(next),
-      saveReviewOutbox(jobs.map((job) => job.review.id === reviewId ? { ...job, baseRevision: serverRevision } : job)),
-    ]);
-    return next;
+    if ((current?.serverRevision ?? -1) >= serverRevision || current?.status === 'conflict') return { result: states };
+    const next: SyncStates = {
+      ...states,
+      [reviewId]: { serverRevision, status: jobs.some((job) => job.review.id === reviewId) ? 'sync_pending' : 'synced' },
+    };
+    return {
+      result: next,
+      states: next,
+      jobs: jobs.map((job) => job.review.id === reviewId ? { ...job, baseRevision: serverRevision } : job),
+    };
   });
 }
 
-async function flush(): Promise<Record<string, ReviewSyncState>> {
-  let [jobs, states] = await Promise.all([loadReviewOutbox(), loadReviewSyncStates()]);
-  for (const job of jobs) {
-    try {
-      const response = await fetch(`/api/reviews/${encodeURIComponent(job.review.reviewDate)}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ review: job.review, baseRevision: job.baseRevision, operationId: job.operationId }),
-      });
-      if (response.status === 409) {
-        const remote = await fetchRemoteReview(job.review.reviewDate);
-        states = { ...states, [job.review.id]: { serverRevision: remote?.serverRevision ?? null, status: 'conflict', error: '云端已有更新，本机内容已保留。', ...(remote ? { remoteReview: remote.review } : {}) } };
-        jobs = jobs.filter((item) => item.operationId !== job.operationId);
-      } else if (!response.ok) {
-        states = { ...states, [job.review.id]: { serverRevision: states[job.review.id]?.serverRevision ?? null, status: 'sync_error', error: '同步失败，将在下次联网时重试。' } };
-        jobs = jobs.map((item) => item.operationId === job.operationId ? { ...item, attempts: item.attempts + 1 } : item);
-        break;
-      } else {
-        const accepted = await response.json() as { review?: DailyReview; serverRevision: number };
-        if (accepted.review) {
-          // Fast path: revision/updatedAt identify the submitted version without
-          // serializing large textVersions on every acknowledgement.
-          const submitted = job.review;
-          await updateDailyReviews((local) => local.map((item) => {
-            if (item.id !== job.review.id) return item;
-            if (item.revision !== submitted.revision || item.updatedAt !== submitted.updatedAt) return item;
-            if (JSON.stringify(item) !== JSON.stringify(submitted)) return item;
-            return accepted.review!;
-          }));
-        }
-        states = { ...states, [job.review.id]: { serverRevision: accepted.serverRevision, status: 'synced' } };
-        jobs = jobs.filter((item) => item.operationId !== job.operationId).map((item) => item.review.id === job.review.id ? { ...item, baseRevision: accepted.serverRevision } : item);
-      }
-    } catch {
-      states = { ...states, [job.review.id]: { serverRevision: states[job.review.id]?.serverRevision ?? null, status: 'sync_error', error: '网络不可用，本机内容已保留。' } };
-      jobs = jobs.map((item) => item.operationId === job.operationId ? { ...item, attempts: item.attempts + 1 } : item);
-      break;
-    }
-  }
-  await Promise.all([saveReviewOutbox(jobs), saveReviewSyncStates(states)]);
-  return states;
+export function recordReviewRemoteConflict(reviewId: string, remote: RemoteReview): Promise<SyncStates> {
+  return mutateReviewSync((_jobs, states) => {
+    if ((states[reviewId]?.serverRevision ?? -1) >= remote.serverRevision) return { result: states };
+    const next: SyncStates = {
+      ...states,
+      [reviewId]: {
+        serverRevision: remote.serverRevision, status: 'conflict',
+        error: '云端已有更新，本机内容已保留。', remoteReview: remote.review,
+      },
+    };
+    return { result: next, states: next };
+  });
 }
 
-export function flushReviewOutbox(): Promise<Record<string, ReviewSyncState>> {
-  if (!activeFlush) activeFlush = serialize(flush).finally(() => { activeFlush = null; });
+type UploadOutcome =
+  | { kind: 'accepted'; serverRevision: number; review?: DailyReview }
+  | { kind: 'conflict'; remote: RemoteReview | null }
+  | { kind: 'retry'; message: string };
+
+function applyUploadOutcome(job: ReviewOutboxJob, outcome: UploadOutcome): Promise<boolean> {
+  const id = job.review.id;
+  return mutateReviewSync((jobs, states) => {
+    const current = states[id];
+    const pending = jobs.find((candidate) => candidate.review.id === id);
+    if (!pending || pending.baseRevision !== job.baseRevision || current?.status === 'conflict') {
+      return { result: false };
+    }
+    const acknowledge = jobs.filter((item) => item.operationId !== job.operationId);
+    if (outcome.kind === 'accepted') {
+      const nextJobs = acknowledge.map((item) => item.review.id === id
+        ? { ...item, baseRevision: outcome.serverRevision } : item);
+      return {
+        result: true,
+        jobs: nextJobs,
+        states: { ...states, [id]: {
+          serverRevision: outcome.serverRevision,
+          status: nextJobs.some((item) => item.review.id === id) ? 'sync_pending' : 'synced',
+        } },
+      };
+    }
+    if (outcome.kind === 'conflict') {
+      return {
+        result: false,
+        jobs: acknowledge,
+        states: { ...states, [id]: {
+          serverRevision: outcome.remote?.serverRevision ?? current?.serverRevision ?? null,
+          status: 'conflict', error: '云端已有更新，本机内容已保留。',
+          ...(outcome.remote ? { remoteReview: outcome.remote.review } : {}),
+        } },
+      };
+    }
+    if (pending.operationId !== job.operationId) return { result: false };
+    return {
+      result: false,
+      jobs: jobs.map((item) => item.operationId === job.operationId ? { ...item, attempts: item.attempts + 1 } : item),
+      states: { ...states, [id]: {
+        serverRevision: current?.serverRevision ?? null, status: 'sync_error', error: outcome.message,
+      } },
+    };
+  });
+}
+
+async function uploadReview(job: ReviewOutboxJob): Promise<UploadOutcome> {
+  try {
+    const response = await fetch(`/api/reviews/${encodeURIComponent(job.review.reviewDate)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ review: job.review, baseRevision: job.baseRevision, operationId: job.operationId }),
+    });
+    if (response.status === 409) {
+      const remote = await fetchRemoteReview(job.review.reviewDate);
+      return remote ? { kind: 'conflict', remote } : { kind: 'retry', message: '暂时无法读取冲突的云端版本，本机内容已保留。' };
+    }
+    if (!response.ok) return { kind: 'retry', message: '同步失败，将在下次联网时重试。' };
+    const accepted = await response.json() as { review?: DailyReview; serverRevision: number };
+    if (!Number.isSafeInteger(accepted.serverRevision)) return { kind: 'retry', message: '同步回执无效，将在下次联网时重试。' };
+    return { kind: 'accepted', ...accepted };
+  } catch {
+    return { kind: 'retry', message: '网络不可用，本机内容已保留。' };
+  }
+}
+
+async function flush(): Promise<SyncStates> {
+  const jobs = await loadReviewOutbox();
+  for (const initial of jobs) {
+    const job = await mutateReviewSync((currentJobs, states) => ({
+      result: states[initial.review.id]?.status === 'conflict'
+        ? undefined : currentJobs.find((item) => item.operationId === initial.operationId),
+    }));
+    if (!job) continue;
+    const outcome = await uploadReview(job);
+    const applied = await applyUploadOutcome(job, outcome);
+    if (outcome.kind === 'retry') break;
+    if (applied && outcome.kind === 'accepted' && outcome.review) {
+      const accepted = outcome.review;
+      const submitted = job.review;
+      await updateDailyReviews((local) => local.map((item) => {
+        if (item.id !== submitted.id || item.revision !== submitted.revision || item.updatedAt !== submitted.updatedAt) return item;
+        return JSON.stringify(item) === JSON.stringify(submitted) ? accepted : item;
+      }));
+    }
+  }
+  return loadReviewSyncStates();
+}
+
+export function flushReviewOutbox(): Promise<SyncStates> {
+  if (activeFlush) {
+    return followUpFlush ??= activeFlush.catch(() => undefined).then(() => {
+      followUpFlush = null;
+      return flushReviewOutbox();
+    });
+  }
+  activeFlush = flush().finally(() => { activeFlush = null; });
   return activeFlush;
 }
 

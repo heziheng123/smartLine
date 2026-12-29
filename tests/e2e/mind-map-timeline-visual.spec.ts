@@ -23,6 +23,7 @@ test('timeline remains readable across annual, season, month, and week ranges', 
       ],
     }));
   });
+  await page.clock.setFixedTime(new Date('2026-10-13T02:00:00Z'));
   await page.goto('/');
   await page.getByTitle('地图工作区').click();
   await expect(page.getByTestId('mind-map-canvas')).toBeVisible();

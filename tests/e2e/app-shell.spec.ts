@@ -12,19 +12,17 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('daily schedule opens the review archive in the full workspace', async ({ page }) => {
-  await page.getByTitle('每日安排').click();
-  await page.locator('.ds-header-right').getByRole('button', { name: '每日复盘' }).click();
+  await page.getByTitle('日程').click();
+  await page.getByRole('button', { name: /写今日复盘|每日复盘/ }).click();
   await expect(page.locator('.ds-review-dialog')).toBeVisible();
   await page.getByRole('button', { name: '所有记录' }).click();
   await expect(page.getByRole('heading', { name: '过去的复盘' })).toBeVisible();
   await expect(page.getByRole('button', { name: '按类别汇总' })).toBeVisible();
 });
 
-test('timeline fills the workspace on the initial load before lazy views are opened', async ({ page }) => {
-  if (await page.locator('.phone-workspace').count() > 0) {
-    await page.getByTitle('项目规划').click();
-    await openFullViewOnPhone(page);
-  }
+test('timeline fills the workspace when opened from home', async ({ page }) => {
+  await page.getByTitle('项目规划').click();
+  await openFullViewOnPhone(page);
   const workspace = page.locator('.project-workspace-content');
   await expect(workspace).toBeVisible();
   const layout = await workspace.evaluate((element) => {
@@ -100,11 +98,11 @@ test('project details use a landscape split and a portrait right-side drawer', a
   expect(portrait.bottom).toBeLessThanOrEqual(1099);
 });
 
-test('six main workspaces remain reachable through the real interface', async ({ page }) => {
+test('all six main workspaces remain reachable through the real interface', async ({ page }) => {
   await expect(page.getByRole('button', { name: '打开专注面板' })).toHaveCount(0);
   const workspaces = [
+    ['日程', 'view-daily-schedule'],
     ['地图工作区', 'view-mind-map'],
-    ['每日安排', 'view-daily-schedule'],
     ['周矩阵', 'view-week-matrix'],
     ['艾宾浩斯复习', 'view-ebb'],
     ['知识大盘', 'view-knowledge-graph'],
@@ -122,7 +120,9 @@ test('six main workspaces remain reachable through the real interface', async ({
 });
 
 test('switching workspaces immediately removes the previous interactive view', async ({ page }) => {
-  const state = await page.getByTitle('每日安排').evaluate(async (button) => {
+  await page.getByTitle('项目规划').click();
+  await expect(page.locator('#view-timeline')).toBeVisible();
+  const state = await page.getByTitle('日程').evaluate(async (button) => {
     (button as HTMLElement).click();
     await new Promise((resolve) => window.setTimeout(resolve, 0));
     const hit = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
@@ -139,6 +139,7 @@ test('switching workspaces immediately removes the previous interactive view', a
 });
 
 test('view navigation also clears project interactions rendered outside the view tree', async ({ page }) => {
+  await page.getByTitle('项目规划').click();
   await page.evaluate(async () => {
     const { useTimelineStore } = await import('/src/testing/workspaceStoreAccess.ts');
     useTimelineStore.getState().addTask({
@@ -182,11 +183,11 @@ test('phone viewport uses dedicated execution views without horizontal overflow'
   await page.reload();
 
   await expect(page.locator('.tl-app')).toHaveClass(/tl-app--phone/);
-  await expect(page.locator('.phone-workspace')).toBeVisible();
-  await expect(page.getByTitle('每日安排')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#view-daily-schedule')).toBeVisible();
+  await expect(page.getByTitle('日程')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.phone-header h1')).toContainText('月');
 
-  for (const title of ['地图工作区', '项目规划', '每日安排', '周矩阵', '艾宾浩斯复习', '知识大盘']) {
+  for (const title of ['地图工作区', '项目规划', '日程', '周矩阵', '艾宾浩斯复习', '知识大盘']) {
     await page.getByTitle(title).click();
     await expect(page.getByTitle(title)).toHaveAttribute('aria-selected', 'true');
     if (title === '地图工作区') {
@@ -213,7 +214,7 @@ test.describe('phone review archive', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
   test('opens all records from today', async ({ page }) => {
-    await page.getByTitle('每日安排').click();
+    await page.getByTitle('日程').click();
     await page.locator('.phone-review-actions').getByRole('button', { name: '所有记录' }).click();
     await expect(page.getByRole('dialog', { name: '每日复盘' })).toBeVisible();
     await expect(page.getByRole('heading', { name: '过去的复盘' })).toBeVisible();
@@ -230,6 +231,7 @@ test('tablet viewport keeps the existing project timeline layout', async ({ page
   await page.reload();
   await expect(page.locator('.tl-app')).not.toHaveClass(/tl-app--phone/);
   await expect(page.locator('.phone-workspace')).toHaveCount(0);
+  await page.getByTitle('项目规划').click();
   await expect(page.getByTitle('项目规划')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.tl-year-stack')).toBeVisible();
 
@@ -238,6 +240,7 @@ test('tablet viewport keeps the existing project timeline layout', async ({ page
 
   await expect(page.locator('.tl-app')).not.toHaveClass(/tl-app--phone/);
   await expect(page.locator('.phone-workspace')).toHaveCount(0);
+  await page.getByTitle('项目规划').click();
   await expect(page.getByTitle('项目规划')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.tl-year-stack')).toBeVisible();
 });
@@ -249,7 +252,7 @@ test('the retired life map entry is replaced by the unified map workspace', asyn
 });
 
 test('project planning opens the timeline directly without an internal view menu', async ({ page }) => {
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   await page.getByTitle('项目规划').click();
   await openFullViewOnPhone(page);
   await expect(page.getByTitle('项目规划')).toHaveAttribute('aria-selected', 'true');
@@ -260,7 +263,7 @@ test('project planning opens the timeline directly without an internal view menu
 });
 
 test('daily schedule and week matrix keep focused planning controls without an all-project task shortcut', async ({ page }) => {
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   await openFullViewOnPhone(page);
   await expect(page.getByRole('button', { name: '自动排期' })).toBeVisible();
   await page.getByLabel('更多设置').click();
@@ -275,13 +278,13 @@ test('daily schedule and week matrix keep focused planning controls without an a
 });
 
 test('retired project overview preferences are cleared after refresh', async ({ page }) => {
-  if (await page.locator('.phone-workspace').count() > 0) await page.getByTitle('项目规划').click();
   await page.evaluate(() => {
     localStorage.setItem('project-workspace-view-v1', 'overview');
     localStorage.setItem('task-overview-preferences-v1', JSON.stringify({ groupBy: 'project' }));
   });
   await page.reload();
-  await expect(page.getByTitle('项目规划')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTitle('日程')).toHaveAttribute('aria-selected', 'true');
+  await page.getByTitle('项目规划').click();
   await openFullViewOnPhone(page);
   await expect(page.locator('.tl-year-stack')).toBeVisible();
   await expect.poll(() => page.evaluate(() => ({
@@ -304,7 +307,7 @@ test('global search is removed while archive search remains available', async ({
 });
 
 test('daily schedule uses the single slot view without a mode switch', async ({ page }) => {
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   await openFullViewOnPhone(page);
   await expect(page.getByRole('banner', { name: '每日安排工作区' })).toBeVisible();
   await expect(page.getByRole('tab', { name: '时段' })).toHaveCount(0);
@@ -338,7 +341,7 @@ test('daily schedule uses the single slot view without a mode switch', async ({ 
 });
 
 test('daily task pool cards grow to fit wrapped titles and duration metadata', async ({ page }) => {
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   await page.evaluate(() => {
     const fixture = document.createElement('div');
     fixture.id = 'ds-pool-layout-fixture';
@@ -381,7 +384,7 @@ test('daily task pool cards grow to fit wrapped titles and duration metadata', a
 });
 
 test('small screens expose the daily task pool as a closable bottom drawer', async ({ page }) => {
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   await openFullViewOnPhone(page);
   const trigger = page.locator('.ds-task-pool-trigger');
   if ((page.viewportSize()?.width ?? 1200) > 900) return;
@@ -427,7 +430,7 @@ test('EBB safe mode keeps recovery controls usable and disables the high-load bo
   await openFullViewOnPhone(page);
   const safeModeStatus = page.getByRole('status').filter({ hasText: '安全模式已开启' });
   await expect(safeModeStatus).toBeVisible();
-  await expect(page.getByText('复习计划', { exact: true })).toBeVisible();
+  await expect(page.locator('#view-ebb').getByText('复习计划', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '日历', exact: true })).toBeDisabled();
   const exitButton = page.getByRole('button', { name: '退出安全模式' });
   await expect(exitButton).toBeVisible();

@@ -344,7 +344,7 @@ test('a divergent Liveblocks batch is repaired before a stale group copy can dri
 });
 
 test('daily schedule uses the same canonical completion state for a grouped project', async ({ page }) => {
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   const card = page.locator('.ds-item').filter({ hasText: '分组任务连续完成取消' });
   await expect(card).toBeVisible();
   await expect(card).toHaveClass(/ds-item--completed/);

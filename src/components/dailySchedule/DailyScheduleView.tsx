@@ -1,13 +1,13 @@
 // ============================================================
 // 每日任务安排页面 - 主视图
-// 左右分栏：左侧 2/3 时间安排区 + 右侧 1/3 任务池
+// 事件、时段安排与任务池按可用空间布局
 // 固定使用上午、下午、晚上三个时段进行安排
 // ============================================================
 
-import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
 import '@/styles/daily-schedule.css';
 import '@/styles/daily-review.css';
-import { addDays, formatDate, todayStr } from '@/utils/dateSafe';
+import { addDays, formatDate } from '@/utils/dateSafe';
 import { projectTasksForDate, reviewTasksForDate } from '@/domain/dailyTaskProjection';
 import {
   DragDropContext,
@@ -17,7 +17,6 @@ import {
   ArrowLeft,
   CalendarCheck2,
   Clock3,
-  NotebookPen,
   RotateCcw,
   Settings2,
   Wand2,
@@ -54,7 +53,8 @@ import {
 } from './types';
 import type { Milestone, SmartTaskBlock } from '@/types';
 import { useSmartTaskTodos } from '@/hooks/useSmartTaskTodos';
-import { parseSourceId } from './conversion';
+import { convertBlocksToItems, parseSourceId, preciseMinutesInSlot } from './conversion';
+import { planAutoSchedule } from './autoSchedule';
 import { useTaskCompletionStatus } from './useTaskCompletionStatus';
 import { openProjectTaskModal } from '@/components/smartBlock/projectTaskModal';
 import SyncStatusIndicator from '@/components/SyncStatusIndicator';
@@ -88,10 +88,11 @@ import {
   openReviewPlan,
   openWeekPosition,
   returnToWeek,
-  takeDailyWeekReturnContext,
   type WeekMatrixContext,
 } from '@/services/actionBridge';
 import ReviewView from '@/review/components/ReviewView';
+import DailyAgenda from '@/components/home/DailyAgenda';
+import type { DailyNavigationRequest } from '@/services/actionBridge';
 
 const formatPlanningMinutes = (minutes: number): string => {
   if (minutes < 60) return `${minutes} 分钟`;
@@ -105,32 +106,25 @@ const timeSlotLabel = (slot: TimeSlot): string => (
 );
 
 const REVIEW_ADJUSTMENT_INTENT_KEY = 'smart-line-review-adjustment-intent';
+const COMPACT_EVENT_RAIL_WIDTH = 880;
+const FULL_EVENT_RAIL_WIDTH = 1160;
 
 // ── 主组件 ───────────────────────────────────────────────────
 
 interface DailyScheduleViewProps {
-  targetDate?: string | null;
+  active: boolean;
+  selectedDate: string;
+  today: string;
+  onSelectDate: (date: string, eventId?: string) => void;
+  navigation?: DailyNavigationRequest | null;
   weekReturnContext?: WeekMatrixContext | null;
-  milestones: Milestone[];
+  onEditMilestone: (milestone: Milestone) => void;
 }
 
-const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekReturnContext: bridgeWeekReturnContext, milestones }) => {
-  const today = todayStr();
-  const [selectedDate, setSelectedDate] = useState(() => {
-    try {
-      const pending = sessionStorage.getItem('smart-line-daily-target-date');
-      if (pending) {
-        sessionStorage.removeItem('smart-line-daily-target-date');
-        return pending;
-      }
-    } catch {
-      // Session storage is optional; falling back to today keeps navigation usable.
-    }
-    return today;
-  });
-  const [weekReturnContext, setWeekReturnContext] = useState<WeekMatrixContext | null>(
-    () => bridgeWeekReturnContext ?? takeDailyWeekReturnContext(),
-  );
+const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
+  active, selectedDate, today, onSelectDate, navigation, weekReturnContext, onEditMilestone,
+}) => {
+  const dragging = useRef(false);
   const [showCompletedPool, setShowCompletedPool] = useState(false);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [backlogFeedback, setBacklogFeedback] = useState<{ text: string; operationId?: string } | null>(null);
@@ -140,7 +134,17 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
   const [dailyPlanFeedback, setDailyPlanFeedback] = useState<string | null>(null);
   const [poolPreference, setPoolPreference] = useState<'auto' | 'open' | 'closed'>('auto');
   const [isCompactLayout, setIsCompactLayout] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches);
-  const [reviewOpen, setReviewOpen] = useState(false);
+  const scheduleBodyRef = useRef<HTMLDivElement>(null);
+  const [eventLayout, setEventLayout] = useState<'full' | 'compact' | 'drawer'>('drawer');
+  const [eventRail, setEventRail] = useState<HTMLDivElement | null>(null);
+  const [reviewDate, setReviewDate] = useState<string | null>(null);
+  const showEventRail = eventLayout !== 'drawer';
+
+  const updateEventLayout = useCallback(() => {
+    const width = scheduleBodyRef.current?.clientWidth ?? 0;
+    if (!width || dragging.current) return;
+    setEventLayout(width >= FULL_EVENT_RAIL_WIDTH ? 'full' : width >= COMPACT_EVENT_RAIL_WIDTH ? 'compact' : 'drawer');
+  }, []);
 
   const openReviewAdjustmentDetails = useCallback(() => {
     try { sessionStorage.setItem(REVIEW_ADJUSTMENT_INTENT_KEY, 'daily-plan'); } catch { /* optional storage */ }
@@ -156,43 +160,21 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
   }, []);
 
   useEffect(() => {
-    if (!reviewOpen) return;
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setReviewOpen(false); };
+    if (!active || !reviewDate) return;
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setReviewDate(null); };
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [reviewOpen]);
+  }, [active, reviewDate]);
 
   useEffect(() => setPoolPreference('auto'), [selectedDate]);
 
   useEffect(() => {
-    if (targetDate) setSelectedDate(targetDate);
-  }, [targetDate]);
-
-  useEffect(() => {
-    if (bridgeWeekReturnContext) setWeekReturnContext(bridgeWeekReturnContext);
-  }, [bridgeWeekReturnContext]);
-
-  useEffect(() => {
-    const handleNavigation = (event: Event) => {
-      const detail = (event as CustomEvent<{ view?: string }>).detail;
-      if (detail?.view !== 'daily-schedule') return;
-      try {
-        const pending = sessionStorage.getItem('smart-line-daily-target-date');
-        if (pending) {
-          sessionStorage.removeItem('smart-line-daily-target-date');
-          setSelectedDate(pending);
-        }
-        setWeekReturnContext(takeDailyWeekReturnContext());
-      } catch {
-        // Ignore optional session storage failures.
-      }
-    };
-    window.addEventListener('tl-navigate', handleNavigation);
-    return () => window.removeEventListener('tl-navigate', handleNavigation);
-  }, []);
+    if (navigation?.panel === 'review') setReviewDate(navigation.date);
+  }, [navigation]);
 
   // P1 D-8/D-9：键盘快捷键 — J/K 切日期，T 回到今天，[ / ] 前后一天
   useEffect(() => {
+    if (!active) return;
     const isTypingTarget = (target: EventTarget | null): boolean => {
       if (!(target instanceof HTMLElement)) return false;
       const tag = target.tagName;
@@ -201,23 +183,24 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
     const handler = (event: KeyboardEvent) => {
       // F-4 修复：忽略 IME 组合输入状态（中文拼音/日文 IME 等），防止在输入中途
       // 误触发日期快捷键；另外 keyCode 229 是 composition 的兜底标志。
-      if (event.isComposing || event.keyCode === 229) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || dragging.current) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (isTypingTarget(event.target)) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return;
       if (event.key === 'j' || event.key === 'J' || event.key === ']' || event.key === 'ArrowRight') {
         event.preventDefault();
-        setSelectedDate((current) => addDays(current, 1));
+        onSelectDate(addDays(selectedDate, 1));
       } else if (event.key === 'k' || event.key === 'K' || event.key === '[' || event.key === 'ArrowLeft') {
         event.preventDefault();
-        setSelectedDate((current) => addDays(current, -1));
+        onSelectDate(addDays(selectedDate, -1));
       } else if (event.key === 't' || event.key === 'T') {
         event.preventDefault();
-        setSelectedDate(todayStr());
+        onSelectDate(today);
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, []);
+  }, [active, selectedDate, today, onSelectDate]);
 
   const openProjectTaskFromSource = useCallback((sourceId: string) => {
     const parsed = parseSourceId(sourceId);
@@ -362,10 +345,6 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
 
   const scheduleForDate = useDailyScheduleStore((s) => s.schedules[selectedDate]);
   const daySchedule = scheduleForDate ?? EMPTY_DAY_SCHEDULE;
-  const dailyMilestones = useMemo(
-    () => milestones.filter((milestone) => milestone.date === selectedDate),
-    [milestones, selectedDate],
-  );
 
   // 时间段配置作为全局工作区设置保存在 ebbSettings 中，因此会随统一工作区跨设备同步。
   const slotConfigs = useMemo(
@@ -632,14 +611,18 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
   const poolOpen = poolPreference === 'open'
     || (poolPreference === 'auto' && !isCompactLayout && poolItems.length > 0);
 
-  // ── 辅助函数：根据用户配置动态划分时段 ──────────────────
+  const preciseItems = useMemo(() => convertBlocksToItems(
+    daySchedule.blocks.filter((block) => !(block.source === 'free' && block.event)),
+    slotConfigs,
+  ).map((item) => ({ ...item, id: `virtual-block-${item.id}` })), [daySchedule.blocks, slotConfigs]);
+
   // ── 获取时间段内的已安排任务 ─────────────────────────────
   const getSlotItems = useCallback(
     (slot: TimeSlot): ScheduledItem[] => {
       const normalItems = daySchedule.items
         .filter((i) => i.timeSlot === slot)
-        .sort((a, b) => a.order - b.order)
-        .map((i) => {
+        .sort((a, b) => a.order - b.order);
+      return [...normalItems, ...preciseItems.filter((item) => item.timeSlot === slot)].map((i) => {
           const appearance = resolveProjectAppearance(i.sourceId, tlTasks, rawTlGroups);
           const parsed = parseSourceId(i.sourceId);
           const reviewTask = parsed?.source === 'review'
@@ -683,11 +666,17 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
             quantityState: dailyStatus?.state,
           };
         });
-
-      return normalItems;
     },
-    [daySchedule.items, checkIsCompleted, tlTasks, rawTlGroups, ebbReviewById, ebbSettingsData, getProjectBlockFromSource, selectedDate, ebbRootByNodeId],
+    [daySchedule.items, preciseItems, checkIsCompleted, tlTasks, rawTlGroups, ebbReviewById, ebbSettingsData, getProjectBlockFromSource, selectedDate, ebbRootByNodeId],
   );
+  const usedSlotMinutes = useCallback((config: TimeSlotConfig, items: ScheduledItem[]) => (
+    preciseMinutesInSlot(daySchedule.blocks, config)
+    + items.reduce((sum, item) => sum + (item.id.startsWith('virtual-block-') ? 0 : item.duration ?? 30), 0)
+  ), [daySchedule.blocks]);
+
+  const findScheduleEntry = useCallback((itemId: string) => itemId.startsWith('virtual-block-')
+    ? daySchedule.blocks.find((block) => block.id === itemId.slice('virtual-block-'.length))
+    : daySchedule.items.find((item) => item.id === itemId), [daySchedule.blocks, daySchedule.items]);
 
   const schedulePoolItemToSlot = useCallback((poolItem: DailyPoolItem, targetSlot: TimeSlot) => {
     const beforeIds = new Set(
@@ -729,28 +718,17 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
   const handleAutoSchedule = useCallback(() => {
     const remaining = new Map<TimeSlot, number>();
     for (const config of slotConfigs) {
-      const used = getSlotItems(config.slot).reduce((sum, item) => sum + (item.duration ?? 30), 0);
-      remaining.set(config.slot, config.availableMinutes - used);
+      remaining.set(config.slot, config.availableMinutes - usedSlotMinutes(config, getSlotItems(config.slot)));
     }
-    let placed = 0;
-    const overflow: string[] = [];
-    for (const poolItem of poolItems) {
-      const need = poolItem.duration ?? 30;
-      const target = slotConfigs.find((config) => (remaining.get(config.slot) ?? 0) >= need);
-      if (!target) {
-        overflow.push(poolItem.name);
-        continue;
-      }
-      schedulePoolItemToSlot(poolItem, target.slot);
-      remaining.set(target.slot, (remaining.get(target.slot) ?? 0) - need);
-      placed += 1;
-    }
+    const { assignments, overflow } = planAutoSchedule(poolItems, remaining);
+    for (const { item, slot } of assignments) schedulePoolItemToSlot(item, slot);
+    const placed = assignments.length;
     setBacklogFeedback({
       text: placed > 0
-        ? `自动排期完成：${placed} 项已安排${overflow.length > 0 ? `，${overflow.length} 项余量不足（${overflow.slice(0, 3).join('、')}${overflow.length > 3 ? '…' : ''}）` : ''}`
+        ? `自动排期完成：${placed} 项已安排${overflow.length > 0 ? `，${overflow.length} 项余量不足（${overflow.slice(0, 3).map((item) => item.name).join('、')}${overflow.length > 3 ? '…' : ''}）` : ''}`
         : '今日各时段余量不足，未能自动安排',
     });
-  }, [getSlotItems, poolItems, schedulePoolItemToSlot, slotConfigs]);
+  }, [getSlotItems, usedSlotMinutes, poolItems, schedulePoolItemToSlot, slotConfigs]);
 
   // ── 拖拽处理（时段模式） ─────────────────────────────────
   const handleDragEnd = useCallback(
@@ -915,7 +893,6 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
       parsed.parentTaskId,
       parsed.blockId,
       desired,
-      desired ? todayStr() : undefined,
     );
     if (!result.ok && !('cancelled' in result)) setOperationError(result.error);
     else if (result.ok) setOperationError(null);
@@ -959,7 +936,12 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
           const reviewId = block.sourceId.replace('review-', '');
           void toggleReviewWithFeedback(reviewId);
         } else if (block.source === 'project') {
-          void syncProjectTaskCompletion(block.sourceId);
+          const projectSource = getProjectBlockFromSource(block.sourceId);
+          if (projectSource && isQuantityTask(projectSource.block.header)) {
+            setProgressTask({ taskId: projectSource.taskId, block: projectSource.block });
+          } else {
+            void syncProjectTaskCompletion(block.sourceId);
+          }
         } else if (block.source === 'free') {
           updateTimeBlock(selectedDate, block.id, {
             completed: block.completedDate !== selectedDate,
@@ -995,7 +977,7 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
   );
 
   const handleRecordQuantityTarget = useCallback((itemId: string, target: number) => {
-    const item = daySchedule.items.find((candidate) => candidate.id === itemId);
+    const item = findScheduleEntry(itemId);
     if (!item || item.source !== 'project' || !Number.isInteger(target) || target <= 0) return;
     const projectSource = getProjectBlockFromSource(item.sourceId);
     if (!projectSource || !isQuantityTask(projectSource.block.header)) return;
@@ -1004,7 +986,7 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
         if (!result.ok && !('cancelled' in result)) setOperationError(result.error);
         else if (result.ok) setOperationError(null);
       });
-  }, [daySchedule.items, getProjectBlockFromSource, selectedDate]);
+  }, [findScheduleEntry, getProjectBlockFromSource, selectedDate]);
 
   const handleRemoveItem = useCallback(
     (itemId: string) => {
@@ -1018,7 +1000,7 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
   );
 
   const handleReturnItemToBacklog = useCallback((itemId: string) => {
-    const item = daySchedule.items.find((candidate) => candidate.id === itemId);
+    const item = findScheduleEntry(itemId);
     const parsed = item ? parseSourceId(item.sourceId) : null;
     if (!item || parsed?.source !== 'project' || !parsed.blockId) {
       setOperationError('无法识别对应的项目任务。');
@@ -1034,7 +1016,7 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
       text: `已将“${result.title}”移回待排期箱`,
       operationId: result.operationId,
     });
-  }, [daySchedule.items]);
+  }, [findScheduleEntry]);
 
   const undoReturnToBacklog = useCallback(async () => {
     if (!backlogFeedback?.operationId) return;
@@ -1051,21 +1033,21 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
       const total = items.length;
       const completed = items.filter((i) => i.completed).length;
       const inProgress = items.filter((item) => item.quantityState === 'in-progress').length;
-      const totalDuration = items.reduce((sum, item) => sum + (item.duration ?? 30), 0);
+      const totalDuration = usedSlotMinutes(config, items);
       return { total, completed, inProgress, totalDuration, availableMinutes: config.availableMinutes };
     },
-    [getSlotItems],
+    [getSlotItems, usedSlotMinutes],
   );
 
   const dailyOverview = useMemo(() => {
-    const items = slotConfigs.flatMap((config) => getSlotItems(config.slot));
+    const stats = slotConfigs.map(getSlotStats);
     return {
-      scheduled: items.length,
-      completed: items.filter((item) => item.completed).length,
-      plannedMinutes: items.reduce((sum, item) => sum + (item.duration ?? 30), 0),
+      scheduled: stats.reduce((sum, slot) => sum + slot.total, 0),
+      completed: stats.reduce((sum, slot) => sum + slot.completed, 0),
+      plannedMinutes: stats.reduce((sum, slot) => sum + slot.totalDuration, 0),
       availableMinutes: slotConfigs.reduce((sum, config) => sum + config.availableMinutes, 0),
     };
-  }, [getSlotItems, slotConfigs]);
+  }, [getSlotStats, slotConfigs]);
 
   // 异步加载 IndexedDB 数据
   useEffect(() => {
@@ -1073,6 +1055,19 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
       hydrateStore();
     }
   }, [isHydrated, hydrateStore]);
+
+  useLayoutEffect(() => {
+    const body = scheduleBodyRef.current;
+    if (!active || !isHydrated || !body) return;
+    updateEventLayout();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', updateEventLayout);
+      return () => window.removeEventListener('resize', updateEventLayout);
+    }
+    const observer = new ResizeObserver(updateEventLayout);
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [active, isHydrated, updateEventLayout]);
 
   if (!isHydrated) {
     return (
@@ -1087,16 +1082,17 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
         {/* ── 顶部栏 ─────────────────────────────────────── */}
         <WorkspaceHeader className="ds-header" aria-label="每日安排工作区">
           <div className="ds-header-left ui-workspace-header__identity">
-            <button type="button" className="ds-date-nav" onClick={() => setSelectedDate(addDays(selectedDate, -1))} aria-label="上一日">‹</button>
+            <button type="button" className="ds-date-nav" onClick={() => onSelectDate(addDays(selectedDate, -1))} aria-label="上一日">‹</button>
             <input
               type="date"
               className="ds-date-input"
               value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
+              onChange={(e) => onSelectDate(e.target.value)}
               title="选择日期（键盘快捷键：J 下一日 / K 上一日 / T 今日）"
               aria-label="选择日期，按 J 下一日、K 上一日、T 回到今日"
             />
-            <button type="button" className="ds-date-nav" onClick={() => setSelectedDate(addDays(selectedDate, 1))} aria-label="下一日">›</button>
+            <button type="button" className="ds-date-nav" onClick={() => onSelectDate(addDays(selectedDate, 1))} aria-label="下一日">›</button>
+            {selectedDate !== today && <button type="button" className="ds-header-btn" onClick={() => onSelectDate(today)}>回到今天</button>}
             {weekReturnContext && (
               <button
                 type="button"
@@ -1108,45 +1104,17 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
             )}
           </div>
           <div className="ui-workspace-header__context">
-            <div className="ds-day-overview" aria-label="今日安排概览">
+            <div className="ds-day-overview" aria-label="时段安排概览">
               <span className="ds-progress-ring" role="img" aria-label={`已完成 ${dailyOverview.completed}/${dailyOverview.scheduled}`} style={{ '--ds-progress': dailyOverview.scheduled > 0 ? dailyOverview.completed / dailyOverview.scheduled : 0 } as React.CSSProperties}><b>{dailyOverview.scheduled > 0 ? `${dailyOverview.completed}/${dailyOverview.scheduled}` : '—'}</b></span>
+              <span>已排时段</span>
               <span><strong>{poolItems.length}</strong> 项待安排</span>
               <i aria-hidden="true" />
               <span>{formatPlanningMinutes(dailyOverview.plannedMinutes)} / {formatPlanningMinutes(dailyOverview.availableMinutes)}</span>
             </div>
-            {dailyMilestones.length > 0 && (
-              <div
-                className="ds-header-milestones"
-                aria-label={`${formatDate(selectedDate, 'M月D日')}里程碑：${dailyMilestones.map((milestone) => milestone.name).join('、')}`}
-              >
-                <span className="ds-header-milestone-heading"><i aria-hidden="true" />里程碑</span>
-                <div className="ds-header-milestone-list">
-                  {dailyMilestones.slice(0, 2).map((milestone) => (
-                    <span
-                      key={milestone.id}
-                      className="ds-header-milestone-chip"
-                      title={`${milestone.name} · ${milestone.date}`}
-                      style={{ '--milestone-color': milestone.color || '#F59E0B' } as React.CSSProperties}
-                    >
-                      <i aria-hidden="true" />
-                      <span>{milestone.name}</span>
-                    </span>
-                  ))}
-                  {dailyMilestones.length > 2 && (
-                    <span className="ds-header-milestone-more" title={dailyMilestones.slice(2).map((milestone) => milestone.name).join('、')}>
-                      +{dailyMilestones.length - 2}
-                    </span>
-                  )}
-                </div>
-              </div>
-            )}
           </div>
           <div className="ds-header-right ui-workspace-header__actions">
             <button type="button" className="ds-header-btn ds-header-btn--primary" onClick={handleAutoSchedule} disabled={poolItems.length === 0} title="按紧急程度把待安排事项自动填入有余量的时段">
               <Wand2 size={15} />自动排期
-            </button>
-            <button type="button" className="ds-header-btn" onClick={() => setReviewOpen(true)}>
-              <NotebookPen size={15} />每日复盘
             </button>
             <details className="ds-header-menu">
               <summary aria-label="更多设置"><Settings2 size={15} /></summary>
@@ -1168,6 +1136,10 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
             <SyncStatusIndicator />
           </div>
         </WorkspaceHeader>
+
+        <DailyAgenda date={selectedDate} today={today} active={active} navigation={navigation} onSelectDate={onSelectDate}
+          eventRail={showEventRail ? eventRail : null}
+          onEditMilestone={onEditMilestone} onOpenReview={() => setReviewDate(selectedDate)} reviewOpen={reviewDate !== null} />
 
         {operationError && (
           <div className="mx-5 mt-3 flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800" role="alert">
@@ -1289,8 +1261,18 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
         )}
 
         {/* ── 时段安排 ──────────────────────────────────── */}
-        <DragDropContext onDragStart={() => setPoolPreference('open')} onDragEnd={handleDragEnd}>
-          <div className={`ds-body ui-workspace-content-stage ${poolOpen ? 'ds-body--pool-open' : 'ds-body--pool-collapsed'}`}>
+        <DragDropContext
+          onBeforeCapture={() => { dragging.current = true; }}
+          onDragStart={() => setPoolPreference('open')}
+          onDragEnd={(result) => {
+            dragging.current = false;
+            void handleDragEnd(result);
+            updateEventLayout();
+          }}
+        >
+          <div ref={scheduleBodyRef} data-event-layout={eventLayout}
+            className={`ds-body ui-workspace-content-stage ${poolOpen ? 'ds-body--pool-open' : 'ds-body--pool-collapsed'}`}>
+            {showEventRail && <div className="ds-event-rail" ref={setEventRail} />}
             <div className="ds-left">
               {slotConfigs.map((config) => {
                 const slotItems = getSlotItems(config.slot);
@@ -1383,10 +1365,10 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({ targetDate, weekR
             onClose={() => setDailyPlanOpen(false)}
           />
         )}
-        {reviewOpen && (
-          <div className="ds-review-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setReviewOpen(false); }}>
-            <section className="ds-review-dialog" role="dialog" aria-modal="true" aria-label={`${selectedDate}每日复盘`}>
-              <ReviewView targetDate={selectedDate} onClose={() => setReviewOpen(false)} />
+        {reviewDate && (
+          <div className="ds-review-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setReviewDate(null); }}>
+            <section className="ds-review-dialog" role="dialog" aria-modal="true" aria-label={`${reviewDate}每日复盘`}>
+              <ReviewView targetDate={reviewDate} onClose={() => setReviewDate(null)} />
             </section>
           </div>
         )}

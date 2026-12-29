@@ -6,6 +6,7 @@ import { useDailyScheduleStore } from '@/components/dailySchedule/store';
 import { useGraphStore } from '@/graph/store';
 import { useLifeMapStore } from '@/lifeMap/store';
 import { useAuth } from '@/auth/AuthContext';
+import { liveblocksAuthMode } from '@/auth/config';
 import { MIND_MAP_ENABLED } from '@/mindMap/config';
 import { readMindMapSyncRuntimeState, MIND_MAP_SYNC_RUNTIME_EVENT } from '@/mindMap/syncRuntime';
 import {
@@ -16,7 +17,11 @@ import {
 import {
   readWorkspaceSyncSettings, reconnectConfiguredWorkspace, disconnectWorkspace,
   readWorkspaceSyncRuntimeState, WORKSPACE_SYNC_RUNTIME_EVENT,
+  activateWorkspaceWithLegacyDiscovery, readPendingWorkspaceActivationConflict,
+  resolveUnifiedWorkspaceConflict, WORKSPACE_ACTIVATION_CONFLICT_EVENT,
+  downloadMigrationReport, inspectLegacyWorkspace, migrateLegacyWorkspace, isWorkspaceConnectionInProgress, isWorkspaceAutoDiscoveryPaused,
 } from '@/services/workspaceSync';
+import { requestConfirmation } from '@/services/confirmation';
 import { isCurrentTabSyncLeader, readWorkspaceTabLeadershipEpoch } from '@/services/workspaceTabCoordinator';
 import { createCurrentWorkspaceAuditReport, downloadCurrentWorkspaceAuditReport } from '@/services/workspaceAudit';
 import type { WorkspaceAuditReport } from '@/services/workspaceAuditCore';
@@ -63,6 +68,14 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const [report, setReport] = useState<WorkspaceAuditReport | null>(null);
   const [snapshots, setSnapshots] = useState<WorkspaceSnapshot[]>([]);
   const [arch, setArch] = useState(readWorkspaceSyncSettings);
+  const [activationConflict, setActivationConflict] = useState(readPendingWorkspaceActivationConflict);
+  const [enterNewRoom, setEnterNewRoom] = useState(isWorkspaceAutoDiscoveryPaused);
+  const [roomCode, setRoomCode] = useState('');
+  const [migrationAction, setMigrationAction] = useState<'inspect' | 'migrate' | null>(null);
+  const [migrationStatus, setMigrationStatus] = useState('');
+  const [legacyCheck, setLegacyCheck] = useState<{
+    room: string; summary: Awaited<ReturnType<typeof inspectLegacyWorkspace>>['summary'];
+  } | null>(null);
   const [runtime, setRuntime] = useState(readWorkspaceSyncRuntimeState);
   const [mindMap, setMindMap] = useState(readMindMapSyncRuntimeState);
 
@@ -124,9 +137,21 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
     window.addEventListener(WORKSPACE_QUEUE_EVENT, refresh);
     const onRt = () => { setRuntime(readWorkspaceSyncRuntimeState()); };
     const onMm = () => { setMindMap(readMindMapSyncRuntimeState()); };
+    const refreshActivation = () => setActivationConflict(readPendingWorkspaceActivationConflict());
     window.addEventListener(WORKSPACE_SYNC_RUNTIME_EVENT, onRt);
     window.addEventListener(MIND_MAP_SYNC_RUNTIME_EVENT, onMm);
-    return () => { disposed = true; window.clearTimeout(timer); window.clearInterval(t); window.removeEventListener(WORKSPACE_QUEUE_EVENT, refresh); window.removeEventListener(WORKSPACE_SYNC_RUNTIME_EVENT, onRt); window.removeEventListener(MIND_MAP_SYNC_RUNTIME_EVENT, onMm); };
+    window.addEventListener(WORKSPACE_ACTIVATION_CONFLICT_EVENT, refreshActivation);
+    window.addEventListener('storage', refreshActivation);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      window.clearInterval(t);
+      window.removeEventListener(WORKSPACE_QUEUE_EVENT, refresh);
+      window.removeEventListener(WORKSPACE_SYNC_RUNTIME_EVENT, onRt);
+      window.removeEventListener(MIND_MAP_SYNC_RUNTIME_EVENT, onMm);
+      window.removeEventListener(WORKSPACE_ACTIVATION_CONFLICT_EVENT, refreshActivation);
+      window.removeEventListener('storage', refreshActivation);
+    };
   }, []);
 
   const totalRecords = report ? Object.values(report.collections).reduce((s, c) => s + c.count, 0) : null;
@@ -134,7 +159,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const historicalConflicts = conflicts.filter((c) => c.status === 'resolved');
   const blockers = report?.integrity.blockerCount ?? 0;
   const warnings = report?.integrity.warningCount ?? 0;
-  const needAttention = activeConflicts.length + pendingCount + blockers;
+  const needAttention = activeConflicts.length + pendingCount + blockers + Number(Boolean(activationConflict));
   const enabledCount = [timeline, ebb, daily, graph, lifeMap].filter((m) => m.enabled).length;
   const connectedCount = [timeline, ebb, daily, graph, lifeMap].filter((m) => m.enabled && m.status === 'connected').length;
   const isConnected = enabledCount > 0 && connectedCount === 5 && arch.architecture === 'unified';
@@ -154,17 +179,135 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   ];
   const moduleState = (m: { enabled: boolean; status: unknown }) => !m.enabled ? { t: '本地', c: '#6B7280', bg: '#F3F4F6' } : m.status === 'connected' ? { t: '已同步', c: '#065F46', bg: '#D1FAE5' } : { t: '待同步', c: '#92400E', bg: '#FEF3C7' };
 
-  const handleConnect = useCallback(async () => {
-    if (!isCurrentTabSyncLeader()) { setMessage('另一个标签页正在负责同步，请在主标签页操作。'); return; }
+  const identity = auth.userId || auth.login;
+  const authenticatedSync = liveblocksAuthMode === 'authenticated' && Boolean(identity);
+  const getConnectionGuard = (ignoreReconnect = false) => {
+    if (!isCurrentTabSyncLeader()) {
+      setMessage('另一个标签页正在负责同步，请在主标签页操作。');
+      return null;
+    }
+    if (busy || migrationAction || isWorkspaceConnectionInProgress({ ignoreReconnect })) {
+      setMessage('同步操作正在进行，请稍候。');
+      return null;
+    }
     const epoch = readWorkspaceTabLeadershipEpoch();
-    const stillLeader = () => isCurrentTabSyncLeader() && readWorkspaceTabLeadershipEpoch() === epoch;
+    return () => isCurrentTabSyncLeader() && readWorkspaceTabLeadershipEpoch() === epoch;
+  };
+
+  const handleConnect = async (code?: string) => {
+    const stillLeader = getConnectionGuard();
+    if (!stillLeader) return;
     setBusy(true); setMessage('正在连接云端…');
     try {
-      await reconnectConfiguredWorkspace(auth.userId || auth.login, auth.login, stillLeader);
-      setMessage('已连接，正在确认云端内容…');
+      const result = code && identity
+        ? await activateWorkspaceWithLegacyDiscovery(code, identity, auth.login, stillLeader)
+        : await reconnectConfiguredWorkspace(identity, auth.login, stillLeader);
+      if (result) {
+        setArch(readWorkspaceSyncSettings());
+        if (code) setEnterNewRoom(false);
+        setMessage(result.warning ?? '已连接并确认云端内容。');
+      } else {
+        setMessage('请检查登录状态和工作区房间号后重试。');
+      }
     } catch (e) { setMessage(e instanceof Error ? e.message : '连接失败，请重试。'); }
     finally { setBusy(false); }
-  }, [auth.login, auth.userId]);
+  };
+
+  const handleActivationConflict = async (resolution: 'cloud' | 'local') => {
+    if (!activationConflict || !identity) return;
+    const stillLeader = getConnectionGuard();
+    if (!stillLeader) return;
+    const confirmed = await requestConfirmation({
+      title: '确认首次连接数据来源',
+      message: resolution === 'cloud'
+        ? '将加载云端工作区数据。当前设备的数据会先保存为本地快照。'
+        : '将使用本机数据更新云端工作区。更新前会先保存本机与云端的数据快照。',
+      confirmLabel: '确认执行',
+      tone: 'warning',
+    });
+    if (!confirmed) return;
+    const latest = readPendingWorkspaceActivationConflict();
+    if (!stillLeader() || isWorkspaceConnectionInProgress()
+      || latest?.detectedAt !== activationConflict.detectedAt || latest.roomCode !== activationConflict.roomCode) {
+      setMessage('同步状态已经更新，请查看当前冲突后再试。');
+      return;
+    }
+    setBusy(true);
+    setMessage('正在保存恢复点并应用选择…');
+    try {
+      const result = await resolveUnifiedWorkspaceConflict(
+        latest.roomCode, identity, resolution, auth.login, latest.remoteSource, undefined, stillLeader,
+      );
+      setArch(readWorkspaceSyncSettings());
+      setEnterNewRoom(false);
+      setMessage(result.warning ?? '冲突已处理，工作区已重新连接。');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '冲突处理失败，请重试。');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleChangeWorkspace = async () => {
+    const stillLeader = getConnectionGuard(true);
+    if (!stillLeader || !await requestConfirmation({
+      title: '更换工作区',
+      message: '将停用原房间在这台设备上的自动连接。输入新房间号后，可重新建立账号绑定。本机数据会保留。',
+      confirmLabel: '确认执行',
+      tone: 'warning',
+    })) return;
+    if (!stillLeader() || isWorkspaceConnectionInProgress({ ignoreReconnect: true })) {
+      setMessage('同步状态已变化，请在负责同步的标签页重试。');
+      return;
+    }
+    disconnectWorkspace(true);
+    setArch(readWorkspaceSyncSettings());
+    setRoomCode('');
+    setLegacyCheck(null);
+    setMigrationStatus('');
+    setEnterNewRoom(true);
+    setMessage('请输入新工作区的房间号。');
+  };
+
+  const handleInspectLegacy = async () => {
+    if (!arch.roomCode || migrationAction) return;
+    const room = arch.roomCode;
+    setLegacyCheck(null);
+    setMigrationStatus('正在连接并读取旧模块房间…');
+    setMigrationAction('inspect');
+    try {
+      const result = await inspectLegacyWorkspace(room);
+      setLegacyCheck({ room, summary: result.summary });
+      setMigrationStatus('检查完成，请核对数据数量后确认迁移。');
+    } catch (error) {
+      setMigrationStatus(error instanceof Error ? error.message : '读取旧数据失败。');
+    } finally {
+      setMigrationAction(null);
+    }
+  };
+
+  const handleMigrate = async () => {
+    if (!legacyCheck || legacyCheck.room !== arch.roomCode || !identity) return;
+    const stillLeader = getConnectionGuard();
+    if (!stillLeader || !await requestConfirmation('将旧房间数据复制到统一工作区。迁移前会保存恢复点，迁移后会校验数据。是否继续？')) return;
+    if (!stillLeader() || readWorkspaceSyncSettings().roomCode !== legacyCheck.room || isWorkspaceConnectionInProgress()) {
+      setMigrationStatus('工作区已经变化，请重新检查旧数据。');
+      return;
+    }
+    setMigrationAction('migrate');
+    setMigrationStatus('正在保存快照、复制并校验数据…');
+    try {
+      const migrated = await migrateLegacyWorkspace(legacyCheck.room, identity, stillLeader);
+      setArch(readWorkspaceSyncSettings());
+      downloadMigrationReport(migrated);
+      setMigrationStatus('迁移完成，报告已下载。');
+      setMessage('统一工作区迁移完成。');
+    } catch (error) {
+      setMigrationStatus(error instanceof Error ? error.message : '迁移失败，请重试。');
+    } finally {
+      setMigrationAction(null);
+    }
+  };
 
   const handleExport = useCallback(async () => {
     try {
@@ -211,12 +354,24 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
           <div style={{ fontSize: 20 }}>{hero.icon} <strong style={{ color: hero.tone }}>{hero.title}</strong></div>
           <p style={{ margin: '8px 0 12px', fontSize: 13, color: '#374151', lineHeight: 1.6 }}>{hero.desc}</p>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="tl-dialog-btn tl-dialog-btn--primary" disabled={busy} onClick={() => { if (!isConnected) void handleConnect(); else if (needAttention > 0) setShowIssues(true); else void handleExport(); }}>{busy ? '处理中…' : hero.primary}</button>
+            <button type="button" className="tl-dialog-btn tl-dialog-btn--primary" disabled={busy || Boolean(migrationAction) || Boolean(activationConflict) || enterNewRoom} onClick={() => { if (!isConnected) void handleConnect(); else if (needAttention > 0) setShowIssues(true); else void handleExport(); }}>{busy ? '处理中…' : hero.primary}</button>
             {!isConnected && <button type="button" className="tl-dialog-btn tl-dialog-btn--cancel" onClick={() => void handleExport()}>导出备份</button>}
             {isConnected && needAttention > 0 && <button type="button" className="tl-dialog-btn tl-dialog-btn--cancel" onClick={() => setMessage(`冲突 ${activeConflicts.length} · 待确认 ${pendingCount} · 阻断 ${blockers}。`)}>详情</button>}
+            {authenticatedSync && arch.roomCode && <button type="button" className="tl-dialog-btn tl-dialog-btn--cancel" disabled={busy || Boolean(migrationAction)} onClick={() => void handleChangeWorkspace()}>更换工作区</button>}
           </div>
           {isConnected && <small style={{ display: 'block', marginTop: 8, color: '#6B7280' }}>上次导出：{describeExport()} · 快照 {snapshots.length}</small>}
         </section>
+
+        {authenticatedSync && enterNewRoom && <section aria-label="连接新工作区" style={{ margin: '0 20px 14px' }}>
+          <label>房间号 <input value={roomCode} disabled={busy} onChange={(event) => setRoomCode(event.target.value)} /></label>
+          <button type="button" className="tl-sync-backup-btn" disabled={busy || !roomCode.trim() || Boolean(activationConflict)} onClick={() => void handleConnect(roomCode.trim())}>一键连接五个模块</button>
+        </section>}
+        {activationConflict && authenticatedSync && <section className="tl-sync-conflict-fields" aria-label="首次连接数据冲突处理" style={{ margin: '0 20px 14px' }}>
+          <strong>首次连接数据冲突</strong>
+          <p>{activationConflict.remoteSource === 'legacy' ? '当前设备与旧云端房间都有不同数据' : '当前设备与统一云端工作区都有不同数据'}。请选择保留的数据来源。</p>
+          <button type="button" className="tl-sync-backup-btn" disabled={busy || Boolean(migrationAction)} onClick={() => void handleActivationConflict('cloud')}>以云端为准</button>
+          <button type="button" className="tl-sync-backup-btn" disabled={busy || Boolean(migrationAction)} onClick={() => void handleActivationConflict('local')}>以本机为准</button>
+        </section>}
 
         {activeConflicts.length > 0 && <p style={{ margin: '0 20px 12px' }}>冲突待处理 {activeConflicts.length}</p>}
         {historicalConflicts.length > 0 && <p style={{ margin: '0 20px 12px' }}>历史副本 {historicalConflicts.length}</p>}
@@ -262,6 +417,17 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
         </section>
 
         {message && <p className="tl-sync-backup-hint" role="status" style={{ margin: '0 20px 12px' }}>{message}</p>}
+
+        {authenticatedSync && ((arch.architecture === 'legacy' && arch.roomCode) || migrationStatus) && <details style={{ margin: '0 20px 14px' }}>
+          <summary>同步高级设置</summary>
+          <section aria-label="旧同步架构迁移">
+            <p>旧同步架构迁移</p>
+            <button type="button" className="tl-sync-backup-btn" disabled={busy || Boolean(migrationAction) || arch.architecture !== 'legacy'} onClick={() => void handleInspectLegacy()}>{migrationAction === 'inspect' ? '检查中…' : '检查旧数据'}</button>
+            <button type="button" className="tl-sync-backup-btn" disabled={busy || Boolean(migrationAction) || Boolean(activationConflict) || legacyCheck?.room !== arch.roomCode || arch.architecture !== 'legacy'} onClick={() => void handleMigrate()}>{migrationAction === 'migrate' ? '迁移中…' : '迁移到统一工作区'}</button>
+            {legacyCheck && <p>任务 {legacyCheck.summary.tasks} · 复习 {legacyCheck.summary.reviewTasks} 轮 · 日程 {legacyCheck.summary.dailyDays} 天 · 知识节点 {legacyCheck.summary.graphNodes}</p>}
+            {migrationStatus && <p role="status">{migrationStatus}</p>}
+          </section>
+        </details>}
 
         <details style={{ margin: '0 20px 14px', fontSize: 12, color: '#6B7280' }}>
           <summary style={{ cursor: 'pointer' }}>开发者详情：房间号、诊断、旧人生地图</summary>

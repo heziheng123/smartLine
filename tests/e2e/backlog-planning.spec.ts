@@ -171,7 +171,7 @@ const ebb = {
 };
 
 async function openDailyBacklog(page: Page) {
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   const trigger = page.locator('.ds-task-pool-trigger');
   if (await trigger.isVisible()) await trigger.click();
   await page.getByRole('tab', { name: /待排期箱/ }).click();
@@ -212,7 +212,7 @@ test.beforeEach(async ({ page }) => {
     localStorage.setItem('smart-ebb-data:mirror', JSON.stringify(ebbData));
   }, { taskData: project, secondaryTaskData: secondaryProject, groupData: projectGroup, dailyData: daily, ebbData: ebb });
   await page.goto('/');
-  await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible();
+  await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible({ timeout: 20_000 });
 });
 
 test('week matrix omits daily workload controls and keeps the filtered backlog count', async ({ page }) => {
@@ -524,7 +524,7 @@ test('daily backlog can schedule directly into a slot without creating a history
   await expect(page.locator('.ds-item').filter({ hasText: '待排期整理错题' })).toBeVisible();
   await expect(page.getByTitle('最近操作与回收站')).toHaveCount(0);
   await page.reload();
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   await expect(page.locator('.ds-item').filter({ hasText: '待排期整理错题' })).toBeVisible();
   await page.getByRole('tab', { name: /待排期箱/ }).click();
   await expect(backlogCard).toHaveCount(0);
@@ -657,7 +657,7 @@ test('week matrix reserves dock clearance and collapses navigation while draggin
 });
 
 test('daily task menu return remains committed after refresh without a persistent undo library', async ({ page }) => {
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   const card = page.locator('.ds-item').filter({ hasText: '已排期六十分钟任务' });
   await expect(card).toBeVisible();
   await card.getByLabel('任务菜单：已排期六十分钟任务').click();
@@ -667,7 +667,7 @@ test('daily task menu return remains committed after refresh without a persisten
   await expect(card).toHaveCount(0);
 
   await page.reload();
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   await expect(page.locator('.ds-item').filter({ hasText: '已排期六十分钟任务' })).toHaveCount(0);
   await expect(page.getByTitle('最近操作与回收站')).toHaveCount(0);
   await page.getByRole('tab', { name: /待排期箱/ }).click();

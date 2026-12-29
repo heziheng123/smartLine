@@ -23,6 +23,7 @@ test('rich text sanitizer removes layout injection and unsafe image protocols', 
 });
 
 test('manual group dates reject missing and reversed ranges', async ({ page }) => {
+  await page.getByTitle('项目规划').click();
   await page.locator('.tl-workspace-bar').getByTitle('更多').click();
   await page.getByRole('menuitem', { name: '新建项目分组' }).click();
   const dialog = page.locator('.tl-dialog');

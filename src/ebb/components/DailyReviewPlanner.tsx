@@ -14,6 +14,7 @@ import {
 } from '../dailyReviewPlanning';
 
 interface DailyReviewPlannerProps {
+  date?: string;
   reviewTasks: ReviewTask[];
   settings: EbbSettings;
   onApply: (request: DailyReviewPlanRequest) => DailyReviewPlan;
@@ -21,12 +22,16 @@ interface DailyReviewPlannerProps {
 }
 
 const DailyReviewPlanner: React.FC<DailyReviewPlannerProps> = ({
+  date,
   reviewTasks,
   settings,
   onApply,
   onClose,
 }) => {
-  const planDate = addDays(todayStr(), 1);
+  const planDate = date ?? addDays(todayStr(), 1);
+  const planningToday = date === todayStr();
+  const dayLabel = planningToday ? '今天' : '明天';
+  const planLabel = planningToday ? '今日复习计划' : '明日负荷规划';
   const dates = useMemo(() => Array.from({ length: 3 }, (_, index) => addDays(planDate, index)), [planDate]);
   const candidates = useMemo(() => getDailyReviewCandidates(reviewTasks, planDate), [planDate, reviewTasks]);
   const automatic = useMemo(
@@ -99,40 +104,40 @@ const DailyReviewPlanner: React.FC<DailyReviewPlannerProps> = ({
       });
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '明日负荷规划失败，请重新打开后再试');
+      setError(cause instanceof Error ? cause.message : `${planLabel}失败，请重新打开后再试`);
     }
   };
 
   return createPortal(
     <div className="eb-panel-overlay eb-daily-plan-overlay" onClick={onClose}>
-      <div className="eb-panel eb-daily-plan-panel eb-workload-panel" role="dialog" aria-modal="true" aria-label="明日负荷规划" onClick={(event) => event.stopPropagation()}>
+      <div className="eb-panel eb-daily-plan-panel eb-workload-panel" role="dialog" aria-modal="true" aria-label={planLabel} onClick={(event) => event.stopPropagation()}>
         <div className="eb-panel-header eb-daily-plan-header">
           <div>
             <div className="eb-daily-plan-eyebrow"><CalendarCheck2 size={14} />容量平衡</div>
             <h3 className="eb-panel-title">规划 {formatDate(planDate, 'M月D日')} 的复习负荷</h3>
             <p className="eb-batch-subtitle">目标 {settings.dailyReviewMinutes} 分钟；调整当前轮次时，后续未完成轮次会保持原间隔联动。</p>
           </div>
-          <button type="button" className="eb-panel-close" onClick={onClose} aria-label="关闭明日负荷规划"><X size={16} /></button>
+          <button type="button" className="eb-panel-close" onClick={onClose} aria-label={`关闭${planLabel}`}><X size={16} /></button>
         </div>
 
         <div className={`eb-daily-plan-capacity ${tomorrow?.over ? 'is-over' : ''}`} role="status">
-          <div><span>明日预计</span><strong>{tomorrow?.minutes ?? 0}/{settings.dailyReviewMinutes} 分钟 · {tomorrow?.assigned.length ?? 0} 轮</strong></div>
+          <div><span>{planningToday ? '今日预计' : '明日预计'}</span><strong>{tomorrow?.minutes ?? 0}/{settings.dailyReviewMinutes} 分钟 · {tomorrow?.assigned.length ?? 0} 轮</strong></div>
           <small>{tomorrow?.over ? <><AlertTriangle size={13} />超载 {tomorrow.minutes - settings.dailyReviewMinutes} 分钟</> : <><CalendarCheck2 size={13} />容量正常</>}</small>
           <div className="eb-workload-quick-actions">
             <button type="button" className="eb-btn eb-btn--secondary eb-btn--sm" onClick={() => setAssignments({ ...automatic.assignmentsByTaskId })}><RotateCcw size={13} />一键平衡</button>
-            <button type="button" className="eb-btn eb-btn--ghost eb-btn--sm" onClick={() => setAssignments(Object.fromEntries(candidates.map((candidate) => [candidate.taskId, planDate])))}>全部安排明天</button>
+            <button type="button" className="eb-btn eb-btn--ghost eb-btn--sm" onClick={() => setAssignments(Object.fromEntries(candidates.map((candidate) => [candidate.taskId, planDate])))}>全部安排{dayLabel}</button>
           </div>
         </div>
 
         <div className="eb-workload-body">
           {candidates.length === 0 ? (
-            <div className="eb-daily-plan-empty"><CalendarCheck2 size={32} /><strong>明天没有需要重新分配的当前轮次</strong><span>未来轮次保持原计划。</span></div>
+            <div className="eb-daily-plan-empty"><CalendarCheck2 size={32} /><strong>{dayLabel}没有需要重新分配的当前轮次</strong><span>未来轮次保持原计划。</span></div>
           ) : (
             <div className="eb-workload-columns">
               {daySummaries.map((day, dayIndex) => (
                 <section className={`eb-workload-day ${day.over ? 'is-over' : ''}`} key={day.date} aria-label={`${formatDate(day.date, 'M月D日')}负荷`}>
                   <header>
-                    <div><strong>{dayIndex === 0 ? '明天' : formatDate(day.date, 'M月D日')}</strong><span>{day.assigned.length + day.fixedCount}轮</span></div>
+                    <div><strong>{dayIndex === 0 ? dayLabel : formatDate(day.date, 'M月D日')}</strong><span>{day.assigned.length + day.fixedCount}轮</span></div>
                     <em>{day.minutes}/{settings.dailyReviewMinutes}m</em>
                   </header>
                   <div className="eb-workload-meter"><span style={{ width: `${Math.min(100, day.minutes / settings.dailyReviewMinutes * 100)}%` }} /></div>
@@ -151,7 +156,7 @@ const DailyReviewPlanner: React.FC<DailyReviewPlannerProps> = ({
                         <label>
                           <span>安排到</span>
                           <select value={assignments[candidate.taskId]} onChange={(event) => setAssignment(candidate.taskId, event.target.value)} aria-label={`安排${candidate.topicName}`}>
-                            {dates.map((date, index) => <option key={date} value={date}>{index === 0 ? '明天' : index === 1 ? `后天 · ${formatDate(date, 'M月D日')}` : formatDate(date, 'M月D日')}</option>)}
+                            {dates.map((optionDate, index) => <option key={optionDate} value={optionDate}>{index === 0 ? dayLabel : index === 1 ? `${planningToday ? '明天' : '后天'} · ${formatDate(optionDate, 'M月D日')}` : formatDate(optionDate, 'M月D日')}</option>)}
                           </select>
                         </label>
                       </article>;
@@ -168,7 +173,7 @@ const DailyReviewPlanner: React.FC<DailyReviewPlannerProps> = ({
           <div>
             {error ? <span className="eb-daily-plan-error"><AlertTriangle size={14} />{error}</span>
               : overflowMinutes > 0 ? <span className="eb-daily-plan-error"><AlertTriangle size={14} />未来3天仍超载 {overflowMinutes} 分钟，请增加容量或继续调整</span>
-                : <span>明日保留 {tomorrow?.assigned.length ?? 0} 轮，共 {tomorrow?.minutes ?? 0} 分钟；{deferredCount > 0 ? `另外 ${deferredCount} 轮已调整到 ${deferredDateLabels.join('、')}` : '没有轮次需要推迟'}</span>}
+                : <span>{planningToday ? '今日' : '明日'}保留 {tomorrow?.assigned.length ?? 0} 轮，共 {tomorrow?.minutes ?? 0} 分钟；{deferredCount > 0 ? `另外 ${deferredCount} 轮已调整到 ${deferredDateLabels.join('、')}` : '没有轮次需要推迟'}</span>}
           </div>
           <div><button type="button" className="eb-btn eb-btn--ghost" onClick={onClose}>取消</button><button type="button" className="eb-btn eb-btn--primary" disabled={candidates.length === 0} onClick={handleApply}>保存负荷规划</button></div>
         </div>

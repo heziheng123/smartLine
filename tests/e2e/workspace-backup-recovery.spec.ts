@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
     return [stores.useTimelineStore, stores.useEbbStore, stores.useDailyScheduleStore,
       stores.useGraphStore, stores.useLifeMapStore].every((store) => store.getState().isHydrated);
   })).toBe(true);
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   await expect(page.getByLabel('每日安排工作区')).toBeVisible();
 });
 

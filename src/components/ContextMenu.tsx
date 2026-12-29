@@ -18,7 +18,7 @@ const ContextMenu: FC<ContextMenuProps> = ({ x, y, items, onClose }) => {
   useEffect(() => {
     // Focus the first menuitem on open so keyboard navigation works immediately
     const firstBtn = menuRef.current?.querySelector<HTMLButtonElement>('[data-menu-idx]');
-    firstBtn?.focus();
+    firstBtn?.focus({ preventScroll: true });
 
     // P3 D-6：pointerdown 比 mousedown 更早一步，支持触摸/笔设备
     const handleClickOutside = (e: MouseEvent | TouchEvent | PointerEvent) => {
@@ -45,8 +45,12 @@ const ContextMenu: FC<ContextMenuProps> = ({ x, y, items, onClose }) => {
     document.addEventListener('mouseup', handleMouseUp);
     document.addEventListener('keydown', handleEscape);
     window.addEventListener('resize', handleResizeOrScroll);
-    window.addEventListener('scroll', handleResizeOrScroll, true);
+    // Let the trigger's focus scroll settle before treating scroll as a dismissal.
+    const scrollListenerFrame = window.requestAnimationFrame(() => {
+      window.addEventListener('scroll', handleResizeOrScroll, true);
+    });
     return () => {
+      window.cancelAnimationFrame(scrollListenerFrame);
       document.removeEventListener('pointerdown', handleClickOutside);
       document.removeEventListener('mouseup', handleMouseUp);
       document.removeEventListener('keydown', handleEscape);

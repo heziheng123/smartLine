@@ -19,6 +19,7 @@ interface EntityChange<T> {
 
 export interface MindMapHistoryEntry {
   label: string;
+  savedAt?: number;
   nodes: EntityChange<MindMapNode>[];
   edges: EntityChange<MindMapEdge>[];
   sections: EntityChange<MindMapSection>[];
@@ -163,7 +164,18 @@ export function pushHistory(
   entry: MindMapHistoryEntry,
   limit = 100,
 ): MindMapHistory {
-  const undo = [...history.undo, entry];
+  const previous = history.undo.at(-1);
+  const documentEdit = (candidate: MindMapHistoryEntry) => candidate.label === '编辑节点文档'
+    && candidate.nodes.length === 1
+    && candidate.edges.length === 0 && candidate.sections.length === 0 && candidate.groups.length === 0
+    && candidate.projectReferences.length === 0 && candidate.timelineSections.length === 0
+    && !candidate.zOrderBefore && !candidate.settingsBefore && !candidate.mindMapRootChanged && !candidate.lifeMapChanged;
+  const now = Date.now();
+  const merge = previous && history.redo.length === 0 && documentEdit(previous) && documentEdit(entry)
+    && previous.nodes[0].id === entry.nodes[0].id && now - (previous.savedAt ?? 0) < 30_000;
+  const undo = merge
+    ? [...history.undo.slice(0, -1), { ...entry, savedAt: now, nodes: [{ ...entry.nodes[0], before: previous.nodes[0].before }] }]
+    : [...history.undo, { ...entry, savedAt: now }];
   if (undo.length > limit) undo.splice(0, undo.length - limit);
   return { undo, redo: [] };
 }

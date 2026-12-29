@@ -281,6 +281,10 @@ test('wiki links expose stable internal targets and backlinks', () => {
   const source = { ...createTextMindMapNode({ x: 0, y: 0 }, { id: 'source', text: '来源', now: 1 }), note: '参见 [[目标节点]] 与 [[其他节点]]' };
   assert.deepEqual(extractMindMapWikiLinks(source.note), ['目标节点', '其他节点']);
   assert.deepEqual(mindMapBacklinks([target, source], target).map((node) => node.id), ['source']);
+  const sameName = createTextMindMapNode({ x: 0, y: 0 }, { id: 'same-name', text: '目标节点', now: 1 });
+  const idLinked = { ...source, id: 'source-id', note: '[目标节点](#mind-map-node:target)' };
+  assert.deepEqual(mindMapBacklinks([target, sameName, idLinked], target).map((node) => node.id), ['source-id']);
+  assert.deepEqual(mindMapBacklinks([target, sameName, idLinked], sameName).map((node) => node.id), []);
 });
 
 test('SVG export preserves structural summaries and semantic boundary shapes', () => {

@@ -27,8 +27,8 @@ async function mountReview(page: Page, dates: string[], withSections = false, co
       if (withSections && day === '2026-09-26') review = model.addReviewAnnotation(review, 'problem', 0, 3);
       return review;
     });
-    await repo.saveDailyReviews(reviews);
-    if (conflict) await repo.saveReviewSyncStates({ [reviews[0]!.id]: { serverRevision: conflict.serverRevision, status: 'conflict', remoteReview: conflict.review } });
+    await repo.updateDailyReviews(() => reviews);
+    if (conflict) await (await import('/src/review/sync.ts')).recordReviewRemoteConflict(reviews[0]!.id, conflict);
     createRoot(document.getElementById('probe')!).render(createElement(AuthContext.Provider, {
       value: { enabled: true, status: 'authenticated', userId: 'regression', logout: async () => {}, retry: () => {} },
     }, createElement(ReviewView, { targetDate: date, onClose: () => {} })));
@@ -38,6 +38,36 @@ async function mountReview(page: Page, dates: string[], withSections = false, co
 async function readReviews(page: Page) {
   return page.evaluate(async () => (await import('/src/review/repository.ts')).loadDailyReviews());
 }
+
+test('one tab can enqueue while another tab waits for an upload acknowledgement', async ({ page, context }) => {
+  const otherTab = await context.newPage();
+  await Promise.all([openHarness(page), openHarness(otherTab)]);
+  const enqueue = (tab: Page, day: string) => tab.evaluate(async (day) => {
+    const { enqueueReviewSync } = await import('/src/review/sync.ts');
+    const { createDailyReview } = await import('/src/review/model.ts');
+    await enqueueReviewSync(createDailyReview(day));
+  }, day);
+  await enqueue(page, date);
+  let received!: () => void;
+  let release!: () => void;
+  const requestStarted = new Promise<void>((resolve) => { received = resolve; });
+  const mayReply = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(`**/api/reviews/${date}`, async (route) => {
+    received();
+    await mayReply;
+    await route.fulfill({ json: { serverRevision: 1 } });
+  });
+  const upload = page.evaluate(async () => (await import('/src/review/sync.ts')).flushReviewOutbox());
+  try {
+    await requestStarted;
+    await enqueue(otherTab, '2026-09-28');
+  } finally {
+    release();
+  }
+  await upload;
+  const pending = await otherTab.evaluate(async () => (await import('/src/review/repository.ts')).loadReviewOutbox());
+  expect(pending.map((job) => job.review.reviewDate)).toEqual(['2026-09-28']);
+});
 
 test('all records shows local days and opens cloud-only days without changing saved local records', async ({ page }) => {
   await openHarness(page);
@@ -199,7 +229,7 @@ test('pausing a recording after switching dates saves audio on its original revi
     const model = await import('/src/review/model.ts');
     const repo = await import('/src/review/repository.ts');
     localStorage.setItem('smart-line-review-voice-consent-v1', 'accepted');
-    await repo.saveDailyReviews(['2026-09-27', '2026-09-26'].map((day) => model.createDailyReview(day)));
+    await repo.updateDailyReviews(() => ['2026-09-27', '2026-09-26'].map((day) => model.createDailyReview(day)));
     LocalOnlyAudioCapture.prototype.start = async function () {};
     LocalOnlyAudioCapture.prototype.interrupt = function () {};
     LocalOnlyAudioCapture.prototype.stop = async function () {
@@ -275,7 +305,7 @@ test('opening a review online retries a locally saved pending voice segment', as
     const repo = await import('/src/review/repository.ts');
     localStorage.setItem('smart-line-review-voice-consent-v1', 'accepted');
     await createDedicatedStorage('smart-line-review-audio', 'chunks').setItem('voice-chunk:voice-reopen:1', new Blob([new Uint8Array(32)]));
-    await repo.saveDailyReviews([model.appendVoiceSegment(model.createDailyReview('2026-09-27'), {
+    await repo.updateDailyReviews(() => [model.appendVoiceSegment(model.createDailyReview('2026-09-27'), {
       id: 'voice-reopen', type: 'voice', originDeviceId: localReviewDeviceId(), audioStorageScope: 'local_only',
       audioRetention: 'keep_7_days', transcriptionState: 'waiting_transcription',
       audio: { mimeType: 'audio/wav', durationMs: 1, chunkCount: 1, byteLength: 32, sampleRate: 16_000 },
@@ -322,7 +352,7 @@ for (const succeeds of [true, false]) {
       const { createDedicatedStorage } = await import('/src/utils/persistence.ts');
       const { localReviewDeviceId } = await import('/src/review/audio.ts');
       await createDedicatedStorage('smart-line-review-audio', 'chunks').setItem('voice-chunk:voice-test:1', new Blob([new Uint8Array(32)]));
-      await repo.saveDailyReviews([model.appendVoiceSegment(model.createDailyReview('2026-09-27'), {
+      await repo.updateDailyReviews(() => [model.appendVoiceSegment(model.createDailyReview('2026-09-27'), {
         id: 'voice-test', type: 'voice', originDeviceId: localReviewDeviceId(), audioStorageScope: 'local_only',
         audioRetention: 'keep_7_days', transcriptionState: 'waiting_transcription',
         audio: { mimeType: 'audio/wav', durationMs: 1, chunkCount: 1, byteLength: 32, sampleRate: 16_000 },
@@ -362,7 +392,7 @@ test('complete backup and local snapshots restore review records and drafts', as
     if (!validated.backup || validated.errors.length) throw new Error(validated.errors.join(';'));
     const snapshot = await backup.createWorkspaceSnapshot(validated.backup, 'regression');
     const materialized = await backup.materializeWorkspaceSnapshot(snapshot);
-    await repo.saveDailyReviews([]);
+    await repo.updateDailyReviews(() => []);
     await repo.saveReviewTextDrafts({});
     await backup.restoreWorkspaceBackup(materialized);
     return { bundle: materialized.reviews, reviews: await repo.loadDailyReviews(), drafts: await repo.loadReviewTextDrafts() };

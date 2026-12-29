@@ -51,22 +51,13 @@ export async function exportReviewBackup(): Promise<ReviewBackupBundle> {
 }
 
 export function restoreReviewBackup(bundle: ReviewBackupBundle): Promise<void> {
-  return queueWrite(async () => {
-    const keys = [REVIEWS_KEY, TEXT_DRAFTS_KEY, OUTBOX_KEY, SYNC_STATES_KEY];
-    const previous = await Promise.all(keys.map((key) => storage.getItem(key)));
-    try {
-      await storage.setItem(REVIEWS_KEY, bundle.reviews);
-      await storage.setItem(TEXT_DRAFTS_KEY, bundle.textDrafts);
-      // Revision baselines and requests belong to the current cloud account,
-      // not to a portable file. Restored documents remain safe local copies.
-      await storage.setItem(OUTBOX_KEY, []);
-      await storage.setItem(SYNC_STATES_KEY, {});
-    } catch (error) {
-      await Promise.all(keys.map((key, index) => previous[index] === null
-        ? storage.removeItem(key) : storage.setItem(key, previous[index])));
-      throw error;
-    }
-  });
+  const writes = [
+    { key: REVIEWS_KEY, value: bundle.reviews },
+    { key: TEXT_DRAFTS_KEY, value: bundle.textDrafts },
+    { key: OUTBOX_KEY, value: [] },
+    { key: SYNC_STATES_KEY, value: {} },
+  ];
+  return queueWrite(() => storage.mutateItems(writes.map(({ key }) => key), () => ({ result: undefined, writes })));
 }
 
 function normalizeVersion(value: unknown, fallback: ReviewVersion): ReviewVersion {
@@ -117,17 +108,19 @@ export function normalizeDailyReview(value: unknown): DailyReview | null {
   } as DailyReview;
 }
 
-export async function loadDailyReviews(): Promise<DailyReview[]> {
-  const value = await storage.getItem<unknown>(REVIEWS_KEY);
+function decodeReviews(value: unknown): DailyReview[] {
   return Array.isArray(value) ? value.map(normalizeDailyReview).filter((review): review is DailyReview => Boolean(review)) : [];
 }
 
-export function saveDailyReviews(reviews: DailyReview[]): Promise<void> {
-  return queueWrite(() => storage.setItem(REVIEWS_KEY, reviews));
+export async function loadDailyReviews(): Promise<DailyReview[]> {
+  return decodeReviews(await storage.getItem(REVIEWS_KEY));
 }
 
 export function updateDailyReviews(update: (reviews: DailyReview[]) => DailyReview[]): Promise<void> {
-  return queueWrite(async () => storage.setItem(REVIEWS_KEY, update(await loadDailyReviews())));
+  return queueWrite(() => storage.mutateItems([REVIEWS_KEY], ([value]) => ({
+    result: undefined,
+    writes: [{ key: REVIEWS_KEY, value: update(decodeReviews(value)) }],
+  })));
 }
 
 export function saveDailyReview(review: DailyReview): Promise<void> {
@@ -146,21 +139,31 @@ export function saveReviewTextDrafts(drafts: Record<string, string>): Promise<vo
 }
 
 export async function loadReviewOutbox(): Promise<ReviewOutboxJob[]> {
-  const value = await storage.getItem<unknown>(OUTBOX_KEY);
+  return decodeOutbox(await storage.getItem(OUTBOX_KEY));
+}
+
+function decodeOutbox(value: unknown): ReviewOutboxJob[] {
   return Array.isArray(value) ? value as ReviewOutboxJob[] : [];
 }
 
-export function saveReviewOutbox(jobs: ReviewOutboxJob[]): Promise<void> {
-  return queueWrite(() => storage.setItem(OUTBOX_KEY, jobs));
-}
-
 export async function loadReviewSyncStates(): Promise<Record<string, ReviewSyncState>> {
-  const value = await storage.getItem<unknown>(SYNC_STATES_KEY);
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, ReviewSyncState> : {};
+  return decodeSyncStates(await storage.getItem(SYNC_STATES_KEY));
 }
 
-export function saveReviewSyncStates(states: Record<string, ReviewSyncState>): Promise<void> {
-  return queueWrite(() => storage.setItem(SYNC_STATES_KEY, states));
+function decodeSyncStates(value: unknown): Record<string, ReviewSyncState> {
+  return isRecord(value) ? value as Record<string, ReviewSyncState> : {};
+}
+
+export function mutateReviewSync<T>(mutate: (
+  jobs: ReviewOutboxJob[], states: Record<string, ReviewSyncState>,
+) => { result: T; jobs?: ReviewOutboxJob[]; states?: Record<string, ReviewSyncState> }): Promise<T> {
+  return storage.mutateItems([OUTBOX_KEY, SYNC_STATES_KEY], ([outbox, syncStates]) => {
+    const next = mutate(decodeOutbox(outbox), decodeSyncStates(syncStates));
+    const writes = [];
+    if (next.jobs) writes.push({ key: OUTBOX_KEY, value: next.jobs });
+    if (next.states) writes.push({ key: SYNC_STATES_KEY, value: next.states });
+    return { result: next.result, writes };
+  });
 }
 
 function queueWrite(operation: () => Promise<unknown>): Promise<void> {

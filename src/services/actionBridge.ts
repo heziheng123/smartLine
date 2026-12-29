@@ -6,14 +6,19 @@ export type WeekMatrixContext = {
   groupMode: 'tag' | 'project';
 };
 
+export interface DailyNavigationRequest {
+  id: number;
+  date: string;
+  eventId?: string;
+  panel?: 'review';
+}
+
 export const BACKLOG_DRAG_CONTEXT_EVENT = 'smart-line:backlog-drag-context';
 
 export function publishBacklogDragContext(detail: SmartBlockDragPayload | null) {
   window.dispatchEvent(new CustomEvent(BACKLOG_DRAG_CONTEXT_EVENT, { detail }));
 }
 
-const DAILY_TARGET_DATE_KEY = 'smart-line-daily-target-date';
-const WEEK_RETURN_CONTEXT_KEY = 'smart-line-week-return-context';
 const WEEK_RESTORE_CONTEXT_KEY = 'smart-line-week-restore-context';
 const GRAPH_FOCUS_NODE_KEY = 'smart-line-graph-focus-node';
 const EBB_FOCUS_REVIEW_KEY = 'smart-line-ebb-focus-review';
@@ -39,13 +44,11 @@ function storeJson(key: string, value: unknown) {
 }
 
 export function openDailyFromWeek(date: string, context: WeekMatrixContext) {
-  try { sessionStorage.setItem(DAILY_TARGET_DATE_KEY, date); } catch { /* target date is optional */ }
-  storeJson(WEEK_RETURN_CONTEXT_KEY, context);
   navigate('daily-schedule', { date, weekContext: context });
 }
 
-export function takeDailyWeekReturnContext() {
-  return takeJson<WeekMatrixContext>(WEEK_RETURN_CONTEXT_KEY);
+export function openDailyDate(date: string, target: Pick<DailyNavigationRequest, 'eventId' | 'panel'> = {}) {
+  navigate('daily-schedule', { date, ...target });
 }
 
 export function returnToWeek(context: WeekMatrixContext) {

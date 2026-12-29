@@ -349,7 +349,7 @@ test('reopening the same workload plan does not double-count deferrals and can r
 });
 
 test('daily schedule exposes the same workload planning transaction', async ({ page }) => {
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   await page.getByLabel('更多设置').click();
   await page.getByRole('menuitem', { name: '明日负荷规划' }).click();
   const dialog = page.getByRole('dialog', { name: '明日负荷规划' });

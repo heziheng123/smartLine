@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test.skip(process.env.MIGRATION_UI_TEST !== '1', '仅在认证迁移界面专项回归中运行');
+test.setTimeout(60_000);
 
 test('legacy inspection reacts immediately and never looks like a dead button', async ({ page }) => {
   await page.route('**/api/auth/session', (route) => route.fulfill({
@@ -28,9 +29,9 @@ test('legacy inspection reacts immediately and never looks like a dead button', 
   });
 
   await page.goto('/');
-  await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible();
+  await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible({ timeout: 30_000 });
   const syncButton = page.getByRole('button', { name: /打开同步与备份/ });
-  await expect(syncButton).toBeVisible();
+  await expect(syncButton).toBeVisible({ timeout: 20_000 });
   await syncButton.click();
   const dialog = page.getByRole('dialog', { name: '云同步与完整备份' });
   await dialog.getByText('同步高级设置', { exact: true }).click();

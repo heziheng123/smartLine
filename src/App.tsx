@@ -4,7 +4,7 @@
 
 import React, { Suspense, useState, useCallback, useMemo } from 'react';
 import dayjs from 'dayjs';
-import { splitDate } from '@/utils/dateSafe';
+import { isValidCalendarDate, splitDate, todayStr } from '@/utils/dateSafe';
 import type { Task, TaskGroup, Note, Milestone, ContextMenuItem } from '@/types';
 import { useTimelineStore } from '@/store';
 import { getUniqueTasks } from '@/store/timelineData';
@@ -22,7 +22,7 @@ import ChoiceDialogHost from '@/components/ChoiceDialogHost';
 import FinalReviewRoundDialogHost from '@/components/FinalReviewRoundDialogHost';
 import ProjectTaskCompletionDialogHost from '@/components/ProjectTaskCompletionDialogHost';
 import { useIceboxMonitor } from '@/hooks/useIceboxMonitor';
-import { isPhoneLayoutViewport, usePhoneLayout } from '@/hooks/usePhoneLayout';
+import { usePhoneLayout } from '@/hooks/usePhoneLayout';
 import { AnimatePresence, motion, useReducedMotion, type Variants } from 'framer-motion';
 import {
   MOTION_DURATION,
@@ -45,6 +45,8 @@ type TimelineNavigateDetail = {
   weekContext?: WeekMatrixContext;
   taskId?: string;
   blockId?: string;
+  eventId?: string;
+  panel?: DailyNavigationRequest['panel'];
 };
 
 const RETIRED_PROJECT_VIEW_STORAGE_KEYS = [
@@ -121,7 +123,7 @@ import { useGraphStore } from '@/graph/store';
 import { useEbbStore } from '@/ebb/store';
 import { useDailyScheduleStore } from '@/components/dailySchedule/store';
 import { useLifeMapStore } from '@/lifeMap/store';
-import type { WeekMatrixContext } from '@/services/actionBridge';
+import type { DailyNavigationRequest, WeekMatrixContext } from '@/services/actionBridge';
 import { createLocalSnapshot } from '@/services/workspaceBackup';
 import {
   pauseWorkspaceVerification,
@@ -152,28 +154,14 @@ const ViewFallback: React.FC = () => (
 );
 
 const APP_VIEW_ORDER: AppModule[] = [
+  'daily-schedule',
   'life-map',
   'timeline',
-  'daily-schedule',
   'week-matrix',
   'ebb',
   'knowledge-graph',
   'mind-map',
 ];
-
-const PHONE_LAST_VIEW_STORAGE_KEY = 'smart-line-phone-last-view-v1';
-
-function getInitialAppView(): AppModule {
-  if (!isPhoneLayoutViewport()) return 'timeline';
-  try {
-    const saved = localStorage.getItem(PHONE_LAST_VIEW_STORAGE_KEY) as AppModule | null;
-    if (saved === 'life-map' && MIND_MAP_ENABLED) return 'mind-map';
-    if (saved && APP_VIEW_ORDER.includes(saved) && (saved !== 'mind-map' || MIND_MAP_ENABLED)) return saved;
-  } catch {
-    // Storage is optional; the phone execution view remains the safe default.
-  }
-  return 'daily-schedule';
-}
 
 interface ViewMotionContext {
   direction: number;
@@ -405,15 +393,41 @@ const App: React.FC = () => {
     [drawerTaskId, store.tasks],
   );
 
-  // 视图切换：timeline（甘特图） / ebb（艾宾浩斯复习） / daily-schedule（每日安排） / week-matrix（周矩阵）
-  const [currentView, setCurrentView] = useState<AppModule>(getInitialAppView);
-  const [dailyTargetDate, setDailyTargetDate] = useState<string | null>(null);
+  const [currentView, setCurrentView] = useState<AppModule>('daily-schedule');
+  const [dailyDateOverride, setDailyDateOverride] = useState<string | null>(null);
+  const [localToday, setLocalToday] = useState(todayStr);
+  const dailyDate = dailyDateOverride ?? localToday;
+  const [dailyNavigation, setDailyNavigation] = useState<DailyNavigationRequest | null>(null);
+  const dailyRequestId = React.useRef(0);
   const [dailyWeekReturnContext, setDailyWeekReturnContext] = useState<WeekMatrixContext | null>(null);
   const [weekRestoreContext, setWeekRestoreContext] = useState<WeekMatrixContext | null>(null);
   const [phoneFullView, setPhoneFullView] = useState(false);
   const [viewDirection, setViewDirection] = useState(1);
+  const selectDailyDate = useCallback((date: string, eventId?: string, panel?: DailyNavigationRequest['panel']) => {
+    if (!isValidCalendarDate(date)) return;
+    setDailyDateOverride(date === todayStr() ? null : date);
+    setDailyNavigation(eventId || panel ? { id: ++dailyRequestId.current, date, eventId, panel } : null);
+  }, []);
+  React.useEffect(() => {
+    let timer: number;
+    const update = () => {
+      window.clearTimeout(timer);
+      setLocalToday(todayStr());
+      const midnight = new Date();
+      midnight.setHours(24, 0, 0, 0);
+      timer = window.setTimeout(update, midnight.getTime() - Date.now() + 50);
+    };
+    update();
+    document.addEventListener('visibilitychange', update);
+    window.addEventListener('focus', update);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', update);
+      window.removeEventListener('focus', update);
+    };
+  }, []);
   // 常驻缓存：去过的视图不再卸载，切回秒出；隐藏用 display:none，不收事件。
-  const [visitedViews, setVisitedViews] = useState<Set<AppModule>>(() => new Set([getInitialAppView()]));
+  const [visitedViews, setVisitedViews] = useState<Set<AppModule>>(() => new Set());
   React.useEffect(() => {
     setVisitedViews((prev) => {
       if (prev.has(currentView)) return prev;
@@ -439,7 +453,7 @@ const App: React.FC = () => {
 
   const currentViewRef = React.useRef(currentView);
   currentViewRef.current = currentView;
-  const handleViewChange = useCallback((view: AppModule) => {
+  const handleViewChange = useCallback((view: AppModule, keepProjectTarget = false) => {
     const target = view === 'life-map' && MIND_MAP_ENABLED ? 'mind-map' : view;
     const prev = currentViewRef.current;
     if (target !== prev) {
@@ -448,26 +462,23 @@ const App: React.FC = () => {
       setViewDirection(nextIndex >= currentIndex ? 1 : -1);
       // 点击帧只切视图，其余清理推迟到下一帧，避免同帧大 commit 堵住 dock 动画。
       requestAnimationFrame(() => {
-        setDrawerTaskId(null);
-        setDrawerBlockId(null);
+        if (!keepProjectTarget) {
+          setDrawerTaskId(null);
+          setDrawerBlockId(null);
+        }
         setContextMenu(null);
         setPhoneFullView(false);
       });
     }
     if (target !== 'daily-schedule') {
-      requestAnimationFrame(() => {
-        setDailyTargetDate(null);
-        setDailyWeekReturnContext(null);
-      });
+      setDailyNavigation(null);
+      setDailyWeekReturnContext(null);
     }
     if (target !== 'week-matrix') {
       requestAnimationFrame(() => setWeekRestoreContext(null));
     }
     setCurrentView(target);
-    if (isPhoneLayout) {
-      try { localStorage.setItem(PHONE_LAST_VIEW_STORAGE_KEY, target); } catch { /* optional preference */ }
-    }
-  }, [isPhoneLayout]);
+  }, []);
 
   React.useEffect(() => {
     try {
@@ -693,12 +704,13 @@ const App: React.FC = () => {
       const e = event as CustomEvent<TimelineNavigateDetail>;
       const detail = e.detail;
       if (detail?.view === 'daily-schedule') {
-        setDailyTargetDate(detail.date ?? null);
+        if (detail.date) selectDailyDate(detail.date, detail.eventId, detail.panel);
+        else setDailyNavigation(null);
         setDailyWeekReturnContext(detail.weekContext ?? null);
       }
       if (detail?.view === 'week-matrix') setWeekRestoreContext(detail.weekContext ?? null);
       if (detail?.view) {
-        handleViewChangeRef.current(detail.view);
+        handleViewChangeRef.current(detail.view, Boolean(detail.taskId));
       }
       if (detail?.taskId) {
         setDrawerTaskId(detail.taskId);
@@ -708,7 +720,7 @@ const App: React.FC = () => {
     };
     window.addEventListener('tl-navigate', handleNav);
     return () => window.removeEventListener('tl-navigate', handleNav);
-  }, []);
+  }, [selectDailyDate]);
 
   // 挂载冷冻库自动监控
   useIceboxMonitor();
@@ -1037,7 +1049,7 @@ const App: React.FC = () => {
 
       {/* 提升并统一的 Suspense 边界，避免视图切换时频繁销毁重建导致闪烁 */}
       <ViewErrorBoundary
-        viewName={currentView === 'ebb' ? '艾宾浩斯复习' : currentView === 'daily-schedule' ? '每日安排' : currentView === 'knowledge-graph' ? '知识大盘' : currentView === 'mind-map' ? '地图工作区' : currentView === 'week-matrix' ? '周矩阵' : '项目规划'}
+        viewName={currentView === 'ebb' ? '艾宾浩斯复习' : currentView === 'daily-schedule' ? '日程' : currentView === 'knowledge-graph' ? '知识大盘' : currentView === 'mind-map' ? '地图工作区' : currentView === 'week-matrix' ? '周矩阵' : '项目规划'}
         resetKey={currentView}
         safeModeKey={currentView === 'ebb' ? 'smart-line-ebb-safe-mode' : undefined}
         onExit={currentView === 'timeline' ? undefined : () => handleViewChange('timeline')}
@@ -1045,6 +1057,12 @@ const App: React.FC = () => {
       {isPhoneLayout && !phoneFullView && currentView !== 'mind-map' ? (
         <PhoneWorkspace
           currentView={currentView}
+          dailyDate={dailyDate}
+          today={localToday}
+          dailyNavigation={dailyNavigation}
+          dailyWeekReturnContext={dailyWeekReturnContext}
+          onSelectDailyDate={selectDailyDate}
+          onEditMilestone={handleEditMilestone}
           tasks={weekMatrixTasks}
           groups={store.groups}
           onAddProject={handleAddTask}
@@ -1095,9 +1113,13 @@ const App: React.FC = () => {
             <div className="tl-app-main">
               <Suspense fallback={<ViewFallback />}>
                 <DailyScheduleView
-                  targetDate={dailyTargetDate}
+                  active={currentView === 'daily-schedule'}
+                  selectedDate={dailyDate}
+                  today={localToday}
+                  onSelectDate={selectDailyDate}
+                  navigation={dailyNavigation}
                   weekReturnContext={dailyWeekReturnContext}
-                  milestones={store.milestones}
+                  onEditMilestone={handleEditMilestone}
                 />
               </Suspense>
             </div>

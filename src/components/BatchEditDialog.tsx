@@ -39,7 +39,7 @@ interface BatchEditDialogProps {
   /**
    * 确认保存回调。
    */
-  onConfirm: (rows: ParsedRow[]) => void;
+  onConfirm: (rows: ParsedRow[], baselineRows: ParsedRow[]) => Promise<void>;
 }
 
 const BatchEditDialog: React.FC<BatchEditDialogProps> = ({
@@ -48,10 +48,14 @@ const BatchEditDialog: React.FC<BatchEditDialogProps> = ({
   onClose,
   onConfirm,
 }) => {
-  const [rows, setRows] = useState<ParsedRow[]>(() => {
+  const [baselineRows] = useState<ParsedRow[]>(() => {
     const blocksToEdit = initialBlocks || (task.blocks?.filter(b => b.type === 'smart-task') as SmartTaskBlock[]) || [];
     return blocksToRows(blocksToEdit);
   });
+  const [rows, setRows] = useState(baselineRows);
+  const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const saveInProgress = useRef(false);
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
@@ -187,11 +191,21 @@ const BatchEditDialog: React.FC<BatchEditDialogProps> = ({
 
   // ── 确认保存 ──────────────────────────────────────────────
 
-  const doConfirm = () => {
+  const doConfirm = async () => {
     const cleansed = cleanseRows(rows);
     const validRows = cleansed.filter((row) => row.title && !row._error);
-    if (validRows.length === 0) return;
-    onConfirm(cleansed);
+    if (validRows.length === 0 || saveInProgress.current) return;
+    saveInProgress.current = true;
+    setSaving(true);
+    setSaveError('');
+    try {
+      await onConfirm(cleansed, cleanseRows(baselineRows));
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : '批量修改未能保存，请重试。');
+    } finally {
+      saveInProgress.current = false;
+      setSaving(false);
+    }
   };
 
   const handleConfirm = () => {
@@ -586,6 +600,7 @@ const BatchEditDialog: React.FC<BatchEditDialogProps> = ({
         </div>
 
         {/* ── 底部按钮 ── */}
+        {saveError && <div className="bi-error-banner" role="alert">{saveError}</div>}
         <div className="tl-dialog-footer bi-footer">
           <div className="bi-footer-left">
             {history.length > 0 && (
@@ -601,7 +616,7 @@ const BatchEditDialog: React.FC<BatchEditDialogProps> = ({
             <button
               className="tl-dialog-btn tl-dialog-btn--primary"
               onClick={handleConfirm}
-              disabled={!canConfirm}
+              disabled={!canConfirm || saving}
               type="button"
             >
               确认修改 {summary.valid > 0 ? `（${summary.valid} 项）` : ''}

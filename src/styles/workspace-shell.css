@@ -590,12 +590,11 @@
   border-radius: 0 0 var(--ui-card-radius) var(--ui-card-radius);
 }
 
-/* Daily schedule: the header becomes the upper edge of the scheduling area. */
+/* The agenda summary separates the header from the scheduling workspace. */
 .ui-workspace-header.ds-header ~ .ds-body {
   margin: 0 20px 12px;
   border: 1px solid var(--ui-border);
-  border-top: 0;
-  border-radius: 0 0 var(--ui-card-radius) var(--ui-card-radius);
+  border-radius: var(--ui-card-radius);
   background: var(--ui-surface-subtle);
 }
 
@@ -829,5 +828,26 @@
   .ui-workspace-header__identity p,
   .ui-workspace-header__identity-copy p {
     display: none;
+  }
+}
+
+@media (max-width: 599px) {
+  .ui-workspace-header.ds-header {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .ui-workspace-header.ds-header .ds-header-left {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .ui-workspace-header.ds-header .ds-header-right {
+    width: auto;
+  }
+
+  .ui-workspace-header.ds-header .ds-day-overview {
+    flex-wrap: wrap;
+    gap: 4px;
   }
 }

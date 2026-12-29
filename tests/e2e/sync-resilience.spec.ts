@@ -92,6 +92,7 @@ test('a local save waiting more than two seconds shows its cloud-confirmation de
 
 test('a cached sync indicator refreshes when its workspace becomes visible again', async ({ page }) => {
   await waitForApp(page);
+  await page.getByTitle('项目规划').click();
   const indicator = page.locator('#view-timeline .workspace-sync-status');
   await expect(indicator).toBeVisible();
   await page.getByTitle('艾宾浩斯复习').click();

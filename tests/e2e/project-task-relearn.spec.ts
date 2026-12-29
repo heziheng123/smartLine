@@ -404,7 +404,7 @@ test('later manual uncompletion keeps the restarted review cycle', async ({ page
 });
 
 test('daily schedule completion uses the same decision dialog', async ({ page }) => {
-  await page.getByTitle('每日安排').click();
+  await page.getByTitle('日程').click();
   const item = page.locator('.ds-item').filter({ hasText: '极限强化课' });
   await expect(item).toBeVisible();
   await item.getByRole('button', { name: '完成：极限强化课' }).click();
@@ -428,7 +428,7 @@ test('week matrix completion uses the same decision dialog', async ({ page }) =>
 test('phone daily completion uses the same decision dialog', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  await expect(page.getByRole('tabpanel', { name: '今日手机视图' })).toBeVisible();
+  await expect(page.getByRole('tabpanel', { name: '日程手机视图' })).toBeVisible();
   await page.getByRole('button', { name: '完成极限强化课' }).click();
   const dialog = page.getByRole('dialog', { name: '完成“极限强化课”' });
   await expect(dialog).toBeVisible();

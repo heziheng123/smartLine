@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import dayjs from 'dayjs';
 import {
@@ -26,11 +26,12 @@ import {
 } from 'lucide-react';
 import type { AppModule } from '@/components/Toolbar';
 import SyncStatusIndicator from '@/components/SyncStatusIndicator';
-import type { SmartTaskBlock, Task, TaskGroup } from '@/types';
+import type { Milestone, SmartTaskBlock, Task, TaskGroup } from '@/types';
 import { useTimelineStore } from '@/store';
 import { useDailyScheduleStore } from '@/components/dailySchedule/store';
 import type { ScheduledItem, TimeBlock, TimeSlot } from '@/components/dailySchedule/types';
 import { normalizeTimeSlotConfigs } from '@/components/dailySchedule/types';
+import { returnToWeek, type DailyNavigationRequest, type WeekMatrixContext } from '@/services/actionBridge';
 import { durationMinutes, parseSourceId } from '@/components/dailySchedule/conversion';
 import { useEbbStore } from '@/ebb/store';
 import { getReviewRoundDuration } from '@/ebb/duration';
@@ -52,9 +53,16 @@ import '@/styles/daily-review.css';
 import { MOTION_DURATION, MOTION_EASE_ENTER } from '@/motion/system';
 
 const ReviewView = React.lazy(() => import('@/review/components/ReviewView'));
+const DailyAgenda = React.lazy(() => import('@/components/home/DailyAgenda'));
 
 interface PhoneWorkspaceProps {
   currentView: AppModule;
+  dailyDate: string;
+  today: string;
+  dailyNavigation?: DailyNavigationRequest | null;
+  dailyWeekReturnContext?: WeekMatrixContext | null;
+  onSelectDailyDate: (date: string, eventId?: string) => void;
+  onEditMilestone: (milestone: Milestone) => void;
   tasks: Task[];
   groups: TaskGroup[];
   onAddProject: () => void;
@@ -66,7 +74,7 @@ interface PhoneHeaderProps {
   eyebrow?: string;
   title: string;
   subtitle?: string;
-  onOpenFullView: () => void;
+  onOpenFullView?: () => void;
   onPrimaryAction?: () => void;
   primaryLabel?: string;
 }
@@ -74,7 +82,7 @@ interface PhoneHeaderProps {
 const VIEW_LABEL: Record<AppModule, string> = {
   'life-map': '人生地图',
   timeline: '项目规划',
-  'daily-schedule': '今日',
+  'daily-schedule': '日程',
   'week-matrix': '本周',
   ebb: '复习',
   'knowledge-graph': '知识',
@@ -129,9 +137,9 @@ const PhoneHeader: React.FC<PhoneHeaderProps> = ({
         </button>
       )}
       <SyncStatusIndicator />
-      <button type="button" className="phone-icon-button" onClick={onOpenFullView} aria-label="打开完整视图" title="打开完整视图">
+      {onOpenFullView && <button type="button" className="phone-icon-button" onClick={onOpenFullView} aria-label="打开完整视图" title="打开完整视图">
         <ExternalLink size={18} />
-      </button>
+      </button>}
     </div>
   </header>
 );
@@ -214,10 +222,15 @@ type PhoneScheduleEntry =
   | { kind: 'item'; value: ScheduledItem }
   | { kind: 'block'; value: TimeBlock };
 
-const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({ tasks, groups, onOpenProject, onOpenFullView }) => {
-  const [selectedDate, setSelectedDate] = useState(todayStr());
+const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({
+  tasks, groups, onOpenProject, onOpenFullView, dailyNavigation, dailyWeekReturnContext,
+  dailyDate: selectedDate, today, onSelectDailyDate, onEditMilestone,
+}) => {
   const [quickTitle, setQuickTitle] = useState('');
-  const [reviewMode, setReviewMode] = useState<'today' | 'archive' | null>(null);
+  const [review, setReview] = useState<{ date: string; mode: 'today' | 'archive' } | null>(null);
+  useEffect(() => {
+    if (dailyNavigation?.panel === 'review') setReview({ date: dailyNavigation.date, mode: 'today' });
+  }, [dailyNavigation]);
   const schedules = useDailyScheduleStore((state) => state.schedules);
   const addScheduledItem = useDailyScheduleStore((state) => state.addScheduledItem);
   const updateScheduledItem = useDailyScheduleStore((state) => state.updateScheduledItem);
@@ -242,7 +255,7 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({ tasks, groups, onOpenPr
   };
   const entries: PhoneScheduleEntry[] = [
     ...day.items.map((value) => ({ kind: 'item' as const, value })),
-    ...day.blocks.map((value) => ({ kind: 'block' as const, value })),
+    ...day.blocks.filter((value) => !value.event).map((value) => ({ kind: 'block' as const, value })),
   ];
   const completed = entries.filter(isComplete).length;
   const plannedMinutes = day.items.reduce((sum, item) => sum + (item.duration ?? 30), 0)
@@ -262,7 +275,6 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({ tasks, groups, onOpenPr
         source.task.id,
         source.block.id,
         !source.block.header.isCompleted,
-        source.block.header.isCompleted ? undefined : selectedDate,
       );
       return;
     }
@@ -292,18 +304,25 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({ tasks, groups, onOpenPr
   return (
     <section className="phone-page" aria-label="每日安排手机视图">
       <PhoneHeader
-        eyebrow={selectedDate === todayStr() ? '今天' : '每日安排'}
+        eyebrow={selectedDate === today ? '今天' : '日程'}
         title={`${dayjs(selectedDate).format('M月D日')} · ${WEEKDAY_LABELS[dayjs(selectedDate).day()]}`}
-        subtitle={`${completed}/${entries.length} 完成 · ${formatMinutes(plannedMinutes)}`}
-        onOpenFullView={onOpenFullView}
+        subtitle={`已排 ${completed}/${entries.length} 完成 · ${formatMinutes(plannedMinutes)}`}
       />
       <div className="phone-date-control">
-        <button type="button" onClick={() => setSelectedDate(addDays(selectedDate, -1))} aria-label="前一天"><ChevronLeft size={18} /></button>
-        <input type="date" value={selectedDate} onChange={(event) => setSelectedDate(event.target.value)} aria-label="选择日期" />
-        <button type="button" onClick={() => setSelectedDate(addDays(selectedDate, 1))} aria-label="后一天"><ChevronRight size={18} /></button>
-        {selectedDate !== todayStr() && <button type="button" className="phone-text-button" onClick={() => setSelectedDate(todayStr())}>今天</button>}
+        <button type="button" onClick={() => onSelectDailyDate(addDays(selectedDate, -1))} aria-label="前一天"><ChevronLeft size={18} /></button>
+        <input type="date" value={selectedDate} onChange={(event) => onSelectDailyDate(event.target.value)} aria-label="选择日期" />
+        <button type="button" onClick={() => onSelectDailyDate(addDays(selectedDate, 1))} aria-label="后一天"><ChevronRight size={18} /></button>
+        {selectedDate !== today && <button type="button" className="phone-text-button" onClick={() => onSelectDailyDate(today)}>回到今天</button>}
       </div>
-      <div className="phone-review-actions"><button type="button" onClick={() => setReviewMode('today')}>每日复盘</button><button type="button" onClick={() => setReviewMode('archive')}>所有记录</button></div>
+      <div className="phone-review-actions">
+        <button type="button" onClick={onOpenFullView}><ExternalLink size={15} />拖拽排程</button>
+        <button type="button" onClick={() => setReview({ date: selectedDate, mode: 'archive' })}>所有记录</button>
+        {dailyWeekReturnContext && <button type="button" onClick={() => returnToWeek(dailyWeekReturnContext)}>返回本周</button>}
+      </div>
+      <React.Suspense fallback={<p className="phone-list-empty" role="status">正在加载日程摘要…</p>}>
+        <DailyAgenda date={selectedDate} today={today} navigation={dailyNavigation} onSelectDate={onSelectDailyDate}
+          onEditMilestone={onEditMilestone} onOpenReview={() => setReview({ date: selectedDate, mode: 'today' })} reviewOpen={review !== null} />
+      </React.Suspense>
       <div className="phone-summary-grid">
         <button type="button" onClick={() => onOpenFullView()}><Target size={17} /><strong>{completed}/{entries.length}</strong><span>完成</span></button>
         <button type="button" onClick={() => onOpenFullView()}><Clock3 size={17} /><strong>{plannedMinutes}m</strong><span>已安排</span></button>
@@ -329,7 +348,7 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({ tasks, groups, onOpenPr
                   const source = blockBySource.get(entry.value.sourceId);
                   const quantity = source ? isQuantityTask(source.block.header) : false;
                   return (
-                    <article key={`${entry.kind}:${entry.value.id}`} className={done ? 'is-completed' : ''}>
+                    <article key={`${entry.kind}:${entry.value.id}`} data-schedule-item-id={entry.value.id} className={done ? 'is-completed' : ''}>
                       <button type="button" className="phone-check-button" onClick={() => void toggleEntry(entry)} aria-label={quantity ? `记录${entry.value.name}进度` : `${done ? '取消完成' : '完成'}${entry.value.name}`}>
                         {quantity ? <Zap size={16} /> : done ? <Check size={16} /> : <Circle size={16} />}
                       </button>
@@ -346,7 +365,7 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({ tasks, groups, onOpenPr
           );
         })}
       </div>
-      {reviewMode && <div className="phone-review-overlay" role="presentation"><div className="phone-review-dialog" role="dialog" aria-modal="true" aria-label="每日复盘"><React.Suspense fallback={<p className="phone-review-loading">正在加载每日复盘…</p>}><ReviewView key={reviewMode} targetDate={selectedDate} initialMode={reviewMode} onClose={() => setReviewMode(null)} /></React.Suspense></div></div>}
+      {review && <div className="phone-review-overlay" role="presentation"><div className="phone-review-dialog" role="dialog" aria-modal="true" aria-label="每日复盘"><React.Suspense fallback={<p className="phone-review-loading">正在加载每日复盘…</p>}><ReviewView key={review.mode} targetDate={review.date} initialMode={review.mode} onClose={() => setReview(null)} /></React.Suspense></div></div>}
     </section>
   );
 };
@@ -395,7 +414,7 @@ const PhoneWeekView: React.FC<PhoneWorkspaceProps> = ({ tasks, groups, onOpenPro
       <div className="phone-card-list">
         {selected.map(({ task, block }) => (
           <article key={`${task.id}:${block.id}`} className={`phone-card phone-week-task ${block.header.isCompleted ? 'is-completed' : ''}`}>
-            <button type="button" className="phone-check-button" onClick={() => { void requestProjectTaskCompletion(task.id, block.id, !block.header.isCompleted, block.header.isCompleted ? undefined : selectedDate); }} aria-label={`${block.header.isCompleted ? '取消完成' : '完成'}${block.header.title}`}>
+            <button type="button" className="phone-check-button" onClick={() => { void requestProjectTaskCompletion(task.id, block.id, !block.header.isCompleted); }} aria-label={`${block.header.isCompleted ? '取消完成' : '完成'}${block.header.title}`}>
               {block.header.isCompleted ? <Check size={16} /> : <Circle size={16} />}
             </button>
             <button type="button" className="phone-task-main" onClick={() => onOpenProject(task.id, block.id)}>

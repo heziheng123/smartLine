@@ -18,7 +18,7 @@ test('all existing workspaces remain reachable after visiting the mind map', asy
   await expect(page.getByTestId('mind-map-workspace')).toBeVisible();
 
   await expect(page.getByTitle('人生地图')).toHaveCount(0);
-  for (const title of ['每日安排', '周矩阵', '艾宾浩斯复习', '知识大盘', '项目规划']) {
+  for (const title of ['日程', '周矩阵', '艾宾浩斯复习', '知识大盘', '项目规划']) {
     await page.getByTitle(title).click();
     await expect(page.getByTitle(title)).toHaveAttribute('aria-selected', 'true');
   }

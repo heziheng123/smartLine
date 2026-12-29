@@ -44,6 +44,8 @@ html, body, #root {
   pointer-events: none; /* Let clicks pass through empty space */
 }
 
+body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
+
 .tl-dock {
   position: relative;
   display: flex;

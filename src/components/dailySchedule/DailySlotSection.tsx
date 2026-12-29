@@ -142,6 +142,7 @@ const DailySlotSection: React.FC<DailySlotSectionProps> = ({
                     <div
                       ref={provided.innerRef}
                       {...provided.draggableProps}
+                      data-schedule-item-id={item.id}
                       className={`ds-item ${quantity ? 'ds-item--quantity' : ''} ${item.completed ? 'ds-item--completed' : ''} ${snapshot.isDragging ? 'ds-item--dragging' : ''} ${item.id.startsWith('virtual-block-') ? 'ds-item--virtual' : ''} ${unlinked ? 'ds-item--unlinked' : ''} ${item.source === 'free' ? 'ds-item--free' : ''}`}
                       style={{
                         ...provided.draggableProps.style,

@@ -22,10 +22,10 @@ function createMissingStores(database: IDBDatabase): void {
   }
 }
 
-function openCurrentDatabase(): Promise<IDBDatabase> {
+function openCurrentDatabase(databaseName = STORAGE_DB_NAME): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(STORAGE_DB_NAME);
-    request.onupgradeneeded = () => createMissingStores(request.result);
+    const request = indexedDB.open(databaseName);
+    if (databaseName === STORAGE_DB_NAME) request.onupgradeneeded = () => createMissingStores(request.result);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('IndexedDB 打开失败。'));
   });
@@ -208,7 +208,15 @@ export async function mutateScopedStorageItemsAtomically<T>(
   for (const storeName of storeNames) storageSchemaStores.add(storeName);
   storageSchemaReady = null;
   await ensureStorageSchema();
-  const database = await openCurrentDatabase();
+  return mutateStorageItems(await openCurrentDatabase(), reads, mutate);
+}
+
+async function mutateStorageItems<T>(
+  database: IDBDatabase,
+  reads: ScopedStorageMutationRead[],
+  mutate: (values: unknown[]) => { result: T; writes: ScopedStorageMutationWrite[] },
+): Promise<T> {
+  const storeNames = [...new Set(reads.map((read) => read.storeName))];
   try {
     return await new Promise<T>((resolve, reject) => {
       const transaction = database.transaction(storeNames, 'readwrite');
@@ -290,6 +298,21 @@ export function createDedicatedStorage(databaseName: string, storeName: string) 
     setItem: <T>(key: string, value: T) => execute((current) => current.setItem(key, value)),
     removeItem: (key: string) => execute((current) => current.removeItem(key)),
     keys: () => execute((current) => current.keys()),
+    mutateItems: <T>(
+      keys: string[],
+      mutate: (values: unknown[]) => { result: T; writes: { key: string; value: unknown }[] },
+    ) => execute(async (current) => {
+      await current.ready();
+      if (current.driver() !== localforage.INDEXEDDB) throw new Error('IndexedDB 不可用，无法执行原子更新。');
+      return mutateStorageItems(
+        await openCurrentDatabase(databaseName),
+        keys.map((key) => ({ storeName, key })),
+        (values) => {
+          const { result, writes } = mutate(values);
+          return { result, writes: writes.map((write) => ({ ...write, storeName })) };
+        },
+      );
+    }),
   };
 }
 

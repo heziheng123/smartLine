@@ -240,7 +240,10 @@ let workspaceVerificationActivity: WorkspaceSyncActivity | null = null;
 let workspaceConnectionOperation: Promise<unknown> | null = null;
 let workspaceConnectionActivity: WorkspaceSyncActivity | null = null;
 let workspaceResumeOperation: Promise<UnifiedWorkspaceConnectionResult | null> | null = null;
+let workspaceReconnectOperation: Promise<UnifiedWorkspaceConnectionResult | null> | null = null;
+let workspaceReconnectGeneration = 0;
 export const WORKSPACE_CONFLICT_EVENT = 'smartline:workspace-conflict';
+export const WORKSPACE_ACTIVATION_CONFLICT_EVENT = 'smartline:workspace-activation-conflict';
 export const WORKSPACE_VERIFIED_EVENT = 'smartline:workspace-verified';
 
 export function readPendingWorkspaceActivationConflict(): PendingWorkspaceActivationConflict | null {
@@ -258,7 +261,9 @@ export function readPendingWorkspaceActivationConflict(): PendingWorkspaceActiva
 }
 
 export function clearPendingWorkspaceActivationConflict(): void {
+  const hadConflict = localStorage.getItem(ACTIVATION_CONFLICT_KEY) !== null;
   localStorage.removeItem(ACTIVATION_CONFLICT_KEY);
+  if (hadConflict) window.dispatchEvent(new Event(WORKSPACE_ACTIVATION_CONFLICT_EVENT));
 }
 
 function recordPendingWorkspaceActivationConflict(
@@ -270,10 +275,16 @@ function recordPendingWorkspaceActivationConflict(
     remoteSource,
     detectedAt: new Date().toISOString(),
   } satisfies PendingWorkspaceActivationConflict));
+  window.dispatchEvent(new Event(WORKSPACE_ACTIVATION_CONFLICT_EVENT));
 }
 
-export function isWorkspaceConnectionInProgress(): boolean {
-  return workspaceConnectionOperation !== null;
+export function isWorkspaceConnectionInProgress({ ignoreReconnect = false } = {}): boolean {
+  return workspaceConnectionOperation !== null
+    && (!ignoreReconnect || workspaceConnectionOperation !== workspaceReconnectOperation);
+}
+
+export function isWorkspaceAutoDiscoveryPaused(): boolean {
+  return localStorage.getItem(AUTO_DISCOVERY_PAUSED_KEY) === 'true';
 }
 
 function reportWorkspaceConnectionProgress(
@@ -397,6 +408,7 @@ export function disconnectWorkspace(disable = false): void {
   const stores = [useTimelineStore.getState(), useEbbStore.getState(), useDailyScheduleStore.getState(), useGraphStore.getState(), useLifeMapStore.getState()];
   stores.forEach((store) => store.liveblocks?.leaveRoom?.());
   if (disable) {
+    workspaceReconnectGeneration += 1;
     stores.forEach((store) => store.disableSync());
     localStorage.removeItem(SETTINGS_KEY);
     localStorage.setItem(AUTO_DISCOVERY_PAUSED_KEY, 'true');
@@ -549,14 +561,17 @@ async function reconnectConfiguredWorkspaceInternal(
       try {
         binding = await readWorkspaceAccountBinding(identity, historicalIdentity);
       } catch (error) {
+        assertCurrent();
         reportWorkspaceConnectionProgress(
           `暂时无法检查账号统一工作区，已继续连接旧房间：${error instanceof Error ? error.message : '未知错误'}`,
         );
       }
+      assertCurrent();
       if (binding) {
         return await activateUnifiedWorkspaceSafelyInternal(binding.roomCode, identity, historicalIdentity, shouldContinue);
       }
     }
+    assertCurrent();
     connectLegacyWorkspace(settings.roomCode);
     return null;
   }
@@ -568,12 +583,13 @@ async function reconnectConfiguredWorkspaceInternal(
     return await activateUnifiedWorkspaceSafelyInternal(settings.roomCode, identity, historicalIdentity, shouldContinue);
   }
   if (!identity) return null;
-  if (localStorage.getItem(AUTO_DISCOVERY_PAUSED_KEY) === 'true') return null;
+  if (isWorkspaceAutoDiscoveryPaused()) return null;
 
   // The account binding lives in a small owner-scoped Liveblocks room, so a new
   // browser can discover its workspace after GitHub login without copying
   // per-device localStorage settings.
   const binding = await readWorkspaceAccountBinding(identity, historicalIdentity);
+  assertCurrent();
   if (!binding) return null;
   return await activateUnifiedWorkspaceSafelyInternal(binding.roomCode, identity, historicalIdentity, shouldContinue);
 }
@@ -583,9 +599,17 @@ export function reconnectConfiguredWorkspace(
   historicalIdentity?: string,
   shouldContinue: () => boolean = () => true,
 ): Promise<UnifiedWorkspaceConnectionResult | null> {
-  return runWorkspaceConnectionOperation(() => captureWorkspaceMutationsDuring(
-    () => reconnectConfiguredWorkspaceInternal(identity, historicalIdentity, shouldContinue),
+  const generation = workspaceReconnectGeneration;
+  const operation = runWorkspaceConnectionOperation(() => captureWorkspaceMutationsDuring(
+    () => reconnectConfiguredWorkspaceInternal(identity, historicalIdentity,
+      () => generation === workspaceReconnectGeneration && shouldContinue()),
   ));
+  if (workspaceConnectionOperation === operation) {
+    workspaceReconnectOperation = operation;
+    const clear = () => { if (workspaceReconnectOperation === operation) workspaceReconnectOperation = null; };
+    void operation.then(clear, clear);
+  }
+  return operation;
 }
 
 /**

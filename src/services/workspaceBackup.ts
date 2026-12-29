@@ -6,7 +6,7 @@ import { persistTimelineData, useTimelineStore } from '@/store';
 import { useEbbStore } from '@/ebb/store';
 import { persistEbbData } from '@/ebb/persistence';
 import { persistGraphData, useGraphStore } from '@/graph/store';
-import { persistDailySchedules, useDailyScheduleStore } from '@/components/dailySchedule/store';
+import { isValidTimeRange, persistDailySchedules, useDailyScheduleStore } from '@/components/dailySchedule/store';
 import { parseSourceId } from '@/components/dailySchedule/conversion';
 import { getReviewTopicKey } from '@/ebb/scheduler';
 import { createScopedStorage } from '@/utils/persistence';
@@ -179,9 +179,13 @@ function isDate(value: unknown): value is string {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
-function isTime(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return false;
-  return true;
+function dailyPlacementErrors(date: string, schedule: WorkspaceBackup['daily']['schedules'][string]): string[] {
+  const errors = schedule.blocks.flatMap((block) => isValidTimeRange(block.startTime, block.endTime)
+    ? []
+    : [`每日安排 ${date} 的“${block.name}”时间无效，请使用 HH:mm，且结束时间须晚于开始时间。`]);
+  const ids = [...schedule.items, ...schedule.blocks].map((entry) => entry.id);
+  if (new Set(ids).size !== ids.length) errors.push(`每日安排 ${date} 包含重复条目 ID。`);
+  return errors;
 }
 
 export function validateWorkspaceBackup(value: unknown): {
@@ -320,11 +324,15 @@ export function validateWorkspaceBackup(value: unknown): {
           || (isDate(item.completedDate) && (item.source !== 'free' || item.completedDate === date))))
       || !schedule.blocks.every((block) => isRecord(block)
         && typeof block.id === 'string' && typeof block.sourceId === 'string'
-        && typeof block.name === 'string' && typeof block.startTime === 'string' && typeof block.endTime === 'string'
+        && typeof block.name === 'string'
+        && (block.event === undefined || (block.source === 'free' && isRecord(block.event)
+          && (block.event.location === undefined || typeof block.event.location === 'string')))
         && (block.completedDate === undefined
           || (isDate(block.completedDate) && (block.source !== 'free' || block.completedDate === date))))) {
       errors.push(`每日安排 ${date} 包含无效数据。`);
+      continue;
     }
+    errors.push(...dailyPlacementErrors(date, schedule));
   }
   if (errors.length > 0) return { errors };
 
@@ -517,10 +525,7 @@ export function validateWorkspaceBackup(value: unknown): {
       issues.push(`每日安排 ${date} 格式无效`);
       continue;
     }
-    const scheduleIds = new Set<string>();
     for (const entry of [...schedule.items, ...schedule.blocks]) {
-      if (scheduleIds.has(entry.id)) issues.push(`每日安排 ${date} 存在重复条目 ID`);
-      scheduleIds.add(entry.id);
       if (entry.source === 'free') continue;
       const parsed = parseSourceId(entry.sourceId);
       if (!parsed) {
@@ -532,11 +537,6 @@ export function validateWorkspaceBackup(value: unknown): {
         const projectBlocks = Array.isArray(project?.blocks) ? project.blocks : [];
         const blockExists = project && (!parsed.blockId || projectBlocks.some((block) => block.id === parsed.blockId));
         if (!blockExists) issues.push(`每日安排 ${date} 引用的项目任务不存在`);
-      }
-    }
-    for (const block of schedule.blocks) {
-      if (!isTime(block.startTime) || !isTime(block.endTime) || block.startTime >= block.endTime) {
-        issues.push(`每日安排 ${date} 包含无效时间块`);
       }
     }
   }
@@ -755,6 +755,8 @@ export async function restoreWorkspaceBackup(
   backup: WorkspaceBackup,
   options: { suppressSyncJournal?: boolean; origin?: WorkspaceMutationOrigin } = {},
 ): Promise<void> {
+  const dailyErrors = Object.entries(backup.daily.schedules).flatMap(([date, schedule]) => dailyPlacementErrors(date, schedule));
+  if (dailyErrors.length) throw new Error(dailyErrors.join('\n'));
   await createLocalSnapshot('恢复完整工作区前');
   const before = await createWorkspaceBackupWithMindMap();
   const preferencesKey = 'smart-timeline-view-preferences-v2';
