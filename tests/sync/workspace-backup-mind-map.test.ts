@@ -7,6 +7,7 @@ import { createEmptyMindMapDocument, createTextMindMapNode } from '../../src/min
 import { parseMindMapBackupBundle } from '../../src/mindMap/repository.ts';
 import { validateWorkspaceBackup, type WorkspaceBackup } from '../../src/services/workspaceBackup.ts';
 import { createMergedBackup } from '../../src/services/workspaceSync.ts';
+import { mergeBoardContent, type CloudBoard } from '../../src/whiteboard/model.ts';
 
 function emptyBackup(): WorkspaceBackup {
   return {
@@ -40,6 +41,28 @@ function emptyBackup(): WorkspaceBackup {
     settings: {},
   };
 }
+
+test('workspace backups preserve whiteboard drawings and images, and reject invalid image data', () => {
+  const board = { id: 'example-board', title: '白板', updatedAt: 3,
+    elements: [{ id: 'shape', type: 'image', fileId: 'file' }], settings: { gridModeEnabled: true },
+    files: { file: { id: 'file', mimeType: 'image/png', created: 3, dataURL: 'data:image/png;base64,YWJjZA==' } } };
+  const included = validateWorkspaceBackup({ ...emptyBackup(), whiteboards: { version: 1, boards: [board] } });
+  assert.deepEqual(included.backup?.whiteboards?.boards[0], board);
+  assert.equal(included.summary?.whiteboardDocuments, 1);
+  const invalid = { ...board, files: { file: { ...board.files.file, dataURL: 'https://example.test/img.png' } } };
+  assert.ok(validateWorkspaceBackup({ ...emptyBackup(), whiteboards: { version: 1, boards: [invalid] } }).errors.length);
+});
+
+test('whiteboard merge keeps independent edits, honors deletions, and detects competing changes', () => {
+  const base: CloudBoard = { id: 'example-board', title: '白板', updatedAt: 1, settings: {}, files: {},
+    elements: [{ id: 'old', type: 'ellipse' }, { id: 'same', type: 'rectangle', x: 0 }] };
+  const local = { ...base, elements: [{ ...base.elements[1], x: 3 }, { id: 'new', type: 'line' }] };
+  const remote = { ...base, elements: [{ ...base.elements[0] }, { ...base.elements[1], x: 8 }, { id: 'remote', type: 'ellipse' }] };
+  const merged = mergeBoardContent(base, local, remote);
+  assert.equal(merged.conflict, true);
+  assert.deepEqual(merged.board.elements.map((element) => element.id).sort(), ['new', 'remote', 'same']);
+  assert.equal(merged.board.elements.find((element) => element.id === 'same')?.x, 8);
+});
 
 test('old workspace backups remain valid without a mind map field', () => {
   const result = validateWorkspaceBackup(emptyBackup());

@@ -11,6 +11,7 @@
        → /api/auth/* GitHub OAuth
        → /api/liveblocks-auth 房间令牌
        → Liveblocks 统一工作区及思维导图图片文件
+       → /api/whiteboards/*、/api/whiteboard-images/*（D1 REVIEW_DB）
        → /api/workspace-history/*、/api/archives/*（可选 R2）
 ```
 
@@ -36,9 +37,22 @@
 
 正式稳定后应使用 `/api/liveblocks-auth`，而不是让浏览器长期持有 Public Key。
 
-### 2.3 R2
+### 2.3 白板数据库和可选归档
 
-R2 用于可选的每日完整恢复点和月度历史归档。需要该功能时创建 Production 和 Preview 两个不同 bucket，并在 Pages 项目中以 `SMARTLINE_R2` 绑定；不使用云端历史备份可不创建、不绑定，也不影响实时同步、思维导图及图片同步。
+白板同步使用复盘已绑定的 D1 数据库 `REVIEW_DB`。在该数据库的控制台执行一次 [0003_whiteboards.sql](migrations/0003_whiteboards.sql)，然后发布新版。此脚本只创建白板用表。使用 Wrangler 时可以执行 `wrangler d1 execute smartline-review --remote --file migrations/0003_whiteboards.sql`，其中 `smartline-review` 是数据库名称。需要在 Preview 测试白板同步时，对其独立的 D1 数据库也执行一次。上线后用同一个 GitHub 账号登录两台设备，验证白板文字和图片都能打开。
+
+R2 仅用于可选的每日云端恢复点和月度历史归档。需要这些功能时创建 Production 和 Preview 两个不同 bucket，并分别绑定为 `SMARTLINE_R2`。
+
+### 2.4 数据覆盖范围
+
+| 数据 | 多端路径 |
+| --- | --- |
+| 项目、任务与文档、日程、人生规划、复习任务、知识大盘 | Liveblocks 统一工作区。 |
+| 旧地图文档和图片 | 旧地图自己的 Liveblocks 房间和图片存储。 |
+| 白板名称、图形、文本和图片 | 登录后自动通过 D1 同步。离线改动在本机保存，联网后上传。不同元素的改动可合并，同一元素或名称发生冲突时保留白板副本。白板也包含在手动整站备份和本地快照中。 |
+| 已保存的每日复盘、转写和复盘结构 | 复盘 API 和 D1。 |
+| 复盘输入框里尚未保存为记录的文字草稿 | 本机保存，包含在整站备份中。 |
+| 原始录音、设备界面设置、撤销历史和本地恢复快照 | 保存在产生它们的设备。 |
 
 ## 3. Cloudflare Pages 配置
 

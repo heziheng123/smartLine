@@ -13,10 +13,10 @@ function readClock() {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
-export function useHomeAgenda(date: string, today: string, active: boolean) {
+export function usePlanningClock(active: boolean) {
   const [clock, setClock] = useState(readClock);
   useEffect(() => {
-    if (!active || date !== today) return;
+    if (!active) return;
     let timer: number;
     const tick = () => {
       window.clearTimeout(timer);
@@ -32,7 +32,11 @@ export function useHomeAgenda(date: string, today: string, active: boolean) {
       document.removeEventListener('visibilitychange', tick);
       window.removeEventListener('focus', tick);
     };
-  }, [active, date, today]);
+  }, [active]);
+  return clock;
+}
+
+export function useHomeAgenda(date: string, today: string, active: boolean, clock: string | undefined = undefined) {
 
   const { tasks, groups, milestones, timelineReady } = useTimelineStore(useShallow((state) => ({
     tasks: state.tasks, groups: state.groups, milestones: state.milestones, timelineReady: state.isHydrated,
@@ -54,10 +58,11 @@ export function useHomeAgenda(date: string, today: string, active: boolean) {
   const agenda = useMemo(() => buildHomeAgenda({
     date, today, tasks: uniqueTasks, milestones, schedules, reviews: visibleReviews, archivedNodeIds, slots,
   }), [date, today, uniqueTasks, milestones, schedules, visibleReviews, archivedNodeIds, slots]);
-  const convertible = useMemo(() => (schedules[date]?.blocks ?? [])
-    .filter((block) => block.source === 'free' && !block.event), [schedules, date]);
-  return { clock: date === today ? clock : undefined, agenda, convertible,
-    next: date === today ? nextHomeEvent(agenda.events, clock) : null, visibleReviews, settings,
+  const blocks = schedules[date]?.blocks;
+  const convertible = useMemo(() => (blocks ?? [])
+    .filter((block) => block.source === 'free' && !block.event), [blocks]);
+  return { agenda, blocks, convertible,
+    next: active && date === today && clock ? nextHomeEvent(agenda.events, clock) : null, visibleReviews, settings,
     dailyReady, ready: timelineReady && dailyReady && reviewReady && graphReady };
 }
 

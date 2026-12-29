@@ -9,6 +9,21 @@ interface TimelineInterval {
 
 type TimelinePlacement = TimelineInterval & { lane: number; laneCount: number };
 
+export function getEventTimelineGaps(blocks: TimeBlock[], start: number, end: number) {
+  const occupied = blocks.map((block) => ({
+    start: Math.max(start, timeToMinutes(block.startTime)),
+    end: Math.min(end, timeToMinutes(block.endTime)),
+  })).filter((interval) => interval.start < interval.end).sort((a, b) => a.start - b.start);
+  const gaps: Array<{ start: number; end: number }> = [];
+  let cursor = start;
+  for (const interval of occupied) {
+    if (interval.start > cursor) gaps.push({ start: cursor, end: interval.start });
+    cursor = Math.max(cursor, interval.end);
+  }
+  if (cursor < end) gaps.push({ start: cursor, end });
+  return gaps;
+}
+
 export function buildHomeEventTimeline(events: TimeBlock[], clock?: string) {
   const intervals = events.map((event) => ({
     event,

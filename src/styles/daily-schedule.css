@@ -536,17 +536,6 @@
   width: 64px;
 }
 
-@media (min-width: 901px) {
-  .ds-body[data-event-layout="compact"] > .ds-right--open {
-    flex-basis: clamp(226px, 25%, 288px);
-    width: clamp(226px, 25%, 288px);
-  }
-
-  .ds-body[data-event-layout="compact"] .ds-pool-content {
-    padding-inline: 12px;
-  }
-}
-
 .ds-pool-content {
   display: flex;
   min-height: 0;
@@ -1605,6 +1594,7 @@
   padding: 18px;
   background: rgba(17, 24, 39, 0.42);
 }
+.ds-vocab-overlay.ds-vocab-overlay--progress { z-index: 10000; }
 
 .ds-vocab-dialog {
   width: min(560px, 100%);
@@ -1617,8 +1607,37 @@
   box-shadow: 0 20px 50px rgba(17, 24, 39, 0.2);
 }
 
-.ds-vocab-dialog--progress {
+.ds-vocab-dialog.ds-vocab-dialog--progress {
   width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-height: min(760px, calc(100dvh - 36px));
+  overflow: hidden;
+}
+.ds-vocab-dialog--progress .ds-vocab-dialog-header { flex: none; }
+.ds-vocab-dialog--progress .ds-vocab-dialog-header > div { min-width: 0; }
+.ds-vocab-dialog--progress .ds-vocab-dialog-header p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.ds-vocab-dialog--progress .ds-vocab-form { display: flex; flex-direction: column; min-height: 0; }
+.ds-vocab-dialog--progress .ds-vocab-form-content {
+  display: grid;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.ds-vocab-dialog--progress .ds-vocab-form-actions { flex: none; flex-wrap: wrap; }
+.ds-vocab-dialog--progress .ds-vocab-progress-summary { flex-wrap: wrap; gap: 4px 10px; }
+@media (max-height: 460px) {
+  .ds-vocab-dialog.ds-vocab-dialog--progress { padding: 12px; }
+  .ds-vocab-dialog--progress .ds-vocab-dialog-header { margin-bottom: 8px; }
 }
 
 .ds-vocab-dialog-header {
@@ -1750,131 +1769,6 @@
 }
 
 /* ── 响应式 ──────────────────────────────────────────────── */
-@media (max-width: 900px) {
-  .ds-body {
-    position: relative;
-  }
-
-  .ds-divider {
-    display: none;
-  }
-
-  .ds-left {
-    width: 100%;
-    max-height: none;
-    overflow-y: auto;
-    padding-bottom: 110px;
-  }
-
-  .ds-right {
-    position: absolute;
-    z-index: 72;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    width: 100%;
-    height: min(72vh, 680px);
-    max-height: min(72vh, 680px);
-    flex: none;
-    border: 1px solid var(--ds-border);
-    border-bottom: 0;
-    border-radius: 18px 18px 0 0;
-    background: #FFFFFF;
-    box-shadow: 0 -18px 50px rgba(15, 23, 42, 0.16);
-    transform: translateY(110%);
-    transition: transform 0.24s ease;
-  }
-
-  .ds-right--open {
-    transform: translateY(0);
-  }
-
-  .ds-right--collapsed {
-    width: 100%;
-  }
-
-  .ds-right--collapsed .ds-pool-content,
-  .ds-right--open .ds-pool-content {
-    display: flex;
-  }
-
-  .ds-pool-collapsed-rail {
-    display: none !important;
-  }
-
-  .ds-pool-content {
-    max-height: inherit;
-    padding: 14px 16px 24px;
-  }
-
-  .ds-pool-header::before {
-    position: absolute;
-    top: 7px;
-    left: 50%;
-    width: 42px;
-    height: 4px;
-    border-radius: 999px;
-    background: #D0D5DD;
-    content: '';
-    transform: translateX(-50%);
-  }
-
-  .ds-pool-header {
-    position: relative;
-    padding-top: 8px;
-  }
-
-  .ds-pool-collapse-desktop {
-    display: none;
-  }
-
-  .ds-pool-collapse-mobile {
-    display: block;
-  }
-
-  .ds-task-pool-trigger {
-    position: absolute;
-    z-index: 58;
-    right: 14px;
-    bottom: 92px;
-    display: inline-flex;
-    min-height: 42px;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 12px;
-    border: 1px solid #C7D2FE;
-    border-radius: 999px;
-    background: #FFFFFF;
-    color: #4338CA;
-    box-shadow: 0 8px 24px rgba(79, 70, 229, 0.18);
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  .ds-task-pool-trigger strong {
-    display: grid;
-    min-width: 22px;
-    height: 22px;
-    place-items: center;
-    border-radius: 999px;
-    background: #EEF2FF;
-    font-size: 11px;
-  }
-
-  .ds-task-pool-backdrop {
-    position: absolute;
-    z-index: 71;
-    top: 0;
-    right: 0;
-    bottom: min(72vh, 680px);
-    left: 0;
-    display: block;
-    border: 0;
-    background: rgba(15, 23, 42, 0.28);
-  }
-}
-
 @media (max-width: 600px) {
   .ds-item--quantity {
     gap: 5px;

@@ -1,0 +1,202 @@
+import { boardContentIsEqual, boardIdIsValid, imageContentKey, imageIsValid, imageKeyIsValid, mergeBoardContent, parseBoard,
+  type BoardContent, type BoardImage, type CloudBoard } from './model';
+import { applyCloudBoard, confirmCloudBoard, fromBoardContent, getBoard, listBoards, setWhiteboardAccount,
+  subscribeToBoards, toBoardContent, type Whiteboard } from './repository';
+
+type CloudVersion = NonNullable<Whiteboard['cloud']>;
+type SyncState = 'syncing' | 'synced' | 'offline' | 'error';
+const jobs = new Map<string, Promise<void>>();
+const states = new Map<string, SyncState>();
+const listeners = new Set<() => void>();
+
+export const whiteboardSyncState = (owner: string) => states.get(owner) ?? 'offline';
+export function subscribeToWhiteboardSync(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+function publish(owner: string, state: SyncState) {
+  states.set(owner, state);
+  listeners.forEach((listener) => listener());
+}
+
+async function request(owner: string, path: string, options: RequestInit = {}) {
+  const headers = new Headers(options.headers);
+  headers.set('X-SmartLine-Account', owner);
+  if (options.body) headers.set('Content-Type', 'application/json');
+  return fetch(path, {
+    ...options,
+    headers,
+    credentials: 'same-origin',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(8000),
+  });
+}
+
+async function getCloudDirectory(owner: string): Promise<Map<string, string | undefined>> {
+  const directory = new Map<string, string | undefined>();
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const response = await request(owner, `/api/whiteboards${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+    if (!response.ok) throw new Error(`白板目录同步失败（${response.status}）。`);
+    const page = await response.json() as { entries?: unknown; cursor?: unknown };
+    if (!Array.isArray(page.entries)) throw new Error('云端白板目录格式无效。');
+    for (const entry of page.entries) {
+      if (!boardIdIsValid(entry?.id)) throw new Error('云端白板目录格式无效。');
+      directory.set(entry.id, typeof entry.etag === 'string' ? entry.etag : undefined);
+    }
+    cursor = typeof page.cursor === 'string' ? page.cursor : undefined;
+    if (cursor && cursors.has(cursor)) throw new Error('云端白板目录未能读取完整。');
+    if (cursor) cursors.add(cursor);
+  } while (cursor);
+  return directory;
+}
+
+async function getCloudBoard(owner: string, id: string, previous?: CloudVersion): Promise<CloudVersion | null> {
+  const response = await request(owner, `/api/whiteboards/${id}`, {
+    headers: previous ? { 'If-None-Match': previous.etag } : undefined,
+  });
+  if (response.status === 304 && previous) return previous;
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`白板下载失败（${response.status}）。`);
+  const etag = response.headers.get('ETag');
+  const base = parseBoard(await response.json(), imageKeyIsValid);
+  if (!base || base.id !== id || !etag) throw new Error('云端白板格式无效。');
+  return { etag, base };
+}
+
+async function packBoard(board: BoardContent): Promise<{ cloud: CloudBoard; images: Map<string, BoardImage> }> {
+  const images = new Map<string, BoardImage>();
+  const files = Object.fromEntries(await Promise.all(Object.entries(board.files).map(async ([id, image]) => {
+    if (!imageIsValid(image) || image.id !== id) throw new Error('白板包含无法同步的图片格式。');
+    const key = await imageContentKey(image);
+    images.set(key, image);
+    return [id, key];
+  })));
+  return { cloud: { ...board, files }, images };
+}
+
+async function unpackBoard(owner: string, cloud: CloudBoard, localImages: Map<string, BoardImage>): Promise<Whiteboard> {
+  const files = Object.fromEntries(await Promise.all(Object.entries(cloud.files).map(async ([id, key]) => {
+    let image = localImages.get(key);
+    if (!image) {
+      const response = await request(owner, `/api/whiteboard-images/${key}`);
+      if (!response.ok) throw new Error(`白板图片下载失败（${response.status}）。`);
+      const value: unknown = await response.json();
+      if (!imageIsValid(value) || await imageContentKey(value) !== key) throw new Error('白板图片内容不完整。');
+      image = value;
+    }
+    if (image.id !== id) throw new Error('白板图片引用不一致。');
+    return [id, image];
+  })));
+  return fromBoardContent({ ...cloud, files });
+}
+
+async function pushBoard(owner: string, packed: Awaited<ReturnType<typeof packBoard>>,
+  revision: string | undefined, previous?: CloudVersion) {
+  const existingKeys = new Set(Object.values(previous?.base.files ?? {}));
+  for (const [key, image] of packed.images) {
+    if (existingKeys.has(key)) continue;
+    const response = await request(owner, `/api/whiteboard-images/${key}`, { method: 'PUT', body: JSON.stringify(image) });
+    if (!response.ok) throw new Error(`白板图片上传失败（${response.status}）。`);
+  }
+  const response = await request(owner, `/api/whiteboards/${packed.cloud.id}`, {
+    method: 'PUT',
+    headers: previous ? { 'If-Match': previous.etag } : { 'If-None-Match': '*' },
+    body: JSON.stringify(packed.cloud),
+  });
+  if (response.status === 409) throw new Error('白板已在另一台设备更新，稍后会自动合并。');
+  const etag = response.headers.get('ETag');
+  if (!response.ok || !etag) throw new Error(`白板上传失败（${response.status}）。`);
+  await confirmCloudBoard(owner, packed.cloud.id, previous?.etag, { etag, base: packed.cloud, confirmedRevision: revision });
+}
+
+async function syncBoard(owner: string, id: string, listedEtag?: string): Promise<void> {
+  let local = await getBoard(id, owner);
+  if (listedEtag && listedEtag === local?.cloud?.etag && local.revision
+    && local.cloud.confirmedRevision === local.revision) return;
+  let remote = await getCloudBoard(owner, id, local?.cloud);
+  if (!local && !remote) return;
+  if (!local && remote) {
+    const board = await unpackBoard(owner, remote.base, new Map());
+    await applyCloudBoard(owner, null, board, remote, false, true);
+    return;
+  }
+  if (!local) return;
+  if (remote && remote.etag === local.cloud?.etag && local.revision
+    && local.cloud.confirmedRevision === local.revision) return;
+  let packed = await packBoard(toBoardContent(local));
+  if (remote && local.cloud?.etag !== remote.etag) {
+    const same = boardContentIsEqual(packed.cloud, remote.base);
+    if (same) {
+      await confirmCloudBoard(owner, id, local.cloud?.etag, { ...remote, confirmedRevision: local.revision });
+      return;
+    }
+    const merge = local.cloud
+      ? mergeBoardContent(local.cloud.base, packed.cloud, remote.base)
+      : { board: remote.base, conflict: true };
+    const board = await unpackBoard(owner, merge.board, packed.images);
+    if (!await applyCloudBoard(owner, local, board, remote, merge.conflict, boardContentIsEqual(merge.board, remote.base))) return;
+    local = await getBoard(id, owner);
+    if (!local) return;
+    packed = await packBoard(toBoardContent(local));
+    remote = local.cloud ?? null;
+  }
+  if (!remote || !boardContentIsEqual(packed.cloud, remote.base)) {
+    await pushBoard(owner, packed, local.revision, remote ?? undefined);
+  } else if (remote.confirmedRevision !== local.revision) {
+    await confirmCloudBoard(owner, id, remote.etag, { ...remote, confirmedRevision: local.revision });
+  }
+}
+
+export function syncWhiteboards(owner: string): Promise<void> {
+  const existing = jobs.get(owner);
+  if (existing) return existing;
+  if (!navigator.onLine) {
+    publish(owner, 'offline');
+    return Promise.resolve();
+  }
+  publish(owner, 'syncing');
+  const work = (async () => {
+    const [local, remote] = await Promise.all([listBoards(owner), getCloudDirectory(owner)]);
+    const ids = [...new Set([...remote.keys(), ...local.map(({ id }) => id)])];
+    let failed = false;
+    for (let offset = 0; offset < ids.length; offset += 4) {
+      const batch = await Promise.allSettled(ids.slice(offset, offset + 4).map((id) => syncBoard(owner, id, remote.get(id))));
+      failed ||= batch.some(({ status }) => status === 'rejected');
+    }
+    publish(owner, failed ? 'error' : 'synced');
+  })().catch(() => publish(owner, navigator.onLine ? 'error' : 'offline'))
+    .finally(() => jobs.delete(owner));
+  jobs.set(owner, work);
+  return work;
+}
+
+export function startWhiteboardSync(owner?: string): () => void {
+  setWhiteboardAccount(owner);
+  if (!owner) return () => undefined;
+  let timeout: number | undefined;
+  const sync = () => { void syncWhiteboards(owner); };
+  const onLocal = subscribeToBoards((source) => {
+    if (source !== 'local') return;
+    window.clearTimeout(timeout);
+    timeout = window.setTimeout(sync, 500);
+  });
+  const onVisible = () => { if (document.visibilityState === 'visible') sync(); };
+  const offline = () => publish(owner, 'offline');
+  const interval = window.setInterval(onVisible, 15000);
+  window.addEventListener('online', sync);
+  window.addEventListener('offline', offline);
+  document.addEventListener('visibilitychange', onVisible);
+  sync();
+  return () => {
+    setWhiteboardAccount(undefined);
+    onLocal();
+    window.clearTimeout(timeout);
+    window.clearInterval(interval);
+    window.removeEventListener('online', sync);
+    window.removeEventListener('offline', offline);
+    document.removeEventListener('visibilitychange', onVisible);
+  };
+}

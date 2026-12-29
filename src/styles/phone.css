@@ -425,6 +425,8 @@
     color: #565bd7 !important;
   }
 
+  .phone-daily-controls { display: contents; }
+
   .phone-summary-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -806,6 +808,16 @@
     height: 100dvh !important;
     border-radius: 0 !important;
   }
+}
+
+@media (min-width: 600px) and (max-height: 599px) and (pointer: coarse) and (orientation: landscape) {
+  .tl-app--phone .tl-dock { max-inline-size: 440px; }
+  .phone-page--daily { gap: 8px; }
+  .phone-page--daily .phone-header { min-height: 56px; padding-block: calc(4px + env(safe-area-inset-top)) 4px; }
+  .phone-daily-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+  .phone-daily-controls .phone-review-actions { padding: 0; }
+  .phone-daily-controls .phone-review-actions button { flex: none; padding-inline: 12px; white-space: nowrap; }
+  .phone-page--daily .phone-summary-grid button { min-height: 44px; flex-direction: row; gap: 5px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

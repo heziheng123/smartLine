@@ -6,6 +6,8 @@
   gap: 10px;
 }
 
+.controls { display: grid; gap: 10px; }
+
 .search {
   display: flex;
   align-items: center;
@@ -225,6 +227,56 @@
   max-width: 240px;
   font-size: 10.5px;
   line-height: 1.55;
+}
+
+.compact { gap: 6px; padding: 8px 3px 0; }
+.compact .controls { position: sticky; z-index: 1; top: 0; gap: 6px; padding: 2px 0 6px; background: var(--plan-side); }
+
+.compact .search, .compact .filters select {
+  min-height: 28px;
+  border-color: var(--ds-border);
+  border-radius: var(--plan-radius);
+  color: var(--ds-text-muted);
+}
+
+.compact .search:focus-within { outline: 1px solid var(--plan-accent); }
+.compact .search input { color: var(--ds-text); }
+.compact .search input::placeholder { color: var(--ds-text-muted); }
+.compact .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.compact .filters select { height: 28px; }
+.compact .list { gap: 0; padding-inline: 0; overflow: visible; }
+.compact .dropTarget { background: var(--plan-accent-soft); }
+
+.compact .card {
+  gap: 4px;
+  padding: 7px 3px;
+  border: 0;
+  border-bottom: 1px solid var(--plan-rule);
+  border-radius: 5px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.compact .card:hover, .compact .card:focus-within {
+  background: var(--ds-surface);
+  transform: none;
+}
+
+.compact .dragHandle { color: var(--ds-text-muted); }
+.compact .cardContent { gap: 4px; }
+.compact .title { color: var(--ds-text); font-weight: 560; white-space: normal; overflow-wrap: anywhere; }
+.compact .title:hover { color: var(--plan-accent); }
+.compact :is(.project, .tag, .recovered) { padding: 0; border: 0; border-radius: 0; background: none; }
+.compact :is(.project, .tag, .meta, .muted) { color: var(--ds-text-muted); }
+.compact :is(.badges, .meta) { gap: 3px 8px; }
+
+.compact .primaryAction {
+  min-height: 25px;
+  padding-inline: 5px;
+  border: 0;
+  border-radius: var(--plan-radius);
+  background: var(--plan-accent-soft);
+  color: var(--plan-accent-hover);
 }
 
 @media (max-width: 900px) {

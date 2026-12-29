@@ -1,3 +1,4 @@
+import { openLegacyMap } from './support/openLegacyMap';
 import { expect, test } from '@playwright/test';
 
 test('timeline visibility controls respond and the header remains draggable', async ({ page }) => {
@@ -6,7 +7,7 @@ test('timeline visibility controls respond and the header remains draggable', as
     sessionStorage.clear();
   });
   await page.goto('/');
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await page.getByTestId('mind-map-insert-menu').click();
   await page.getByRole('menuitem', { name: '时间规划', exact: true }).click();
   const selector = page.getByRole('dialog', { name: '选择显示内容' });

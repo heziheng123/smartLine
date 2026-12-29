@@ -221,7 +221,7 @@
 @media (min-width: 760px) {
   .surfaceWithDocument {
     box-sizing: border-box;
-    padding-right: min(var(--document-width, 460px), calc(100% - 320px));
+    padding-right: min(var(--document-width, 460px), calc(100vw - 320px));
   }
 }
 
@@ -1753,7 +1753,7 @@
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(var(--document-width, 460px), calc(100% - 320px));
+  width: min(var(--document-width, 460px), calc(100vw - 320px));
   height: 100vh;
   max-height: none;
   border: 0;
@@ -1764,6 +1764,8 @@
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
+
+.documentInspector[hidden] { display: none; }
 
 .documentResizeHandle {
   position: absolute;
@@ -1793,7 +1795,7 @@
 @media (max-width: 759px) {
   .documentInspector { left: 0; width: 100%; }
   .documentResizeHandle { display: none; }
-  :global(.tl-app:has([aria-label='节点文档面板']) .tl-dock-wrapper) { display: none; }
+  :global(.tl-app:has([aria-label='节点文档面板']:not([hidden])) .tl-dock-wrapper) { display: none; }
 }
 
 .inspectorHeader {

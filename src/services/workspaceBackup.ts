@@ -16,6 +16,7 @@ import { LIFE_MAP_FIELDS, activeLifeMapItems, normalizeLifeMapData, validateLife
 import type { LifeMapData } from '@/lifeMap/types';
 import { parseMindMapBackupBundle, mindMapRepository, type MindMapBackupBundle } from '@/mindMap/repository';
 import { useMindMapStore } from '@/mindMap/store';
+import { exportWhiteboardBackup, parseWhiteboardBackup, restoreWhiteboardBackup, type WhiteboardBackup } from '@/whiteboard/repository';
 import { exportReviewBackup, parseReviewBackupBundle, restoreReviewBackup, type ReviewBackupBundle } from '@/review/repository';
 import {
   runWorkspaceMutationWithOrigin,
@@ -51,6 +52,7 @@ export interface WorkspaceBackup {
   settings: { timelineViewPreferences?: unknown };
   /** Optional extension for schema 8. Missing on exports made before map backup. */
   mindMap?: MindMapBackupBundle;
+  whiteboards?: WhiteboardBackup;
   /** Portable review records/drafts; raw local audio is not exported. */
   reviews?: ReviewBackupBundle;
 }
@@ -66,6 +68,7 @@ export interface WorkspaceBackupSummary {
   dailyDays: number;
   graphNodes: number;
   mindMapDocuments: number;
+  whiteboardDocuments?: number;
   dailyReviews?: number;
   issues: string[];
 }
@@ -81,7 +84,7 @@ export interface WorkspaceSnapshot {
   storedBytes?: number;
 }
 
-type SnapshotSection = 'header' | 'timeline' | 'lifeMap' | 'ebb' | 'graph' | 'daily' | 'settings' | 'mindMap' | 'reviews';
+type SnapshotSection = 'header' | 'timeline' | 'lifeMap' | 'ebb' | 'graph' | 'daily' | 'settings' | 'mindMap' | 'whiteboards' | 'reviews';
 
 interface SnapshotChunk {
   encoding: 'gzip' | 'json';
@@ -238,6 +241,11 @@ export function validateWorkspaceBackup(value: unknown): {
     const parsed = parseReviewBackupBundle(value.reviews);
     if (!parsed) errors.push('每日复盘备份格式无效。');
     else backup.reviews = parsed;
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'whiteboards')) {
+    const parsed = parseWhiteboardBackup(value.whiteboards);
+    if (!parsed) errors.push('白板备份格式无效。');
+    else backup.whiteboards = parsed;
   }
   if (!backup.timeline.tasks.every((task) => isRecord(task)
     && typeof task.id === 'string' && typeof task.name === 'string'
@@ -562,6 +570,7 @@ export function validateWorkspaceBackup(value: unknown): {
       dailyDays: Object.keys(backup.daily.schedules).length,
       graphNodes: backup.graph.nodes.length,
       mindMapDocuments: backup.mindMap?.documents.length ?? 0,
+      whiteboardDocuments: backup.whiteboards?.boards.length ?? 0,
       dailyReviews: backup.reviews?.reviews.length ?? 0,
       issues: [...new Set(issues)].slice(0, 50),
     },
@@ -609,6 +618,7 @@ function snapshotSections(backup: WorkspaceBackup): Partial<Record<SnapshotSecti
     daily: backup.daily,
     settings: backup.settings,
     ...(backup.mindMap ? { mindMap: backup.mindMap } : {}),
+    ...(backup.whiteboards ? { whiteboards: backup.whiteboards } : {}),
     ...(backup.reviews ? { reviews: backup.reviews } : {}),
   };
 }
@@ -723,6 +733,7 @@ export async function materializeWorkspaceSnapshot(snapshot: WorkspaceSnapshot):
     daily: values.daily as WorkspaceBackup['daily'],
     settings: values.settings as WorkspaceBackup['settings'],
     ...(values.mindMap ? { mindMap: values.mindMap as WorkspaceBackup['mindMap'] } : {}),
+    ...(values.whiteboards ? { whiteboards: values.whiteboards as WhiteboardBackup } : {}),
     ...(values.reviews ? { reviews: values.reviews as WorkspaceBackup['reviews'] } : {}),
   };
 }
@@ -743,11 +754,13 @@ export async function getSnapshotStorageStats(): Promise<SnapshotStorageStats> {
   };
 }
 
-export async function createWorkspaceBackupWithMindMap(): Promise<WorkspaceBackup> {
+export async function createWorkspaceBackupWithMindMap(options: { includeWhiteboards?: boolean } = {}): Promise<WorkspaceBackup> {
   const backup = createWorkspaceBackup();
   await useMindMapStore.getState().flushSave();
   backup.mindMap = await mindMapRepository.exportBundle();
   backup.reviews = await exportReviewBackup();
+  const whiteboards = options.includeWhiteboards === false ? undefined : await exportWhiteboardBackup();
+  if (whiteboards) backup.whiteboards = whiteboards;
   return backup;
 }
 
@@ -800,6 +813,7 @@ export async function restoreWorkspaceBackup(
       await useMindMapStore.getState().reloadFromRepository();
     }
     if (backup.reviews) await restoreReviewBackup(backup.reviews);
+    if (backup.whiteboards) await restoreWhiteboardBackup(backup.whiteboards);
   } catch (error) {
     try {
       await apply(before);

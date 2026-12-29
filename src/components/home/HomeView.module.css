@@ -4,6 +4,41 @@
   min-width: 0;
   color: var(--ui-text);
 }
+.agendaBar { display: grid; gap: 6px; min-width: 0; }
+:global(.ds-planner) > .agenda {
+  margin: 0;
+  padding: 0 24px 10px;
+  gap: 6px;
+  color: var(--ds-text);
+}
+:global(.ds-planner) .agendaBar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 35px;
+}
+:global(.ds-planner) .agendaBar .shortcuts { gap: 0 4px; }
+:global(.ds-planner) .agendaBar .shortcuts button {
+  position: relative;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-weight: 530;
+}
+:global(.ds-planner) .agendaBar .agendaActions button { background: var(--plan-side); border: 1px solid var(--plan-side-edge); }
+:global(.ds-planner) .agendaBar .shortcuts button:hover,
+:global(.ds-planner) .agendaBar .shortcuts button[aria-expanded='true'] {
+  background: var(--plan-accent-soft);
+  color: var(--plan-accent-hover);
+}
+:global(.ds-planner) .agendaBar .shortcuts b { color: var(--plan-accent-hover); font-variant-numeric: tabular-nums; }
+:global(.ds-planner) .agendaBar .shortcuts .eventPreview { font-size: 11px; background: var(--plan-accent-wash); }
+:global(.ds-planner) > .agenda .summaryPanel { margin-bottom: 7px; border-radius: 6px; }
 :global(.ds-page) > .agenda {
   flex: 0 0 auto;
   max-block-size: min(38dvh, 305px);
@@ -32,12 +67,75 @@
 .featureStatus { display: block; color: var(--ui-primary-hover); font-size: 12px; font-weight: 650; }
 .featureLocation { display: inline-flex; align-items: center; gap: 5px; color: var(--ui-text-muted); font-size: 12px; }
 .feature > time { font-size: clamp(15px, 2vw, 21px); font-variant-numeric: tabular-nums; font-weight: 750; white-space: nowrap; }
+.eventHighlight { margin: 9px 0 4px; }
+.eventHighlight .feature {
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  padding: 9px 8px 9px 10px;
+  border-radius: 7px;
+  background: var(--ds-surface);
+  box-shadow: inset 2px 0 var(--plan-accent-line);
+}
+.eventHighlight .feature:hover { background: var(--plan-accent-wash); }
+.eventHighlight .featureIcon { width: 24px; height: 24px; border-radius: 6px; background: var(--plan-accent-soft); color: var(--plan-accent); }
+.eventHighlight .featureIcon svg { width: 15px; height: 15px; }
+.eventHighlight .featureBody { display: grid; gap: 3px; }
+.eventHighlight .featureStatus { color: var(--plan-accent-hover); font-size: 10px; font-weight: 580; }
+.eventHighlight .featureBody strong { margin: 0; font-size: 13px; font-weight: 630; }
+.eventHighlight .featureBody time, .eventHighlight .featureLocation { color: var(--ds-text-muted); font-size: 11px; }
+.eventHighlight .featureBody time { color: var(--ds-text); font-variant-numeric: tabular-nums; }
+.eventHighlight .featureLocation svg { flex: none; }
 .summaryPanel { min-width: 0; padding: 7px 12px; border: 1px solid var(--ui-border); border-radius: var(--ui-card-radius); background: var(--ui-surface); }
 .panel { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; background: var(--ui-surface); }
 .panelHeader { padding-bottom: 6px; border-bottom: 1px solid var(--ui-border); }
 .panelHeader h2 { margin: 0; font-size: 16px; font-weight: 710; }
 .eventsHeader { display: grid; flex: none; gap: 8px; padding: 12px; border-bottom: 1px solid var(--ui-border); }
 .eventsHeader .panelHeader { padding: 0; border: 0; }
+:global(.ds-planner) :global(.ds-event-rail) .panel {
+  background: transparent;
+  color: var(--ds-text);
+  container: event-rail / inline-size;
+}
+:global(.ds-planner) :global(.ds-event-rail) .eventsHeader {
+  padding: 12px 11px 9px;
+  gap: 7px;
+  border-color: var(--plan-side-edge);
+}
+:global(.ds-planner) :global(.ds-event-rail) .panelHeader h2 { font-size: 16px; font-weight: 640; }
+:global(.ds-planner) :global(.ds-event-rail) .panelHeader small { margin-top: 2px; color: var(--ds-text-muted); font-size: 11px; }
+:global(.ds-planner) :global(.ds-event-rail) .eventActions { flex-wrap: nowrap; gap: 5px; }
+:global(.ds-planner) :global(.ds-event-rail) .eventModes { gap: 2px; padding: 2px; border-color: var(--plan-side-edge); border-radius: 7px; background: #efeff4; }
+:global(.ds-planner) :global(.ds-event-rail) .eventModes button { min-height: 25px; padding: 3px 5px; gap: 4px; border-radius: 4px; font-size: 11px; }
+:global(.ds-planner) :global(.ds-event-rail) .eventModes button[aria-pressed='true'] { color: var(--plan-accent-hover); box-shadow: none; }
+:global(.ds-planner) :global(.ds-event-rail) .addEvent {
+  min-height: 29px;
+  padding: 0 6px;
+  gap: 3px;
+  border-radius: 5px;
+  background: var(--ds-surface);
+  box-shadow: inset 0 0 0 1px var(--ds-border);
+  color: var(--plan-accent-hover);
+  font-size: 11px;
+}
+:global(.ds-planner) :global(.ds-event-rail) .addEvent:hover { background: var(--plan-accent-soft); }
+:global(.ds-planner) :global(.ds-event-rail) .eventScroll { padding-inline: 11px; }
+:global(.ds-planner) :global(.ds-event-rail) :is(.eventRow, .milestone) { grid-template-columns: 36px 6px minmax(0, 1fr) 12px; gap: 5px; min-height: 45px; }
+:global(.ds-planner) :global(.ds-event-rail) .milestone { grid-template-columns: 36px 10px minmax(0, 1fr); }
+:global(.ds-planner) :global(.ds-event-rail) .eventRow:hover { color: var(--plan-accent-hover); background: var(--ds-surface-muted); border-radius: 6px; }
+:global(.ds-planner) :global(.ds-event-rail) :is(.event, .milestone) { border-color: var(--plan-side-edge); }
+:global(.ds-planner) :global(.ds-event-rail) .eventName strong { font-size: 13px; font-weight: 560; }
+:global(.ds-planner) :global(.ds-event-rail) .eventTime, :global(.ds-planner) :global(.ds-event-rail) .eventTime small { font-size: 11px; }
+:global(.ds-planner) :global(.ds-event-rail) .eventDot { width: 5px; height: 5px; background: var(--plan-accent); }
+:global(.ds-planner) :global(.ds-event-rail) .event[data-ended] .eventDot { background: #9497a6; }
+:global(.ds-planner) :global(.ds-event-rail) .eventDetails { padding-left: 48px; }
+@container event-rail (max-width: 204px) {
+  :global(.ds-planner) :global(.ds-event-rail) .addEvent span { display: none; }
+  :global(.ds-planner) :global(.ds-event-rail) .addEvent { width: 26px; padding-inline: 0; }
+}
+@container planning-workspace (max-width: 930px) {
+  :global(.ds-planner) > .agenda { padding-inline: 14px; }
+}
 .eventActions { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
 .eventScroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-inline: 12px; }
 .eventDrawer {
@@ -59,6 +157,20 @@
 .eventDrawer .eventScroll { padding-bottom: env(safe-area-inset-bottom, 0px); }
 .closeDrawer { display: grid; width: 44px; height: 44px; place-items: center; border: 1px solid var(--ui-border); border-radius: var(--ui-control-radius); background: var(--ui-surface); color: var(--ui-text-muted); cursor: pointer; }
 .closeDrawer:focus-visible { outline: 2px solid var(--ui-primary); outline-offset: 2px; }
+.collapseRail {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  flex: none;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-text-muted);
+  cursor: pointer;
+}
+.collapseRail:hover { color: var(--ui-primary-hover); background: var(--ui-primary-soft); }
+.collapseRail:focus-visible { outline: 2px solid var(--ui-primary); outline-offset: 0; }
 :global(.ds-page) > .agenda .summaryPanel { max-block-size: min(24dvh, 180px); overflow: auto; scrollbar-width: thin; }
 .eventModes {
   display: flex;
@@ -102,21 +214,71 @@
 .eventDetails { padding: 0 0 6px 76px; color: var(--ui-text-muted); font-size: 13px; }
 .eventDetails p { white-space: pre-wrap; margin: 0; }
 .eventTimeline {
-  --timeline-hour-size: 46px;
+  --timeline-hour-size: 48px;
+  --timeline-accent: var(--plan-accent, #6959b6);
+  --timeline-accent-ink: var(--plan-accent-hover, #52448e);
+  --timeline-event-bg: var(--plan-accent-soft, #ece8f7);
   height: calc(var(--timeline-hours) * var(--timeline-hour-size));
-  margin: 18px 0 18px 51px;
+  margin: 12px 0 15px 41px;
 }
-.timeTrack { position: relative; height: 100%; }
+.eventTimeline[data-empty] { --timeline-hour-size: 28px; }
+.timeTrack { position: relative; height: 100%; border-inline-start: 1px solid #dedee9; }
+.timelineKey { display: flex; flex-wrap: wrap; gap: 5px 10px; padding: 10px 0 2px; color: #666b7c; font-size: 10px; }
+.timelineKey span { display: inline-flex; align-items: center; gap: 4px; }
+.timelineKey i { width: 8px; height: 8px; border-radius: 2px; background: #d8cfea; }
+.timelineKey span:nth-child(2) i { background: #fafafe; border: 1px dashed #b5afc4; }
+.timelineGap {
+  position: absolute;
+  inset-inline: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 3px;
+  border: 1px dashed #dfdce9;
+  border-radius: 5px;
+  background: rgb(255 255 255 / 42%);
+  color: #666379;
+  font: inherit;
+  font-size: 10px;
+  overflow: hidden;
+  cursor: pointer;
+}
+.timelineGap:hover, .timelineGap:focus-visible { background: var(--timeline-event-bg); color: var(--timeline-accent-ink); border-color: var(--timeline-accent); }
+.timelineGap:focus-visible { outline: 1px solid var(--timeline-accent); outline-offset: 1px; }
+.timelineOccupied { position: absolute; display: flex; align-items: center; min-width: 0; padding: 0 5px; overflow: hidden; border-radius: 5px; background: #eeedf2; border-left: 2px solid #a5a3b2; color: #666b7c; font-size: 10px; }
+.timelineOccupied span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eventEmpty { display: grid; justify-items: start; gap: 5px; margin: 9px 0; padding: 10px 9px; border-radius: 8px; background: #f7f6fb; color: #666b7c; font-size: 12px; }
+.eventEmpty svg { color: #7063c4; }
+.eventEmpty strong { font-weight: 560; }
+.eventEmpty button { min-height: 26px; padding: 0; font-size: 11px; }
 .timeTick, .currentTime { position: absolute; inset-inline: 0; height: 0; border-top: 1px solid var(--ui-border); pointer-events: none; }
 .timeTick time { position: absolute; right: calc(100% + 8px); transform: translateY(-50%); font-size: 11px; color: var(--ui-text-muted); font-variant-numeric: tabular-nums; }
-.currentTime { border-color: var(--ui-primary); z-index: 2; }
-.currentTime span { position: absolute; right: 0; transform: translateY(-50%); padding-inline: 4px; border-radius: 4px; background: var(--ui-surface); color: var(--ui-primary-hover); font-size: 11px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.currentTime { border-color: var(--timeline-accent); z-index: 2; }
+.currentTime span {
+  position: absolute;
+  inset-inline-end: calc(100% + 3px);
+  inset-block-start: 0;
+  inline-size: 32px;
+  padding: 2px 3px;
+  box-sizing: border-box;
+  border-radius: 4px;
+  background: var(--timeline-accent-ink);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 570;
+  line-height: 1.12;
+  text-align: center;
+  word-break: keep-all;
+  transform: translateY(-50%);
+  font-variant-numeric: tabular-nums;
+}
 .timelineEvent, .timelineMarker {
   position: absolute;
   box-sizing: border-box;
   border-radius: 7px;
-  background: var(--ui-primary-soft);
-  box-shadow: inset 3px 0 var(--ui-primary);
+  background: var(--timeline-event-bg);
+  box-shadow: inset 2px 0 var(--timeline-accent);
 }
 .timelineEvent {
   display: flex;
@@ -130,11 +292,14 @@
   line-height: 1.12;
 }
 .timelineEvent > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.timelineEvent time { color: var(--ui-primary-hover); font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.timelineEvent strong { font-size: 13px; }
+.timelineEvent time { color: var(--timeline-accent-ink); font-size: 10px; font-weight: 590; font-variant-numeric: tabular-nums; }
+.timelineEvent strong { font-size: 12px; font-weight: 600; }
+.timelineEvent[data-short] { gap: 0; }
+.timelineEvent[data-short] time { font-size: 9px; }
+.timelineEvent[data-short] strong { font-size: 11px; }
 .timelineEvent[data-ended], .timelineMarker[data-ended] { background: var(--ui-surface-muted); color: var(--ui-text-muted); box-shadow: inset 3px 0 var(--ui-border-strong); }
 .timelineEvent[data-ended] time { color: var(--ui-text-muted); }
-.timelineEvent[data-ongoing], .timelineEvent[aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--ui-primary), inset 3px 0 var(--ui-primary); }
+.timelineEvent[data-ongoing], .timelineEvent[aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--timeline-accent), inset 2px 0 var(--timeline-accent); }
 .timelineEvent:focus-visible { z-index: 3; }
 .timelineMarker { min-height: 1px; }
 .compactEvents { border-top: 1px solid var(--ui-border); padding-top: 7px; }
@@ -193,6 +358,8 @@
 :global(.ds-body[data-event-layout="compact"]) .eventName strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 :global(.ds-body[data-event-layout="compact"]) .eventDetails { padding-inline-start: 0; }
 :global(.ds-body[data-event-layout="compact"]) .eventTimeline { margin-inline-start: 35px; }
+:global(.ds-planner) :global(.ds-body[data-event-layout='compact']) .eventsHeader .panelHeader { padding-inline-end: 0; }
+:global(.ds-planner) :global(.ds-body[data-event-layout='compact']) .addEvent { position: static; width: 26px; min-height: 28px; }
 @media (max-width: 1100px) {
   :global(.ds-page) > .agenda { margin-inline: 12px; }
 }
@@ -209,4 +376,8 @@
   .shortcuts .eventPreview { gap: 4px; padding-inline: 6px; }
   .eventTimeline { --timeline-hour-size: 60px; margin-left: 43px; }
   .timeTick:nth-child(even):not([data-edge]) time { display: none; }
+}
+
+@media (min-width: 600px) and (max-height: 599px) and (pointer: coarse) and (orientation: landscape) {
+  :global(.phone-page--daily) .agendaBar { display: flex; flex-wrap: wrap; justify-content: space-between; }
 }

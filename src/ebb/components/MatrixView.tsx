@@ -378,8 +378,8 @@ const TopicRow: React.FC<TopicRowProps> = memo(({ stat, tagColor, topicTasks, ta
         {/* 主题信息 */}
         <div className="eb-topic-row-info">
           <div className="eb-topic-row-header">
-            <span className="eb-topic-row-name" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-              {stat.topicName}
+            <span className="eb-topic-row-name">
+              <span className="eb-topic-row-name-text" title={stat.topicName}>{stat.topicName}</span>
               {isUnlinked && (
                 <span title="未绑定节点" className="inline-flex items-center opacity-40">
                   <CircleDashed size={14} />
@@ -387,7 +387,7 @@ const TopicRow: React.FC<TopicRowProps> = memo(({ stat, tagColor, topicTasks, ta
               )}
             </span>
             {stat.tag && (
-              <span className="eb-topic-row-tag" style={tagColor ? { backgroundColor: `${tagColor}40`, color: '#374151' } : undefined}>
+              <span className="eb-topic-row-tag" title={stat.tag} style={tagColor ? { backgroundColor: `${tagColor}40`, color: '#374151' } : undefined}>
                 {stat.tag}
               </span>
             )}

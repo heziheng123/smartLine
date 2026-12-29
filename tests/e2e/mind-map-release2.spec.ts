@@ -1,9 +1,10 @@
+import { openLegacyMap } from './support/openLegacyMap';
 import { expect, test, type Page } from '@playwright/test';
 
 const openMindMap = async (page: Page) => {
   await page.goto('/');
   await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible();
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await expect(page.getByTestId('mind-map-canvas')).toBeVisible();
 };
 
@@ -100,7 +101,8 @@ test('advanced nodes, orthogonal edges, SVG export, minimap and command palette 
   await expect(page.locator('[data-testid^="mind-map-markdown-"] script')).toHaveCount(0);
   expect(await page.evaluate(() => (window as typeof window & { __mindMapInjected?: boolean }).__mindMapInjected)).toBeUndefined();
   await selectCreationType(page, 'latex');
-  await addNode(page, 760, 240, 'E = mc^2');
+  const canvasWidth = (await canvas.boundingBox())?.width ?? 0;
+  await addNode(page, Math.min(760, canvasWidth - 40), 240, 'E = mc^2');
   await expect(page.locator('[data-testid^="mind-map-latex-"] .katex')).toBeVisible();
   await selectCreationType(page, 'text');
   await addNode(page, 500, 240, '普通节点');
@@ -149,7 +151,7 @@ test('advanced nodes, orthogonal edges, SVG export, minimap and command palette 
   await expect(page.getByLabel('思维导图小地图')).toBeVisible();
   await expect(page.getByTestId('mind-map-save-status')).toHaveText('已保存');
   await page.reload();
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await expect(page.locator('img[src^="blob:"]')).toBeVisible();
   const imagePngDownload = page.waitForEvent('download');
   await openMoreMenu(page);

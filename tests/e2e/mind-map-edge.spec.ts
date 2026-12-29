@@ -1,9 +1,10 @@
+import { openLegacyMap } from './support/openLegacyMap';
 import { expect, test, type Page } from '@playwright/test';
 
 const openMindMap = async (page: Page) => {
   await page.goto('/');
   await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible();
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await expect(page.getByTestId('mind-map-canvas')).toBeVisible();
 };
 

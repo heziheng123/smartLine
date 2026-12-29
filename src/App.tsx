@@ -30,6 +30,7 @@ import {
   MOTION_EASE_EXIT,
 } from '@/motion/system';
 import { MIND_MAP_ENABLED } from '@/mindMap/config';
+import { startWhiteboardSync } from '@/whiteboard/sync';
 
 import '@/styles/design-tokens.css';
 import '@/styles/confirmation.css';
@@ -69,6 +70,7 @@ const loadProjectDocumentView = () => import('@/components/smartBlock/ProjectDoc
 const loadWeekMatrixView = () => import('@/components/smartBlock/WeekMatrixView');
 const loadKnowledgeGraphView = () => import('@/graph/components/KnowledgeGraphView').then((module) => ({ default: module.KnowledgeGraphView }));
 const loadMindMapWorkspace = () => import('@/mindMap');
+const loadWhiteboardWorkspace = () => import('@/whiteboard/WhiteboardEntry');
 const loadLifeMapWorkspace = () => import('@/components/lifeMap/LifeMapWorkspace');
 const loadTaskDialog = () => import('@/components/TaskDialog');
 const loadGroupDialog = () => import('@/components/GroupDialog');
@@ -102,6 +104,7 @@ const ProjectDocumentView = React.lazy(loadProjectDocumentView);
 const WeekMatrixView = React.lazy(loadWeekMatrixView);
 const KnowledgeGraphView = React.lazy(loadKnowledgeGraphView);
 const MindMapWorkspace = React.lazy(loadMindMapWorkspace);
+const WhiteboardWorkspace = React.lazy(loadWhiteboardWorkspace);
 const LifeMapWorkspace = React.lazy(loadLifeMapWorkspace);
 const TaskDialog = React.lazy(loadTaskDialog);
 const GroupDialog = React.lazy(loadGroupDialog);
@@ -205,6 +208,8 @@ const PANEL_MOTION_VARIANTS: Variants = {
 
 const App: React.FC = () => {
   const auth = useAuth();
+  const whiteboardOwner = auth.enabled && auth.status === 'authenticated' ? auth.userId : undefined;
+  React.useEffect(() => startWhiteboardSync(whiteboardOwner), [whiteboardOwner]);
   const prefersReducedMotion = useReducedMotion();
   const isPhoneLayout = usePhoneLayout();
   const { isHydrated: isGraphHydrated, hydrateStore: hydrateGraphStore } = useGraphStore(
@@ -394,6 +399,7 @@ const App: React.FC = () => {
   );
 
   const [currentView, setCurrentView] = useState<AppModule>('daily-schedule');
+  const [showLegacyMap, setShowLegacyMap] = useState(false);
   const [dailyDateOverride, setDailyDateOverride] = useState<string | null>(null);
   const [localToday, setLocalToday] = useState(todayStr);
   const dailyDate = dailyDateOverride ?? localToday;
@@ -457,6 +463,7 @@ const App: React.FC = () => {
     const target = view === 'life-map' && MIND_MAP_ENABLED ? 'mind-map' : view;
     const prev = currentViewRef.current;
     if (target !== prev) {
+      if (target === 'mind-map') setShowLegacyMap(false);
       const currentIndex = APP_VIEW_ORDER.indexOf(prev);
       const nextIndex = APP_VIEW_ORDER.indexOf(target);
       setViewDirection(nextIndex >= currentIndex ? 1 : -1);
@@ -1014,13 +1021,13 @@ const App: React.FC = () => {
   }, [handleOpenSync]);
 
   const preloadView = useCallback((view: AppModule) => {
-    if (view === 'life-map') { if (MIND_MAP_ENABLED) void loadMindMapWorkspace(); else void loadLifeMapWorkspace(); return; }
+    if (view === 'life-map') { if (MIND_MAP_ENABLED) void loadWhiteboardWorkspace(); else void loadLifeMapWorkspace(); return; }
     if (view === 'timeline') { void loadTimelineView(); return; }
     if (view === 'ebb') { void loadEbbView(); return; }
     if (view === 'daily-schedule') { void loadDailyScheduleView(); return; }
     if (view === 'week-matrix') { void loadWeekMatrixView(); return; }
     if (view === 'knowledge-graph') { void loadKnowledgeGraphView(); return; }
-    if (view === 'mind-map' && MIND_MAP_ENABLED) void loadMindMapWorkspace();
+    if (view === 'mind-map' && MIND_MAP_ENABLED) void loadWhiteboardWorkspace();
   }, []);
 
   if (!isHydrated) {
@@ -1037,6 +1044,7 @@ const App: React.FC = () => {
         currentView={currentView}
         onViewChange={handleViewChange}
         onViewPreload={preloadView}
+        desktop={!isPhoneLayout}
       />
 
       {syncNotice && (
@@ -1049,7 +1057,7 @@ const App: React.FC = () => {
 
       {/* 提升并统一的 Suspense 边界，避免视图切换时频繁销毁重建导致闪烁 */}
       <ViewErrorBoundary
-        viewName={currentView === 'ebb' ? '艾宾浩斯复习' : currentView === 'daily-schedule' ? '日程' : currentView === 'knowledge-graph' ? '知识大盘' : currentView === 'mind-map' ? '地图工作区' : currentView === 'week-matrix' ? '周矩阵' : '项目规划'}
+        viewName={currentView === 'ebb' ? '艾宾浩斯复习' : currentView === 'daily-schedule' ? '日程' : currentView === 'knowledge-graph' ? '知识大盘' : currentView === 'mind-map' ? '白板' : currentView === 'week-matrix' ? '周矩阵' : '项目规划'}
         resetKey={currentView}
         safeModeKey={currentView === 'ebb' ? 'smart-line-ebb-safe-mode' : undefined}
         onExit={currentView === 'timeline' ? undefined : () => handleViewChange('timeline')}
@@ -1178,15 +1186,11 @@ const App: React.FC = () => {
           </motion.div>
         )}
 
-        {MIND_MAP_ENABLED && (currentView === 'mind-map' || (auth.enabled && auth.status === 'authenticated')) && (
+        {MIND_MAP_ENABLED && currentView === 'mind-map' && !showLegacyMap && (
           <motion.div
-            key="mind-map"
+            key="whiteboard"
             id="view-mind-map"
             role="tabpanel"
-            hidden={currentView !== 'mind-map'}
-            aria-hidden={currentView !== 'mind-map'}
-            /* .tl-app-split 的 display:flex 会覆盖 hidden 属性的 UA 样式，需内联强制隐藏 */
-            style={{ display: currentView === 'mind-map' ? 'flex' : 'none' }}
             className="tl-app-split tl-app-split--ebb"
             custom={viewMotionContext}
             variants={VIEW_MOTION_VARIANTS}
@@ -1195,7 +1199,30 @@ const App: React.FC = () => {
           >
             <div className="tl-app-main">
               <Suspense fallback={<ViewFallback />}>
-                <MindMapWorkspace />
+                <WhiteboardWorkspace onOpenLegacy={() => setShowLegacyMap(true)} />
+              </Suspense>
+            </div>
+          </motion.div>
+        )}
+
+        {MIND_MAP_ENABLED && ((currentView === 'mind-map' && showLegacyMap) || (auth.enabled && auth.status === 'authenticated')) && (
+          <motion.div
+            key="mind-map"
+            id={currentView === 'mind-map' && showLegacyMap ? 'view-mind-map' : undefined}
+            role="tabpanel"
+            hidden={currentView !== 'mind-map' || !showLegacyMap}
+            aria-hidden={currentView !== 'mind-map' || !showLegacyMap}
+            /* .tl-app-split 的 display:flex 会覆盖 hidden 属性的 UA 样式，需内联强制隐藏 */
+            style={{ display: currentView === 'mind-map' && showLegacyMap ? 'flex' : 'none' }}
+            className="tl-app-split tl-app-split--ebb"
+            custom={viewMotionContext}
+            variants={VIEW_MOTION_VARIANTS}
+            initial="initial"
+            animate="animate"
+          >
+            <div className="tl-app-main">
+              <Suspense fallback={<ViewFallback />}>
+                <MindMapWorkspace onReturnToWhiteboard={() => setShowLegacyMap(false)} />
               </Suspense>
             </div>
           </motion.div>

@@ -2,6 +2,10 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tsconfigPaths from "vite-tsconfig-paths";
 import viteCompression from 'vite-plugin-compression';
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const excalidrawFonts = new URL('./node_modules/@excalidraw/excalidraw/dist/prod/fonts/', import.meta.url);
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -39,6 +43,22 @@ export default defineConfig({
   plugins: [
     react(),
     tsconfigPaths(),
+    {
+      name: 'smartline-excalidraw-fonts',
+      apply: 'build',
+      generateBundle() {
+        for (const entry of readdirSync(excalidrawFonts, { recursive: true, withFileTypes: true })) {
+          if (!entry.isFile()) continue;
+          const path = fileURLToPath(excalidrawFonts);
+          const directory = entry.parentPath.slice(path.length).replaceAll('\\', '/');
+          this.emitFile({
+            type: 'asset',
+            fileName: ['excalidraw-assets/fonts', directory, entry.name].filter(Boolean).join('/'),
+            source: readFileSync(new URL([directory, entry.name].filter(Boolean).join('/'), excalidrawFonts)),
+          });
+        }
+      },
+    },
     viteCompression({
       algorithm: 'gzip',
       ext: '.gz',

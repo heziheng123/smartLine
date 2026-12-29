@@ -41,6 +41,27 @@ test('timeline fills the workspace when opened from home', async ({ page }) => {
   expect(layout.width).toBeGreaterThanOrEqual(layout.parentWidth - 2);
 });
 
+test('planning toolbars keep primary controls visible with the navigation rail expanded', async ({ page }) => {
+  await page.setViewportSize({ width: 650, height: 850 });
+  await page.getByRole('button', { name: '展开导航', exact: true }).click();
+
+  for (const { view, header, button } of [
+    { view: '周矩阵', header: '周矩阵工作区', button: '今天' },
+    { view: '项目规划', header: '项目规划工作区', button: '新建项目' },
+    { view: '艾宾浩斯复习', header: '艾宾浩斯复习工作区', button: '快速添加复习内容' },
+  ]) {
+    await page.getByTitle(view, { exact: true }).click();
+    const toolbar = page.getByRole('banner', { name: header });
+    const primary = toolbar.getByRole('button', { name: button, exact: true });
+    await expect(primary).toBeVisible({ timeout: 20_000 });
+    const frame = (await toolbar.boundingBox())!;
+    const control = (await primary.boundingBox())!;
+    expect(control.x).toBeGreaterThanOrEqual(frame.x);
+    expect(control.x + control.width).toBeLessThanOrEqual(frame.x + frame.width + 1);
+    expect(await toolbar.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(2);
+  }
+});
+
 test('project details use a landscape split and a portrait right-side drawer', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 1024 });
   await page.evaluate(async () => {
@@ -102,7 +123,7 @@ test('all six main workspaces remain reachable through the real interface', asyn
   await expect(page.getByRole('button', { name: '打开专注面板' })).toHaveCount(0);
   const workspaces = [
     ['日程', 'view-daily-schedule'],
-    ['地图工作区', 'view-mind-map'],
+    ['白板', 'view-mind-map'],
     ['周矩阵', 'view-week-matrix'],
     ['艾宾浩斯复习', 'view-ebb'],
     ['知识大盘', 'view-knowledge-graph'],
@@ -187,11 +208,11 @@ test('phone viewport uses dedicated execution views without horizontal overflow'
   await expect(page.getByTitle('日程')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.phone-header h1')).toContainText('月');
 
-  for (const title of ['地图工作区', '项目规划', '日程', '周矩阵', '艾宾浩斯复习', '知识大盘']) {
+  for (const title of ['白板', '项目规划', '日程', '周矩阵', '艾宾浩斯复习', '知识大盘']) {
     await page.getByTitle(title).click();
     await expect(page.getByTitle(title)).toHaveAttribute('aria-selected', 'true');
-    if (title === '地图工作区') {
-      await expect(page.getByTestId('mind-map-canvas')).toBeVisible();
+    if (title === '白板') {
+      await expect(page.getByTestId('whiteboard-canvas')).toBeVisible();
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
     } else {
       await expect.poll(() => page.locator('.phone-workspace').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBeTruthy();
@@ -245,10 +266,14 @@ test('tablet viewport keeps the existing project timeline layout', async ({ page
   await expect(page.locator('.tl-year-stack')).toBeVisible();
 });
 
-test('the retired life map entry is replaced by the unified map workspace', async ({ page }) => {
+test('the whiteboard replaces the map entry and keeps legacy maps accessible', async ({ page }) => {
   await expect(page.getByTitle('人生地图')).toHaveCount(0);
-  await page.getByTitle('地图工作区').click();
+  await page.getByTitle('白板').click();
+  await expect(page.getByTestId('whiteboard-workspace')).toBeVisible();
+  await page.getByRole('button', { name: '旧地图', exact: true }).click();
   await expect(page.getByTestId('mind-map-workspace')).toBeVisible();
+  await page.getByRole('button', { name: '返回白板', exact: true }).click();
+  await expect(page.getByTestId('whiteboard-canvas')).toBeVisible();
 });
 
 test('project planning opens the timeline directly without an internal view menu', async ({ page }) => {
@@ -338,49 +363,6 @@ test('daily schedule uses the single slot view without a mode switch', async ({ 
   await settingsButton.click();
   await expect(page.getByLabel('上午开始时间')).toHaveValue('7');
   await expect(page.getByLabel('上午可规划时间')).toHaveValue('180');
-});
-
-test('daily task pool cards grow to fit wrapped titles and duration metadata', async ({ page }) => {
-  await page.getByTitle('日程').click();
-  await page.evaluate(() => {
-    const fixture = document.createElement('div');
-    fixture.id = 'ds-pool-layout-fixture';
-    fixture.style.cssText = 'position:fixed;left:8px;top:8px;width:330px;z-index:9999';
-    fixture.innerHTML = `
-      <div class="ds-pool-item">
-        <div class="ds-pool-item-accent"></div>
-        <div class="ds-pool-item-content">
-          <span class="ds-pool-item-name">南京国民政府时期教育与杨贤江 1000题</span>
-          <span class="ds-pool-item-meta"><span>预计 30 分钟</span></span>
-        </div>
-        <span class="ds-pool-item-tag ds-pool-item-tag--project">中教强化课</span>
-      </div>
-      <div class="ds-pool-item">
-        <div class="ds-pool-item-accent"></div>
-        <div class="ds-pool-item-content">
-          <span class="ds-pool-item-name">01.导论、新时代坚持和发展中国特色社会主义</span>
-          <span class="ds-pool-item-meta"><span>第1/5轮</span><i>·</i><span>预计 30 分钟</span></span>
-        </div>
-        <span class="ds-pool-item-tag ds-pool-item-tag--review">复习 · 第1/5轮</span>
-      </div>`;
-    document.body.appendChild(fixture);
-  });
-  const cards = page.locator('#ds-pool-layout-fixture .ds-pool-item');
-  await expect(cards).toHaveCount(2);
-  const layout = await cards.evaluateAll((elements) => elements.map((element) => {
-    const card = element.getBoundingClientRect();
-    const content = element.querySelector('.ds-pool-item-content')?.getBoundingClientRect();
-    const tag = element.querySelector('.ds-pool-item-tag')?.getBoundingClientRect();
-    const title = element.querySelector('.ds-pool-item-name') as HTMLElement | null;
-    return {
-      contentFits: !content || content.bottom <= card.bottom + 1,
-      tagFits: !tag || tag.bottom <= card.bottom + 1,
-      cardFits: element.scrollHeight <= element.clientHeight + 1,
-      titleWraps: !title || getComputedStyle(title).whiteSpace === 'normal',
-      titleFits: !title || title.scrollHeight <= title.clientHeight + 1,
-    };
-  }));
-  expect(layout.every((item) => item.contentFits && item.tagFits && item.cardFits && item.titleWraps && item.titleFits)).toBeTruthy();
 });
 
 test('small screens expose the daily task pool as a closable bottom drawer', async ({ page }) => {

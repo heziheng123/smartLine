@@ -1,3 +1,4 @@
+import { openLegacyMap } from './support/openLegacyMap';
 import { expect, test, type Page } from '@playwright/test';
 
 const readTimelineData = async (page: Page) => page.evaluate(() => new Promise<{
@@ -73,7 +74,7 @@ test.beforeEach(async ({ page }) => {
     }));
   });
   await page.goto('/');
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await expect(page.getByTestId('mind-map-canvas')).toBeVisible();
 });
 
@@ -188,7 +189,7 @@ test('map life planning supports CRUD, timeline editing, undo, manual selection,
   });
 
   await page.reload();
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await expect(page.getByTestId('mind-map-canvas')).toBeVisible();
   await expect.poll(() => mapLifeStage(page, '地图人生阶段（已编辑）')).toEqual(original);
   const restoredTimeline = page.getByTestId(timelineTestId);

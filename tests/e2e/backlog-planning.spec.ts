@@ -172,8 +172,11 @@ const ebb = {
 
 async function openDailyBacklog(page: Page) {
   await page.getByTitle('日程').click();
-  const trigger = page.locator('.ds-task-pool-trigger');
+  await expect(page.getByRole('heading', { name: '时段安排' })).toBeVisible();
+  const trigger = page.locator('.ds-task-pool-trigger[aria-expanded="false"]');
+  const expand = page.getByRole('button', { name: /^展开任务池/ });
   if (await trigger.isVisible()) await trigger.click();
+  else if (await expand.isVisible()) await expand.click();
   await page.getByRole('tab', { name: /待排期箱/ }).click();
 }
 
@@ -524,9 +527,8 @@ test('daily backlog can schedule directly into a slot without creating a history
   await expect(page.locator('.ds-item').filter({ hasText: '待排期整理错题' })).toBeVisible();
   await expect(page.getByTitle('最近操作与回收站')).toHaveCount(0);
   await page.reload();
-  await page.getByTitle('日程').click();
+  await openDailyBacklog(page);
   await expect(page.locator('.ds-item').filter({ hasText: '待排期整理错题' })).toBeVisible();
-  await page.getByRole('tab', { name: /待排期箱/ }).click();
   await expect(backlogCard).toHaveCount(0);
 });
 
@@ -628,12 +630,15 @@ test('tablet keeps the collapsed week backlog capsule inside the viewport', asyn
   expect(box!.x + box!.width).toBeLessThanOrEqual(1180);
 });
 
-test('week matrix reserves dock clearance and collapses navigation while dragging', async ({ page }) => {
+test('the desktop navigation stays available beside the weekly matrix while dragging', async ({ page }) => {
   await page.setViewportSize({ width: 1180, height: 820 });
   await page.getByTitle('周矩阵').click();
 
   const matrix = page.locator('.wmv-matrix');
-  expect(await matrix.evaluate((element) => parseFloat(getComputedStyle(element).paddingBottom))).toBeGreaterThanOrEqual(96);
+  const navigation = page.getByRole('navigation', { name: '应用导航' });
+  const [matrixBox, navigationBox] = await Promise.all([matrix.boundingBox(), navigation.boundingBox()]);
+  expect(navigationBox!.x + navigationBox!.width).toBeLessThanOrEqual(matrixBox!.x);
+  expect(await matrix.evaluate((element) => parseFloat(getComputedStyle(element).paddingBottom))).toBeLessThan(40);
 
   const card = page.locator('[data-block-id="scheduled-block"]');
   await expect(card).toBeVisible();
@@ -645,11 +650,7 @@ test('week matrix reserves dock clearance and collapses navigation while draggin
   await page.mouse.move(cardBox!.x + cardBox!.width / 2 + 12, cardBox!.y + cardBox!.height / 2 + 12);
 
   await expect(page.locator('.wmv-container')).toHaveAttribute('data-dragging', 'true');
-  await expect(page.locator('.tl-dock-btn:visible')).toHaveCount(1);
-
-  const compactDockButton = await page.locator('.tl-dock-btn:visible').boundingBox();
-  expect(compactDockButton).not.toBeNull();
-  expect(compactDockButton!.width).toBeLessThanOrEqual(36);
+  await expect(navigation.getByRole('tab')).toHaveCount(6);
 
   await page.mouse.up();
   await expect(page.locator('.wmv-container')).not.toHaveAttribute('data-dragging', 'true');
@@ -667,9 +668,8 @@ test('daily task menu return remains committed after refresh without a persisten
   await expect(card).toHaveCount(0);
 
   await page.reload();
-  await page.getByTitle('日程').click();
+  await openDailyBacklog(page);
   await expect(page.locator('.ds-item').filter({ hasText: '已排期六十分钟任务' })).toHaveCount(0);
   await expect(page.getByTitle('最近操作与回收站')).toHaveCount(0);
-  await page.getByRole('tab', { name: /待排期箱/ }).click();
   await expect(page.locator('[data-backlog-task-id="backlog:backlog-project::scheduled-block"]')).toBeVisible();
 });

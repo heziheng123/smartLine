@@ -39,7 +39,7 @@ test('today events switch between list and a proportional timeline and remember 
   const list = events.getByRole('button', { name: '列表', exact: true });
   const timeline = events.getByRole('button', { name: '时间线', exact: true });
   await expect(list).toHaveAttribute('aria-pressed', 'true');
-  const examRow = events.getByRole('button', { name: /英语模拟考试/ });
+  const examRow = events.getByRole('button', { name: /^09:00.*英语模拟考试/ });
   if (await examRow.getAttribute('aria-expanded') === 'false') await examRow.click();
   await expect(events.getByText('带准考证')).toBeVisible();
 
@@ -71,7 +71,70 @@ test('today events switch between list and a proportional timeline and remember 
   await expect(exam).toBeVisible();
   expect(await events.evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true);
   await list.click();
-  await expect(events.getByText('英语模拟考试', { exact: true })).toBeVisible();
+  await expect(examRow).toBeVisible();
+});
+
+test('timeline opens an event draft inside a gap and keeps other precise time occupied', async ({ page }) => {
+  const date = '2026-10-13';
+  await page.clock.setFixedTime(new Date('2026-10-13T00:25:00Z'));
+  await page.addInitScript((date) => {
+    if (sessionStorage.getItem('timeline-gap-fixture')) return;
+    sessionStorage.setItem('timeline-gap-fixture', '1');
+    localStorage.setItem('smartline-home-event-view', 'timeline');
+    localStorage.setItem('daily-schedule-data:mirror', JSON.stringify({ [date]: { date, items: [], blocks: [
+      { id: 'meeting', sourceId: 'meeting', source: 'free', name: '上午会议', startTime: '09:00', endTime: '10:00', event: {} },
+      { id: 'focus', sourceId: 'focus', source: 'free', name: '已安排的专注时间', startTime: '10:15', endTime: '11:00' },
+    ] } }));
+  }, date);
+  await page.goto('/');
+  await openCompactEventPanel(page);
+  const track = page.getByRole('group', { name: '今日事件时间线' });
+  await expect(track.getByText('已安排的专注时间')).toBeVisible();
+  await track.getByRole('button', { name: /^10:00–10:15 空闲/ }).press('Enter');
+  const dialog = page.getByRole('dialog', { name: '新增事件' });
+  await expect(dialog.getByLabel('开始时间')).toHaveValue('10:00');
+  await expect(dialog.getByLabel('结束时间')).toHaveValue('10:15');
+  await dialog.getByLabel('事件名称').fill('提交会议纪要');
+  await dialog.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.getByRole('region', { name: '今日事件', exact: true }).getByRole('button', { name: /提交会议纪要/ })).toBeVisible();
+  await expect(track.getByRole('button', { name: /^10:00–10:15 空闲/ })).toHaveCount(0);
+});
+
+test('task pool groups collapse and a sorted selection can be scheduled as a batch', async ({ page }) => {
+  const date = '2026-10-13';
+  await page.clock.setFixedTime(new Date('2026-10-13T00:25:00Z'));
+  await page.addInitScript((date) => {
+    if (sessionStorage.getItem('batch-planning-fixture')) return;
+    sessionStorage.setItem('batch-planning-fixture', '1');
+    const blocks = [15, 45, 25].map((duration) => ({ id: `task-${duration}`, type: 'smart-task', body: '',
+      header: { title: `任务 ${duration}`, tag: '学习', duration, date, isCompleted: false, autoSyncEbb: false } }));
+    localStorage.setItem('smart-timeline-data:mirror', JSON.stringify({
+      tasks: [{ id: 'batch-project', name: '批量安排示例', start: date, end: date, blocks }], notes: [], groups: [], milestones: [],
+    }));
+  }, date);
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: '时段安排' })).toBeVisible({ timeout: 20_000 });
+  const trigger = page.locator('.ds-task-pool-trigger[aria-expanded="false"]');
+  if (await trigger.isVisible()) await trigger.click();
+  const pool = page.getByRole('complementary', { name: '待安排任务池' });
+  const group = pool.getByRole('button', { name: /^项目任务/ });
+  await group.click();
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+  await expect(pool.getByText('任务 45')).toHaveCount(0);
+  await group.press('Enter');
+  await pool.getByLabel('待安排任务排序').selectOption('duration');
+  await expect(pool.locator('.ds-pool-item-name')).toHaveText(['任务 15', '任务 25', '任务 45']);
+  await pool.getByRole('button', { name: '批量安排', exact: true }).click();
+  await pool.getByRole('checkbox', { name: '选择：任务 25' }).check();
+  await pool.getByRole('checkbox', { name: '选择：任务 45' }).check();
+  await pool.getByLabel('批量安排时段').selectOption('evening');
+  await pool.getByRole('button', { name: '安排所选任务' }).click();
+  const closePool = page.getByRole('button', { name: '关闭任务池', exact: true });
+  if (await closePool.isVisible()) await closePool.click();
+  const evening = page.getByTestId('daily-slot-evening');
+  await expect(evening.locator('.ds-item-name')).toHaveText(['任务 25', '任务 45']);
+  await page.reload();
+  await expect(evening.locator('.ds-item-name')).toHaveText(['任务 25', '任务 45']);
 });
 
 test('the unified schedule edits events, prevents overlap, and locates rescheduled events', async ({ page }) => {
@@ -92,7 +155,7 @@ test('the unified schedule edits events, prevents overlap, and locates reschedul
   await dialog.getByLabel('备注').fill('带准考证');
   await dialog.getByRole('button', { name: '保存', exact: true }).click();
   const todayEvents = page.getByRole('region', { name: '今日事件' });
-  await todayEvents.getByText('英语模拟考试', { exact: true }).click();
+  await todayEvents.getByRole('button', { name: /^09:00.*英语模拟考试/ }).click();
   await expect(page.getByText('带准考证')).toBeVisible();
 
   await create.click();
@@ -248,12 +311,18 @@ test('legacy precise time and fixed events both reserve space during automatic s
 test('the phone keeps the date between the schedule summary and drag workspace', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.clock.setFixedTime(new Date('2026-10-13T00:25:00Z'));
+  await page.addInitScript(() => {
+    const date = '2026-10-13';
+    const exam = { id: 'exam', sourceId: 'exam', source: 'free', name: '上午考试', startTime: '09:00', endTime: '11:00', event: {} };
+    localStorage.setItem('daily-schedule-data:mirror', JSON.stringify({ [date]: { date, items: [], blocks: [exam] } }));
+  });
   await page.goto('/');
   const schedule = page.locator('#view-daily-schedule');
   await expect(schedule).toBeVisible();
   expect(await schedule.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   expect(await page.getByRole('tablist', { name: '主导航' }).evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   const eventTrigger = page.getByRole('button', { name: /^今日事件/ });
+  await expect(eventTrigger).toHaveAccessibleName(/上午考试.*下一场.*还有 35 分钟/);
   await expect(page.getByRole('region', { name: '今日事件', exact: true })).toBeHidden();
   await openCompactEventPanel(page);
   await page.keyboard.press('Escape');
@@ -316,6 +385,49 @@ test('the events rail contracts with the workspace and previews the latest ended
   await workspace.evaluate((element) => { element.style.removeProperty('max-width'); });
   await expect(board).toHaveAttribute('data-event-layout', 'full');
   await expect(rail.getByText('完成数学分析试卷')).toBeVisible();
+  await expect(rail.getByRole('region', { name: '完成数学分析试卷详情' })).toBeVisible();
+});
+
+test('changing available planner width switches both panels and keeps explicit pool state', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await page.goto('/');
+  const workspace = page.locator('.ds-page');
+  const board = workspace.locator('.ds-body');
+  const pool = page.getByRole('complementary', { name: '待安排任务池' });
+  const trigger = board.locator('.ds-task-pool-trigger');
+  const search = pool.getByRole('searchbox', { name: '搜索待安排任务' });
+  const setWidth = (width: number) => workspace.evaluate((element, width) => {
+    element.style.maxWidth = `${width}px`;
+  }, width);
+
+  await expect(board).toHaveAttribute('data-event-layout', 'full', { timeout: 20_000 });
+  await expect(board).toHaveAttribute('data-pool-layout', 'rail');
+  await pool.getByRole('button', { name: '收起任务池' }).click();
+  await expect(pool.getByRole('button', { name: /^展开任务池/ })).toBeVisible();
+
+  await setWidth(820);
+  await expect(board).toHaveAttribute('data-event-layout', 'drawer');
+  await expect(board).toHaveAttribute('data-pool-layout', 'rail');
+  await expect(trigger).toHaveCount(0);
+
+  await setWidth(740);
+  await expect(board).toHaveAttribute('data-pool-layout', 'drawer');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await trigger.click();
+  await expect(search).toBeFocused();
+  await search.fill('待查事项');
+  await expect(page.getByRole('button', { name: '关闭任务池' })).toBeVisible();
+
+  await setWidth(1120);
+  await expect(board).toHaveAttribute('data-pool-layout', 'rail');
+  await expect(pool.getByRole('button', { name: /^展开任务池/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: '关闭任务池' })).toHaveCount(0);
+
+  await setWidth(740);
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await trigger.click();
+  await expect(search).toHaveValue('待查事项');
+  await expect(page.getByTestId('daily-slot-morning')).toBeInViewport();
 });
 
 test('dragging from the task pool updates the summary and survives a refresh', async ({ page }) => {
@@ -376,4 +488,170 @@ test('dragging from the task pool updates the summary and survives a refresh', a
   await expect(summary.getByRole('button', { name: /整理实验报告/ })).toContainText('下午');
   await page.reload();
   await expect(destination).toContainText('整理实验报告');
+});
+
+test('reopening the task pool after resizing keeps the visible tasks in place', async ({ page }) => {
+  const date = '2026-10-13';
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.clock.setFixedTime(new Date('2026-10-13T00:25:00Z'));
+  await page.addInitScript((date) => {
+    const tasks = Array.from({ length: 72 }, (_, index) => ({
+      id: `anchor-${index}`, type: 'smart-task', body: '', header: {
+        title: `资料核对 ${index} · 整理模拟练习与需要反复检查的推导过程`, date, duration: 25,
+        tag: '资料', isCompleted: false, autoSyncEbb: false,
+      },
+    }));
+    localStorage.setItem('smart-timeline-data:mirror', JSON.stringify({
+      tasks: [{ id: 'anchor-project', name: '学习项目', start: date, end: date, blocks: tasks }],
+      notes: [], groups: [], milestones: [],
+    }));
+    const items = tasks.slice(0, 22).map((task, order) => ({
+      id: task.id, sourceId: `project-blk:anchor-project::${task.id}`, source: 'project', name: task.header.title,
+      timeSlot: 'morning', order, duration: 25,
+    }));
+    localStorage.setItem('daily-schedule-data:mirror', JSON.stringify({ [date]: { date, items, blocks: [] } }));
+  }, date);
+  await page.goto('/');
+  const pool = page.getByRole('complementary', { name: '待安排任务池' });
+  const search = pool.getByRole('searchbox', { name: '搜索待安排任务' });
+  const list = pool.locator('.ds-pool-scroll');
+  const slots = page.locator('.ds-left');
+  await expect(list.locator('[data-work-position]')).toHaveCount(50, { timeout: 20_000 });
+  await search.fill('资料核对');
+
+  const anchor = (node: Element) => {
+    const top = node.getBoundingClientRect().top;
+    const row = [...node.querySelectorAll<HTMLElement>('[data-work-position]')]
+      .find((item) => item.getBoundingClientRect().bottom > top);
+    return row ? { id: row.dataset.workPosition, offset: Math.round(row.getBoundingClientRect().top - top) } : null;
+  };
+  await list.evaluate((node) => { node.scrollTop = 730; });
+  await slots.evaluate((node) => { node.scrollTop = 620; });
+  const poolAnchor = await list.evaluate(anchor);
+  const slotAnchor = await slots.evaluate(anchor);
+  expect(poolAnchor?.id).toBeTruthy();
+  expect(slotAnchor?.id).toBeTruthy();
+  await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBeGreaterThan(600);
+  await page.setViewportSize({ width: 820, height: 800 });
+  await page.locator('.ds-task-pool-trigger').click();
+  await expect(search).toHaveValue('资料核对');
+  await expect.poll(async () => (await list.evaluate(anchor))?.id).toBe(poolAnchor?.id);
+  await expect.poll(async () => (await slots.evaluate(anchor))?.id).toBe(slotAnchor?.id);
+
+  await page.getByRole('button', { name: '关闭任务池', exact: true }).click();
+  const nextVisibleTask = await slots.evaluate((node) => {
+    const bounds = node.getBoundingClientRect();
+    return [...node.querySelectorAll<HTMLElement>('[data-schedule-item-id]')]
+      .find((item) => {
+        const row = item.getBoundingClientRect();
+        return row.top >= bounds.top + 8 && row.bottom <= bounds.bottom - 8;
+      })?.dataset.scheduleItemId;
+  });
+  expect(nextVisibleTask).toBeTruthy();
+  const task = slots.locator(`[data-schedule-item-id="${nextVisibleTask}"]`);
+  await task.getByRole('button', { name: /^完成：/ }).click();
+  await expect(task).toHaveClass(/ds-item--completed/);
+  await expect.poll(async () => (await slots.evaluate(anchor))?.id).toBe(slotAnchor?.id);
+});
+
+test('event dialog keeps save reachable on a short phone viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 320 });
+  await page.clock.setFixedTime(new Date('2026-10-13T00:25:00Z'));
+  await page.goto('/');
+  await openCompactEventPanel(page);
+  await page.getByRole('button', { name: '新增事件', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '新增事件' });
+  const body = dialog.locator('.tl-dialog-body');
+  const save = dialog.getByRole('button', { name: '保存', exact: true });
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => body.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+  await dialog.getByLabel('事件名称').fill('短窗口保存测试');
+  const button = (await save.boundingBox())!;
+  expect(button.y + button.height).toBeLessThanOrEqual(320);
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('region', { name: '今日事件', exact: true }).getByRole('button', { name: /短窗口保存测试/ })).toBeVisible();
+});
+
+test('desktop planning columns can be resized, collapsed, searched and operated from the keyboard', async ({ page }) => {
+  const date = '2026-10-13';
+  const longTitle = '结合课堂例题整理数学分析模拟考试中的证明题与需要复习的知识点';
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.setFixedTime(new Date(`${date}T00:25:00Z`));
+  await page.addInitScript(({ date, longTitle }) => {
+    if (sessionStorage.getItem('planner-redesign-seeded')) return;
+    sessionStorage.setItem('planner-redesign-seeded', '1');
+    const blocks = [longTitle, '整理物理实验报告', '核对学习资料'].map((title, index) => ({
+      type: 'smart-task', id: `task-${index}`, body: '',
+      header: { date, title, tag: '复习资料', tagColor: '#656192', duration: 35, isCompleted: false, autoSyncEbb: false },
+    }));
+    localStorage.setItem('smart-timeline-data:mirror', JSON.stringify({
+      tasks: [{ id: 'planner', name: '项目资料', start: date, end: date, blocks }], notes: [], groups: [], milestones: [],
+    }));
+    localStorage.setItem('daily-schedule-data:mirror', JSON.stringify({
+      [date]: {
+        date,
+        items: [{
+          id: 'placed', sourceId: 'project-blk:planner::task-2', source: 'project',
+          name: '核对学习资料', timeSlot: 'morning', order: 0, duration: 35,
+        }],
+        blocks: [{ id: 'exam', sourceId: 'exam', source: 'free', name: '考试', startTime: '09:00', endTime: '11:00', event: {} }],
+      },
+    }));
+  }, { date, longTitle });
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: '应用导航' });
+  const events = page.getByRole('region', { name: '今日事件', exact: true });
+  const eventHandle = page.getByRole('separator', { name: '调整事件栏宽度' });
+  const poolHandle = page.getByRole('separator', { name: '调整任务池宽度' });
+  const pool = page.getByRole('complementary', { name: '待安排任务池' });
+  await expect(nav.getByRole('tablist')).toHaveAttribute('aria-orientation', 'vertical');
+  const narrowNav = (await nav.boundingBox())!.width;
+  await nav.getByRole('button', { name: '展开导航', exact: true }).click();
+  expect((await nav.boundingBox())!.width).toBeGreaterThan(narrowNav);
+  await nav.getByRole('button', { name: '折叠导航', exact: true }).click();
+  await expect(events).toBeVisible();
+  const eventWidth = Number(await eventHandle.getAttribute('aria-valuenow'));
+  await eventHandle.press('ArrowRight');
+  await expect(eventHandle).toHaveAttribute('aria-valuenow', String(eventWidth + 16));
+
+  const poolWidth = Number(await poolHandle.getAttribute('aria-valuenow'));
+  const handleBox = (await poolHandle.boundingBox())!;
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + 45);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x - 30, handleBox.y + 45, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => Number(await poolHandle.getAttribute('aria-valuenow'))).toBeGreaterThan(poolWidth);
+
+  await events.getByRole('button', { name: '收起事件栏' }).click();
+  const expandEvents = page.getByRole('button', { name: '展开事件栏' });
+  await expect(expandEvents).toBeFocused();
+  await expandEvents.press('Enter');
+  await expect(events.getByRole('button', { name: '收起事件栏' })).toBeFocused();
+  await pool.getByRole('button', { name: '收起任务池' }).click();
+  const expandPool = pool.getByRole('button', { name: /展开任务池/ });
+  await expect(expandPool).toBeFocused();
+  await expandPool.press('Enter');
+
+  const search = pool.getByRole('searchbox', { name: '搜索待安排任务' });
+  await expect(search).toBeFocused();
+  await search.fill('模拟考试 证明题');
+  const rows = pool.locator('.ds-pool-item');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first().locator('.ds-pool-item-name')).toHaveAttribute('title', longTitle);
+  expect(await rows.first().evaluate((row) => {
+    const identity = row.querySelector('.ds-task-identity')?.getBoundingClientRect();
+    const box = row.getBoundingClientRect();
+    return identity && identity.bottom <= box.bottom && identity.right <= box.right && row.scrollWidth <= row.clientWidth + 1;
+  })).toBeTruthy();
+  await pool.getByRole('button', { name: '清除任务搜索' }).click();
+  await expect(rows).toHaveCount(2);
+
+  const slot = page.getByTestId('daily-slot-morning');
+  await slot.getByLabel('任务菜单：核对学习资料').focus();
+  await slot.getByLabel('任务菜单：核对学习资料').press('Enter');
+  await expect(slot.getByRole('menuitem', { name: '移回待排期箱' })).toBeVisible();
+  await page.reload();
+  await expect(eventHandle).toHaveAttribute('aria-valuenow', String(eventWidth + 16));
+  await expect.poll(async () => Number(await poolHandle.getAttribute('aria-valuenow'))).toBeGreaterThan(poolWidth);
 });

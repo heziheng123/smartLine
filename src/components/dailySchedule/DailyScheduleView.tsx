@@ -7,16 +7,21 @@
 import React, { useState, useCallback, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
 import '@/styles/daily-schedule.css';
 import '@/styles/daily-review.css';
-import { addDays, formatDate } from '@/utils/dateSafe';
+import '@/styles/daily-planner.css';
+import { addDays, formatDate, getDayOfWeek } from '@/utils/dateSafe';
 import { projectTasksForDate, reviewTasksForDate } from '@/domain/dailyTaskProjection';
 import {
   DragDropContext,
+  type DragUpdate,
   type DropResult,
 } from '@hello-pangea/dnd';
 import {
   ArrowLeft,
   CalendarCheck2,
+  ChevronLeft,
+  ChevronRight,
   Clock3,
+  PanelLeftOpen,
   RotateCcw,
   Settings2,
   Wand2,
@@ -53,7 +58,7 @@ import {
 } from './types';
 import type { Milestone, SmartTaskBlock } from '@/types';
 import { useSmartTaskTodos } from '@/hooks/useSmartTaskTodos';
-import { convertBlocksToItems, parseSourceId, preciseMinutesInSlot } from './conversion';
+import { convertBlocksToItems, parseSourceId, preciseMinutesInSlot, timeToMinutes } from './conversion';
 import { planAutoSchedule } from './autoSchedule';
 import { useTaskCompletionStatus } from './useTaskCompletionStatus';
 import { openProjectTaskModal } from '@/components/smartBlock/projectTaskModal';
@@ -68,9 +73,11 @@ import { returnProjectTaskToBacklog, scheduleBacklogTaskToDate, scheduleBacklogT
 import { collectBacklogTasks, type BacklogTask } from '@/domain/taskBacklog';
 import { requestConfirmation } from '@/services/confirmation';
 import { requestManualReviewToggle } from '@/services/reviewCompletionCommands';
-import DailySlotSection from './DailySlotSection';
+import DailySlotSection, { type PlanningSlotItem } from './DailySlotSection';
 import DailyTaskPool, { type CompletedDailyPoolItem, type DailyPoolItem } from './DailyTaskPool';
 import TimeSlotIcon from './TimeSlotIcon';
+import PlanningColumnResize from './PlanningColumnResize';
+import { usePlanningPosition } from './usePlanningPosition';
 import { getUniqueTasks } from '@/store/timelineData';
 import {
   DROPPABLE_POOL,
@@ -92,6 +99,7 @@ import {
 } from '@/services/actionBridge';
 import ReviewView from '@/review/components/ReviewView';
 import DailyAgenda from '@/components/home/DailyAgenda';
+import { usePlanningClock } from '@/components/home/useHomeAgenda';
 import type { DailyNavigationRequest } from '@/services/actionBridge';
 
 const formatPlanningMinutes = (minutes: number): string => {
@@ -106,8 +114,30 @@ const timeSlotLabel = (slot: TimeSlot): string => (
 );
 
 const REVIEW_ADJUSTMENT_INTENT_KEY = 'smart-line-review-adjustment-intent';
-const COMPACT_EVENT_RAIL_WIDTH = 880;
-const FULL_EVENT_RAIL_WIDTH = 1160;
+const POOL_RAIL_MIN_WIDTH = 760;
+const COMPACT_EVENT_RAIL_WIDTH = 824;
+const FULL_EVENT_RAIL_WIDTH = 1100;
+const DEFAULT_EVENT_WIDTH = 248;
+const DEFAULT_POOL_WIDTH = 302;
+const COLUMN_PREFERENCES = 'smartline-planner-columns';
+const MIN_EVENTS = 172;
+const MIN_POOL = 224;
+const COLLAPSED_WIDTH = 42;
+const COLUMN_SPACING = 24;
+const DAY_NAMES = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+
+function readPlannerColumns(): { event: number; pool: number; eventsCollapsed: boolean } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(COLUMN_PREFERENCES) ?? '{}');
+    return {
+      event: Number.isFinite(saved?.event) ? saved.event : DEFAULT_EVENT_WIDTH,
+      pool: Number.isFinite(saved?.pool) ? saved.pool : DEFAULT_POOL_WIDTH,
+      eventsCollapsed: saved?.eventsCollapsed === true,
+    };
+  } catch {
+    return { event: DEFAULT_EVENT_WIDTH, pool: DEFAULT_POOL_WIDTH, eventsCollapsed: false };
+  }
+}
 
 // ── 主组件 ───────────────────────────────────────────────────
 
@@ -125,6 +155,10 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
   active, selectedDate, today, onSelectDate, navigation, weekReturnContext, onEditMilestone,
 }) => {
   const dragging = useRef(false);
+  const [dropPreview, setDropPreview] = useState<Pick<DragUpdate, 'source' | 'destination'> | null>(null);
+  const currentClock = usePlanningClock(active && selectedDate === today);
+  const clock = selectedDate === today ? currentClock : undefined;
+  const currentMinute = timeToMinutes(clock);
   const [showCompletedPool, setShowCompletedPool] = useState(false);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [backlogFeedback, setBacklogFeedback] = useState<{ text: string; operationId?: string } | null>(null);
@@ -132,19 +166,51 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
   const [progressTask, setProgressTask] = useState<{ taskId: string; block: SmartTaskBlock } | null>(null);
   const [dailyPlanOpen, setDailyPlanOpen] = useState(false);
   const [dailyPlanFeedback, setDailyPlanFeedback] = useState<string | null>(null);
-  const [poolPreference, setPoolPreference] = useState<'auto' | 'open' | 'closed'>('auto');
-  const [isCompactLayout, setIsCompactLayout] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches);
+  const [poolRailOpen, setPoolRailOpen] = useState(true);
+  const [poolDrawerOpen, setPoolDrawerOpen] = useState(false);
+  const [poolSearchRequest, setPoolSearchRequest] = useState(0);
   const scheduleBodyRef = useRef<HTMLDivElement>(null);
-  const [eventLayout, setEventLayout] = useState<'full' | 'compact' | 'drawer'>('drawer');
+  const slotScrollRef = useRef<HTMLDivElement>(null);
+  const [bodyWidth, setBodyWidth] = useState(0);
+  const [columns, setColumns] = useState(readPlannerColumns);
   const [eventRail, setEventRail] = useState<HTMLDivElement | null>(null);
   const [reviewDate, setReviewDate] = useState<string | null>(null);
-  const showEventRail = eventLayout !== 'drawer';
+  const eventLayout = bodyWidth >= FULL_EVENT_RAIL_WIDTH ? 'full' : bodyWidth >= COMPACT_EVENT_RAIL_WIDTH ? 'compact' : 'drawer';
+  const poolInDrawer = bodyWidth < POOL_RAIL_MIN_WIDTH;
+  const poolOpen = poolInDrawer ? poolDrawerOpen : poolRailOpen;
+  const showEventRail = eventLayout !== 'drawer' && !columns.eventsCollapsed;
+  const focusEventsToggle = useRef(false);
 
-  const updateEventLayout = useCallback(() => {
+  useEffect(() => {
+    try { localStorage.setItem(COLUMN_PREFERENCES, JSON.stringify(columns)); } catch { /* optional preference */ }
+  }, [columns]);
+
+  const measurePlanningWidth = useCallback(() => {
     const width = scheduleBodyRef.current?.clientWidth ?? 0;
     if (!width || dragging.current) return;
-    setEventLayout(width >= FULL_EVENT_RAIL_WIDTH ? 'full' : width >= COMPACT_EVENT_RAIL_WIDTH ? 'compact' : 'drawer');
+    setBodyWidth(width);
   }, []);
+
+  const setPoolOpen = useCallback((open: boolean) => {
+    if (poolInDrawer) setPoolDrawerOpen(open);
+    else setPoolRailOpen(open);
+  }, [poolInDrawer]);
+
+  useLayoutEffect(() => {
+    if (!focusEventsToggle.current) return;
+    const target = scheduleBodyRef.current?.querySelector<HTMLButtonElement>(
+      columns.eventsCollapsed ? '.ds-event-expand' : '[aria-label="收起事件栏"]',
+    );
+    if (target) {
+      focusEventsToggle.current = false;
+      target.focus();
+    }
+  }, [columns.eventsCollapsed, eventRail]);
+
+  const toggleEventRail = (eventsCollapsed: boolean) => {
+    focusEventsToggle.current = true;
+    setColumns((current) => ({ ...current, eventsCollapsed }));
+  };
 
   const openReviewAdjustmentDetails = useCallback(() => {
     try { sessionStorage.setItem(REVIEW_ADJUSTMENT_INTENT_KEY, 'daily-plan'); } catch { /* optional storage */ }
@@ -152,12 +218,8 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
   }, []);
 
   useEffect(() => {
-    const media = window.matchMedia('(max-width: 900px)');
-    const update = () => setIsCompactLayout(media.matches);
-    update();
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, []);
+    if (!poolInDrawer) setPoolDrawerOpen(false);
+  }, [poolInDrawer]);
 
   useEffect(() => {
     if (!active || !reviewDate) return;
@@ -166,7 +228,10 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [active, reviewDate]);
 
-  useEffect(() => setPoolPreference('auto'), [selectedDate]);
+  useEffect(() => {
+    setPoolRailOpen(true);
+    setPoolDrawerOpen(false);
+  }, [selectedDate]);
 
   useEffect(() => {
     if (navigation?.panel === 'review') setReviewDate(navigation.date);
@@ -608,8 +673,26 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
     ));
   }, [todayProjectTasks, todayReviewTasks, scheduledSourceIds, ebbReviewTasks, ebbSettingsData, getProjectBlockFromSource, selectedDate, ebbRootByNodeId]);
 
-  const poolOpen = poolPreference === 'open'
-    || (poolPreference === 'auto' && !isCompactLayout && poolItems.length > 0);
+  const centerMin = eventLayout === 'full' ? 420 : 360;
+  const poolReservedSpace = poolInDrawer ? 0 : poolOpen
+    ? Math.max(MIN_POOL, Math.min(510, columns.pool, bodyWidth - centerMin - MIN_EVENTS - COLUMN_SPACING))
+    : COLLAPSED_WIDTH;
+  const eventMax = Math.max(MIN_EVENTS, Math.min(360, bodyWidth - centerMin - poolReservedSpace - COLUMN_SPACING));
+  const getEventWidth = (preferred: number) => {
+    const width = preferred === DEFAULT_EVENT_WIDTH && eventLayout === 'compact' ? 202 : preferred;
+    return Math.max(MIN_EVENTS, Math.min(eventMax, width));
+  };
+  const eventWidth = getEventWidth(columns.event);
+  const occupiedEventWidth = showEventRail ? eventWidth : eventLayout !== 'drawer' ? COLLAPSED_WIDTH : 0;
+  const poolMax = Math.max(MIN_POOL, Math.min(510, bodyWidth - centerMin - occupiedEventWidth - COLUMN_SPACING));
+  const poolWidth = Math.max(MIN_POOL, Math.min(poolMax, columns.pool));
+  const previewColumn = (side: 'event' | 'pool', width: number) => {
+    scheduleBodyRef.current?.style.setProperty(`--plan-${side}-width`, `${width}px`);
+  };
+  const commitColumn = (side: 'event' | 'pool', width: number) => {
+    previewColumn(side, side === 'event' ? getEventWidth(width) : width);
+    setColumns((current) => ({ ...current, [side]: width }));
+  };
 
   const preciseItems = useMemo(() => convertBlocksToItems(
     daySchedule.blocks.filter((block) => !(block.source === 'free' && block.event)),
@@ -618,7 +701,7 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
 
   // ── 获取时间段内的已安排任务 ─────────────────────────────
   const getSlotItems = useCallback(
-    (slot: TimeSlot): ScheduledItem[] => {
+    (slot: TimeSlot): PlanningSlotItem[] => {
       const normalItems = daySchedule.items
         .filter((i) => i.timeSlot === slot)
         .sort((a, b) => a.order - b.order);
@@ -664,6 +747,7 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
             quantityCompleted: quantityHeader ? quantityProgress : undefined,
             quantityUnit: quantityHeader ? quantityUnit : undefined,
             quantityState: dailyStatus?.state,
+            reviewOverdue: reviewTask && !reviewTask.isCompleted && reviewTask.dueDate < selectedDate,
           };
         });
     },
@@ -678,7 +762,7 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
     ? daySchedule.blocks.find((block) => block.id === itemId.slice('virtual-block-'.length))
     : daySchedule.items.find((item) => item.id === itemId), [daySchedule.blocks, daySchedule.items]);
 
-  const schedulePoolItemToSlot = useCallback((poolItem: DailyPoolItem, targetSlot: TimeSlot) => {
+  const schedulePoolItemToSlot = useCallback((poolItem: DailyPoolItem, targetSlot: TimeSlot, targetIndex?: number) => {
     const beforeIds = new Set(
       (useDailyScheduleStore.getState().schedules[selectedDate]?.items ?? []).map((item) => item.id),
     );
@@ -694,7 +778,8 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
       duration: poolItem.duration,
     });
     const created = useDailyScheduleStore.getState().schedules[selectedDate]?.items.find((item) => !beforeIds.has(item.id));
-    if (!created) return;
+    if (!created) return false;
+    if (targetIndex !== undefined) moveScheduledItem(selectedDate, created.id, targetSlot, targetIndex);
     const operationId = recordOperation({
       label: `安排“${poolItem.name}”`,
       detail: `已安排到${timeSlotLabel(targetSlot)}`,
@@ -712,7 +797,18 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
       text: `已将“${poolItem.name}”安排到${timeSlotLabel(targetSlot)}`,
       operationId,
     });
-  }, [addScheduledItem, selectedDate]);
+    return true;
+  }, [addScheduledItem, moveScheduledItem, selectedDate]);
+
+  const scheduleSelectedPoolItems = useCallback((ids: ReadonlySet<string>, slot: TimeSlot) => {
+    const byId = new Map(poolItems.map((item) => [item.id, item]));
+    let scheduled = 0;
+    for (const id of ids) {
+      const item = byId.get(id);
+      if (item && schedulePoolItemToSlot(item, slot)) scheduled++;
+    }
+    setBacklogFeedback({ text: `已安排 ${scheduled} 项到${timeSlotLabel(slot)}` });
+  }, [poolItems, schedulePoolItemToSlot]);
 
   // ── 自动排期：按紧急程度把待安排事项填入有余量的时段 ─────────────
   const handleAutoSchedule = useCallback(() => {
@@ -763,6 +859,7 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
           categoryColor: task.tagColor,
         });
         setOperationError('error' in result ? result.error : null);
+        if (result.ok) moveScheduledItem(selectedDate, result.createdId, targetSlot, destIndex);
         return;
       }
 
@@ -802,7 +899,7 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
         const targetSlot = destDroppableId.replace('ds-slot-', '') as TimeSlot;
         const poolItem = poolItems.find((i) => i.id === draggableId);
         if (!poolItem) return;
-        schedulePoolItemToSlot(poolItem, targetSlot);
+        schedulePoolItemToSlot(poolItem, targetSlot, destIndex);
         return;
       }
 
@@ -1028,26 +1125,32 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
 
   // ── 时间段统计 ──────────────────────────────────────────
   const getSlotStats = useCallback(
-    (config: TimeSlotConfig) => {
-      const items = getSlotItems(config.slot);
+    (config: TimeSlotConfig, items: ScheduledItem[]) => {
       const total = items.length;
       const completed = items.filter((i) => i.completed).length;
-      const inProgress = items.filter((item) => item.quantityState === 'in-progress').length;
       const totalDuration = usedSlotMinutes(config, items);
-      return { total, completed, inProgress, totalDuration, availableMinutes: config.availableMinutes };
+      return { total, completed, totalDuration, availableMinutes: config.availableMinutes };
     },
-    [getSlotItems, usedSlotMinutes],
+    [usedSlotMinutes],
   );
 
+  const slotSections = useMemo(() => slotConfigs.map((config) => {
+    const items = getSlotItems(config.slot);
+    return { config, items, stats: getSlotStats(config, items) };
+  }),
+    [getSlotItems, getSlotStats, slotConfigs]);
   const dailyOverview = useMemo(() => {
-    const stats = slotConfigs.map(getSlotStats);
+    const stats = slotSections.map((section) => section.stats);
     return {
       scheduled: stats.reduce((sum, slot) => sum + slot.total, 0),
       completed: stats.reduce((sum, slot) => sum + slot.completed, 0),
       plannedMinutes: stats.reduce((sum, slot) => sum + slot.totalDuration, 0),
       availableMinutes: slotConfigs.reduce((sum, config) => sum + config.availableMinutes, 0),
+      remainingMinutes: stats.reduce((sum, slot) => sum + Math.max(0, slot.availableMinutes - slot.totalDuration), 0),
+      overflowMinutes: stats.reduce((sum, slot) => sum + Math.max(0, slot.totalDuration - slot.availableMinutes), 0),
     };
-  }, [getSlotStats, slotConfigs]);
+  }, [slotSections, slotConfigs]);
+  usePlanningPosition(slotScrollRef, active && isHydrated, selectedDate, dailyOverview.scheduled);
 
   // 异步加载 IndexedDB 数据
   useEffect(() => {
@@ -1059,15 +1162,15 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
   useLayoutEffect(() => {
     const body = scheduleBodyRef.current;
     if (!active || !isHydrated || !body) return;
-    updateEventLayout();
+    measurePlanningWidth();
     if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', updateEventLayout);
-      return () => window.removeEventListener('resize', updateEventLayout);
+      window.addEventListener('resize', measurePlanningWidth);
+      return () => window.removeEventListener('resize', measurePlanningWidth);
     }
-    const observer = new ResizeObserver(updateEventLayout);
+    const observer = new ResizeObserver(measurePlanningWidth);
     observer.observe(body);
     return () => observer.disconnect();
-  }, [active, isHydrated, updateEventLayout]);
+  }, [active, isHydrated, measurePlanningWidth]);
 
   if (!isHydrated) {
     return (
@@ -1078,20 +1181,26 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
   }
 
   return (
-    <div className="ds-page">
+    <div className="ds-page ds-planner">
         {/* ── 顶部栏 ─────────────────────────────────────── */}
         <WorkspaceHeader className="ds-header" aria-label="每日安排工作区">
           <div className="ds-header-left ui-workspace-header__identity">
-            <button type="button" className="ds-date-nav" onClick={() => onSelectDate(addDays(selectedDate, -1))} aria-label="上一日">‹</button>
-            <input
-              type="date"
-              className="ds-date-input"
-              value={selectedDate}
-              onChange={(e) => onSelectDate(e.target.value)}
-              title="选择日期（键盘快捷键：J 下一日 / K 上一日 / T 今日）"
-              aria-label="选择日期，按 J 下一日、K 上一日、T 回到今日"
-            />
-            <button type="button" className="ds-date-nav" onClick={() => onSelectDate(addDays(selectedDate, 1))} aria-label="下一日">›</button>
+            <h1>今日计划</h1>
+            <div className="ds-date-cluster">
+              <div className="ds-date-controls" role="group" aria-label="切换计划日期">
+                <button type="button" className="ds-date-nav" onClick={() => onSelectDate(addDays(selectedDate, -1))} aria-label="上一日"><ChevronLeft size={16} /></button>
+                <input
+                  type="date"
+                  className="ds-date-input"
+                  value={selectedDate}
+                  onChange={(e) => onSelectDate(e.target.value)}
+                  title="选择日期（键盘快捷键：J 下一日 / K 上一日 / T 今日）"
+                  aria-label="选择日期，按 J 下一日、K 上一日、T 回到今日"
+                />
+                <button type="button" className="ds-date-nav" onClick={() => onSelectDate(addDays(selectedDate, 1))} aria-label="下一日"><ChevronRight size={16} /></button>
+              </div>
+              <span className="ds-date-weekday">{DAY_NAMES[getDayOfWeek(selectedDate)]}</span>
+            </div>
             {selectedDate !== today && <button type="button" className="ds-header-btn" onClick={() => onSelectDate(today)}>回到今天</button>}
             {weekReturnContext && (
               <button
@@ -1105,11 +1214,17 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
           </div>
           <div className="ui-workspace-header__context">
             <div className="ds-day-overview" aria-label="时段安排概览">
-              <span className="ds-progress-ring" role="img" aria-label={`已完成 ${dailyOverview.completed}/${dailyOverview.scheduled}`} style={{ '--ds-progress': dailyOverview.scheduled > 0 ? dailyOverview.completed / dailyOverview.scheduled : 0 } as React.CSSProperties}><b>{dailyOverview.scheduled > 0 ? `${dailyOverview.completed}/${dailyOverview.scheduled}` : '—'}</b></span>
-              <span>已排时段</span>
-              <span><strong>{poolItems.length}</strong> 项待安排</span>
-              <i aria-hidden="true" />
-              <span>{formatPlanningMinutes(dailyOverview.plannedMinutes)} / {formatPlanningMinutes(dailyOverview.availableMinutes)}</span>
+              <span className="ds-day-completion-group" title="仅统计放入时段的事项">
+                <span className="ds-day-completion-copy">已排事项完成 <strong>{dailyOverview.completed}/{dailyOverview.scheduled}</strong></span>
+                <span className="ds-day-progress" role="img" aria-label={`已完成 ${dailyOverview.completed}/${dailyOverview.scheduled}`}>
+                  <i style={{ width: `${dailyOverview.scheduled ? 100 * dailyOverview.completed / dailyOverview.scheduled : 0}%` }} />
+                </span>
+              </span>
+              <span className="ds-day-capacity" title={`时段容量 ${formatPlanningMinutes(dailyOverview.availableMinutes)}；占用含固定事件；可排余量按时段计算`}>
+                <span>占用 <strong>{formatPlanningMinutes(dailyOverview.plannedMinutes)}</strong></span>
+                <span>可再排 <strong>{formatPlanningMinutes(dailyOverview.remainingMinutes)}</strong></span>
+                {dailyOverview.overflowMinutes > 0 && <span className="ds-day-overflow">部分时段超额</span>}
+              </span>
             </div>
           </div>
           <div className="ds-header-right ui-workspace-header__actions">
@@ -1137,8 +1252,9 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
           </div>
         </WorkspaceHeader>
 
-        <DailyAgenda date={selectedDate} today={today} active={active} navigation={navigation} onSelectDate={onSelectDate}
+        <DailyAgenda date={selectedDate} today={today} clock={clock} active={active} navigation={navigation} onSelectDate={onSelectDate}
           eventRail={showEventRail ? eventRail : null}
+          onCollapseEvents={showEventRail ? () => toggleEventRail(true) : undefined}
           onEditMilestone={onEditMilestone} onOpenReview={() => setReviewDate(selectedDate)} reviewOpen={reviewDate !== null} />
 
         {operationError && (
@@ -1263,25 +1379,42 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
         {/* ── 时段安排 ──────────────────────────────────── */}
         <DragDropContext
           onBeforeCapture={() => { dragging.current = true; }}
-          onDragStart={() => setPoolPreference('open')}
+          onDragStart={({ source }) => setDropPreview({ source, destination: source })}
+          onDragUpdate={({ source, destination }) => setDropPreview({ source, destination })}
           onDragEnd={(result) => {
             dragging.current = false;
+            setDropPreview(null);
             void handleDragEnd(result);
-            updateEventLayout();
+            measurePlanningWidth();
           }}
         >
-          <div ref={scheduleBodyRef} data-event-layout={eventLayout}
+          <div ref={scheduleBodyRef} data-event-layout={eventLayout} data-pool-layout={poolInDrawer ? 'drawer' : 'rail'}
+            style={{ '--plan-event-width': `${eventWidth}px`, '--plan-pool-width': `${poolWidth}px` } as React.CSSProperties}
             className={`ds-body ui-workspace-content-stage ${poolOpen ? 'ds-body--pool-open' : 'ds-body--pool-collapsed'}`}>
-            {showEventRail && <div className="ds-event-rail" ref={setEventRail} />}
-            <div className="ds-left">
-              {slotConfigs.map((config) => {
-                const slotItems = getSlotItems(config.slot);
+            {showEventRail && <>
+              <div className="ds-event-rail" ref={setEventRail} />
+              <PlanningColumnResize name="事件栏" side="left" min={MIN_EVENTS} max={eventMax} width={eventWidth}
+                defaultWidth={DEFAULT_EVENT_WIDTH} onPreview={(width) => previewColumn('event', width)} onCommit={(width) => commitColumn('event', width)} />
+            </>}
+            {eventLayout !== 'drawer' && columns.eventsCollapsed && <div className="ds-event-rail-collapsed">
+              <button type="button" className="ds-event-expand" onClick={() => toggleEventRail(false)} aria-label="展开事件栏" title="展开事件栏"><PanelLeftOpen size={17} /></button>
+            </div>}
+            <div ref={slotScrollRef} className="ds-left">
+              <header className="ds-board-heading"><h2>时段安排</h2><span>{dailyOverview.scheduled} 项已排 · {poolItems.length} 项待安排</span></header>
+              {slotSections.map(({ config, items, stats }) => {
+                const slotId = `ds-slot-${config.slot}`;
+                const target = dropPreview?.destination;
+                const source = dropPreview?.source;
+                const insertionIndex = target?.droppableId === slotId && (source?.droppableId !== slotId || target.index !== source.index)
+                  ? target.index + Number(source?.droppableId === slotId && target.index > source.index) : undefined;
                 return (
                   <DailySlotSection
                     key={config.slot}
                     config={config}
-                    items={slotItems}
-                    stats={getSlotStats(config)}
+                    items={items}
+                    stats={stats}
+                    current={currentMinute >= config.startHour * 60 && currentMinute < config.endHour * 60}
+                    insertionIndex={insertionIndex}
                     addingFree={addingFreeSlot === config.slot}
                     freeItemName={freeItemName}
                     freeItemDuration={freeItemDuration}
@@ -1307,7 +1440,10 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
                       setFreeItemDuration(30);
                       setAddingFreeSlot(config.slot);
                     }}
-                    onPoolOpen={() => setPoolPreference('open')}
+                    onPoolOpen={() => {
+                      setPoolOpen(true);
+                      setPoolSearchRequest((request) => request + 1);
+                    }}
                     onFreeItemNameChange={setFreeItemName}
                     onFreeItemDurationChange={setFreeItemDuration}
                     onSubmitFree={() => handleAddFreeSubmit(config.slot)}
@@ -1321,9 +1457,14 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
                 );
               })}
             </div>
-            <div className="ds-divider" />
+            {poolOpen && !poolInDrawer
+              ? <PlanningColumnResize name="任务池" side="right" min={MIN_POOL} max={poolMax} width={poolWidth}
+                  defaultWidth={DEFAULT_POOL_WIDTH} onPreview={(width) => previewColumn('pool', width)} onCommit={(width) => commitColumn('pool', width)} />
+              : <div className="ds-divider" />}
             <DailyTaskPool
               open={poolOpen}
+              compact={poolInDrawer}
+              searchRequest={poolSearchRequest}
               filter={filterSource}
               items={poolItems}
               completedItems={completedPoolItems}
@@ -1332,12 +1473,13 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
               showCompleted={showCompletedPool}
               checkIsUnlinkedTask={checkIsUnlinkedTask}
               checkIsLinkedTask={checkIsLinkedTask}
-              onOpenChange={(open) => setPoolPreference(open ? 'open' : 'closed')}
+              onOpenChange={setPoolOpen}
               onFilterChange={setFilterSource}
               onShowCompletedChange={setShowCompletedPool}
               onOpenProjectSource={openProjectTaskFromSource}
               onUndoCompleted={handleUndoCompletedPoolItem}
               onScheduleBacklog={scheduleBacklogToDate}
+              onScheduleSelection={scheduleSelectedPoolItems}
               onOpenBacklogTask={openBacklogTask}
             />
           </div>

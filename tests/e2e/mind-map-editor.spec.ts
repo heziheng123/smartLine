@@ -1,3 +1,4 @@
+import { openLegacyMap } from './support/openLegacyMap';
 import { expect, test, type Page } from '@playwright/test';
 
 test.describe.configure({ timeout: 60_000 });
@@ -5,7 +6,7 @@ test.describe.configure({ timeout: 60_000 });
 const openMindMap = async (page: Page) => {
   await page.goto('/');
   await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible({ timeout: 30_000 });
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await expect(page.getByTestId('mind-map-canvas')).toBeVisible({ timeout: 30_000 });
 };
 
@@ -65,7 +66,7 @@ test('dragging a node creates one move transaction and persists the position', a
   expect(after.undo).toBe(before.undo + 1);
 
   await page.reload();
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await expect.poll(async () => Object.values((await graphState(page)).nodes)[0]?.x).toBeCloseTo(nodeAfter.x, 0);
 });
 

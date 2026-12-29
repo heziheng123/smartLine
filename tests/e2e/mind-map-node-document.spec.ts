@@ -1,10 +1,11 @@
+import { openLegacyMap } from './support/openLegacyMap';
 import { expect, test } from '@playwright/test';
 
 test('document title and body scroll together with mixed Markdown', async ({ page }) => {
   test.setTimeout(90_000);
   await page.goto('/');
   await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible({ timeout: 30_000 });
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   const canvas = page.getByTestId('mind-map-canvas');
   await canvas.dblclick({ position: { x: 330, y: 240 } });
   await page.getByLabel('新节点文本').fill('长文档');
@@ -70,7 +71,7 @@ test('document title and body scroll together with mixed Markdown', async ({ pag
 test('node document edits, links, imports, and exports Markdown', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible({ timeout: 30_000 });
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   const canvas = page.getByTestId('mind-map-canvas');
   await expect(canvas).toBeVisible({ timeout: 30_000 });
   await canvas.dblclick({ position: { x: 330, y: 240 } });
@@ -153,7 +154,7 @@ test('node document edits, links, imports, and exports Markdown', async ({ page 
     return state.saveStatus === 'saved' || localStorage.getItem(`mind-map:emergency:${state.document?.id}`) !== null;
   })).toBe(true);
   await page.reload();
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await expect.poll(async () => page.evaluate(async () => {
     const { useMindMapStore } = await import('/src/mindMap/testing.ts');
     return Object.values(useMindMapStore.getState().document?.nodes ?? {})[0]?.note;
@@ -163,7 +164,7 @@ test('node document edits, links, imports, and exports Markdown', async ({ page 
 test('visual editing preserves Markdown and saves formatted changes', async ({ page, browserName }) => {
   await page.goto('/');
   await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible({ timeout: 30_000 });
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   const canvas = page.getByTestId('mind-map-canvas');
   await canvas.dblclick({ position: { x: 330, y: 240 } });
   await page.getByLabel('新节点文本').fill('写作节点');
@@ -236,7 +237,7 @@ test('visual editing preserves Markdown and saves formatted changes', async ({ p
   expect(savedSource).not.toContain('alert(1)');
   await page.getByLabel('节点文档正文').blur();
   await page.reload();
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await expect.poll(async () => page.evaluate(async () => {
     const { useMindMapStore } = await import('/src/mindMap/testing.ts');
     return Object.values(useMindMapStore.getState().document?.nodes ?? {})[0]?.note;
@@ -246,7 +247,7 @@ test('visual editing preserves Markdown and saves formatted changes', async ({ p
 test('visual edits retain lists, code, tables, and links', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible({ timeout: 30_000 });
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   const canvas = page.getByTestId('mind-map-canvas');
   await canvas.dblclick({ position: { x: 330, y: 240 } });
   await page.getByLabel('新节点文本').fill('格式验证');
@@ -379,7 +380,7 @@ test('a near-limit draft survives immediate reload and warns on concurrent edits
   test.setTimeout(60_000);
   await page.goto('/');
   await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible({ timeout: 30_000 });
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   const canvas = page.getByTestId('mind-map-canvas');
   await canvas.dblclick({ position: { x: 330, y: 240 } });
   await page.getByLabel('新节点文本').fill('长文档');
@@ -394,7 +395,7 @@ test('a near-limit draft survives immediate reload and warns on concurrent edits
   await editor.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(element.value.length, element.value.length));
   await editor.pressSequentially('末尾');
   await page.reload();
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await expect.poll(async () => page.evaluate(async () => {
     const { useMindMapStore } = await import('/src/mindMap/testing.ts');
     return Object.values(useMindMapStore.getState().document?.nodes ?? {})[0]?.note.length;
@@ -425,7 +426,7 @@ test('a near-limit draft survives immediate reload and warns on concurrent edits
   await expect(page.getByRole('textbox', { name: '最新版本', exact: true })).toHaveValue('另一处修改');
   expect(await page.getByRole('textbox', { name: '我的草稿', exact: true }).inputValue() === source + '末尾草稿').toBe(true);
   await page.reload();
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await expect.poll(async () => page.evaluate(async () => {
     const { useMindMapStore } = await import('/src/mindMap/testing.ts');
     return Object.values(useMindMapStore.getState().document?.nodes ?? {})[0]?.note === '另一处修改';
@@ -444,7 +445,7 @@ test('a near-limit draft survives immediate reload and warns on concurrent edits
 test('document links resolve duplicate titles, selection creates a child, and search opens its match', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible({ timeout: 30_000 });
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   const canvas = page.getByTestId('mind-map-canvas');
   await canvas.dblclick({ position: { x: 330, y: 240 } });
   await page.getByLabel('新节点文本').fill('文章');
@@ -493,7 +494,7 @@ test('document links resolve duplicate titles, selection creates a child, and se
 test('an external edit refreshes an untouched open document', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible({ timeout: 30_000 });
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   const canvas = page.getByTestId('mind-map-canvas');
   await canvas.dblclick({ position: { x: 330, y: 240 } });
   await page.getByLabel('新节点文本').fill('外部更新');

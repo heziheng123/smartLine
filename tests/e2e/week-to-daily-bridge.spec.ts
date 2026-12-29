@@ -63,7 +63,7 @@ test('milestones appear on their exact date without becoming schedulable tasks',
   await expect(headerMilestones).toContainText('验收评审');
   await expect(headerMilestones).not.toContainText('下周节点');
   if (useEventDrawer) await page.getByRole('button', { name: '关闭事件侧栏' }).click();
-  await expect(page.locator('.ds-day-overview')).toContainText('0 项待安排');
+  await expect(page.locator('.ds-board-heading')).toContainText('0 项待安排');
 
   await page.getByTitle('周矩阵').click();
   const todayCell = page.locator(`.wmv-cell--date[data-date="${today}"]`);

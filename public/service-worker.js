@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'smartline-shell-';
 const META_CACHE = 'smartline-shell-meta-v1';
-const WORKER_VERSION = '2026-08-12-conflict-recovery-2';
+const WORKER_VERSION = '2026-12-29-whiteboard-runtime-cache';
 const ACTIVE_CACHE_KEY = '/__smartline_active_cache__';
 const RELOAD_CLIENTS_KEY = '/__smartline_reload_clients__';
 const APP_SHELL_URL = '/';
@@ -116,7 +116,9 @@ async function cacheAssetGraph(cache, initialUrls) {
     const batch = [];
     while (queue.length > 0 && batch.length < 6) {
       const url = queue.shift();
-      if (url && !visited.has(url)) {
+      // The whiteboard and its optional editors are fetched when users open it.
+      // Keep their dependency graph out of the offline shell's install budget.
+      if (url && !url.startsWith('/assets/WhiteboardEntry-') && !visited.has(url)) {
         visited.add(url);
         batch.push(url);
       }
@@ -300,7 +302,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (url.pathname.startsWith('/assets/') || STATIC_URLS.includes(url.pathname)) {
+  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/excalidraw-assets/fonts/') || STATIC_URLS.includes(url.pathname)) {
     event.respondWith((async () => {
       const cached = await matchFromShellCaches(url.pathname);
       if (cached) return cached;

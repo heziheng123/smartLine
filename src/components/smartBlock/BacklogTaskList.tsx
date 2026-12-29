@@ -27,6 +27,7 @@ import styles from './BacklogTaskList.module.css';
 interface BacklogTaskListProps {
   tasks: BacklogTask[];
   mode?: 'native' | 'pangea';
+  compact?: boolean;
   defaultDate?: string;
   onSchedule: (task: BacklogTask, date: string) => boolean | Promise<boolean>;
   onOpenTask: (task: BacklogTask) => void;
@@ -58,6 +59,7 @@ const DeadlineLabel: React.FC<{ task: BacklogTask }> = ({ task }) => {
 export const BacklogTaskList: React.FC<BacklogTaskListProps> = ({
   tasks,
   mode = 'native',
+  compact = false,
   defaultDate,
   onSchedule,
   onOpenTask,
@@ -116,18 +118,19 @@ export const BacklogTaskList: React.FC<BacklogTaskListProps> = ({
     <article
       className={styles.card}
       data-backlog-task-id={task.id}
+      data-work-position={task.id}
       onDoubleClick={() => onOpenTask(task)}
     >
       <span className={styles.dragHandle} {...dragHandleProps} aria-hidden="true">
         <GripVertical size={15} />
       </span>
       <div className={styles.cardContent}>
-        <button type="button" className={styles.title} onClick={() => onOpenTask(task)}>
+        <button type="button" className={styles.title} title={task.title} onClick={() => onOpenTask(task)}>
           {task.title}
         </button>
         <div className={styles.badges}>
           <span className={styles.project} title={task.projectLabel}>{task.projectLabel}</span>
-          <span className={styles.tag} style={{ borderColor: task.tagColor, color: task.tagColor }}>{task.tag}</span>
+          <span className={styles.tag} style={compact ? undefined : { borderColor: task.tagColor, color: task.tagColor }}>{task.tag}</span>
           {task.frozenAt && <span className={styles.recovered}><History size={11} />逾期回收</span>}
         </div>
         <div className={styles.meta}>
@@ -199,7 +202,8 @@ export const BacklogTaskList: React.FC<BacklogTaskListProps> = ({
     );
 
   return (
-    <div className={styles.root}>
+    <div className={compact ? `${styles.root} ${styles.compact}` : styles.root}>
+      <div className={styles.controls}>
       <div className={styles.search}>
         <Search size={14} />
         <input
@@ -241,6 +245,7 @@ export const BacklogTaskList: React.FC<BacklogTaskListProps> = ({
           <option value="recent">最近回收</option>
           <option value="project">按项目</option>
         </select>
+      </div>
       </div>
       {visibleTasks.length > 0 ? cards : (
         <div className={styles.empty}>

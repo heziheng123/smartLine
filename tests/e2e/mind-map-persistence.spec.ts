@@ -1,9 +1,10 @@
+import { openLegacyMap } from './support/openLegacyMap';
 import { expect, test } from '@playwright/test';
 
 const openMindMap = async (page: import('@playwright/test').Page) => {
   await page.goto('/');
   await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible();
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await expect(page.getByTestId('mind-map-workspace')).toBeVisible();
   await expect(page.getByTestId('mind-map-save-status')).toHaveText('已保存');
 };
@@ -20,7 +21,7 @@ test('documents are saved in the dedicated mind map database and restored after 
   expect(databases).toContain('smart-line-mind-map');
 
   await page.reload();
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await expect(page.getByTestId('mind-map-title')).toHaveValue('产品架构图');
 });
 
@@ -69,7 +70,7 @@ test('saving the previous camera cannot cancel an immediate edit in the new docu
   await expect(page.getByTestId('mind-map-save-status')).toHaveText('已保存');
 
   await page.reload();
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await expect(page.getByTestId('mind-map-title')).toHaveValue('切换后立即编辑');
 });
 
@@ -86,7 +87,7 @@ test('a pending edit is recovered from the emergency journal after pagehide', as
   expect(journalWritten).toBe(true);
 
   await page.reload();
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await expect(page.getByTestId('mind-map-title')).toHaveValue('异常关闭恢复图');
 });
 
@@ -178,7 +179,7 @@ test('a future schema is reported and remains untouched in the dedicated databas
       documents: [],
     });
   });
-  await page.getByTitle('地图工作区').click();
+  await openLegacyMap(page);
   await expect(page.getByRole('alert')).toContainText('版本过高');
   const storedVersion = await page.evaluate(async () => {
     const { createDedicatedStorage } = await import('/src/utils/persistence.ts');

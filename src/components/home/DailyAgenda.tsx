@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpenCheck, CalendarClock, CalendarDays, ChevronRight, MapPin, NotebookPen } from 'lucide-react';
 import ScheduleEventDialog from '@/components/dailySchedule/ScheduleEventDialog';
@@ -28,9 +28,11 @@ function relativeDay(date: string, today: string) {
 interface DailyAgendaProps {
   date: string;
   today: string;
+  clock?: string;
   active?: boolean;
   navigation?: DailyNavigationRequest | null;
   eventRail?: HTMLElement | null;
+  onCollapseEvents?: () => void;
   onSelectDate: (date: string, eventId?: string) => void;
   onEditMilestone: (milestone: Milestone) => void;
   onOpenReview: () => void;
@@ -60,16 +62,18 @@ function EventDrawer({ open, title, id, onClose, children }: {
 }
 
 export default function DailyAgenda({
-  date, today, active = true, navigation, eventRail, onSelectDate, onEditMilestone, onOpenReview, reviewOpen,
+  date, today, clock, active = true, navigation, eventRail, onCollapseEvents, onSelectDate, onEditMilestone, onOpenReview, reviewOpen,
 }: DailyAgendaProps) {
-  const { clock, agenda, next, convertible, visibleReviews, settings, dailyReady, ready } = useHomeAgenda(date, today, active);
+  const { agenda, blocks, next, convertible, visibleReviews, settings, dailyReady, ready } = useHomeAgenda(date, today, active, clock);
   const reviewLabel = useHomeReviewLabel(date, today, active, reviewOpen);
   const [panel, setPanel] = useState<'tasks' | 'attention' | 'upcoming' | null>(null);
   const panelId = useId();
   const drawerId = useId();
   const eventTitle = date === today ? '今日事件' : '当日事件';
   const [eventDrawerOpen, setEventDrawerOpen] = useState(false);
-  const [eventDraft, setEventDraft] = useState<{ date: string; block?: TimeBlock } | null>(null);
+  const [eventSelection, setEventSelection] = useState<{ date: string; id: string } | null>(null);
+  const selectEventDetail = useCallback((id: string | null) => setEventSelection(id ? { date, id } : null), [date]);
+  const [eventDraft, setEventDraft] = useState<{ date: string; block?: TimeBlock; times?: Pick<TimeBlock, 'startTime' | 'endTime'> } | null>(null);
   const [progress, setProgress] = useState<{ date: string; taskId: string; blockId: string } | null>(null);
   const [plannerDate, setPlannerDate] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -111,11 +115,27 @@ export default function DailyAgenda({
     if (!eventRail && navigation?.date === date && navigation.eventId) onSelectDate(date);
   }
 
-  const events = <HomeEvents key={date} events={agenda.events} convertible={convertible} milestones={agenda.dayMilestones}
+  const eventHighlight = eventRail && next?.event && dailyReady && <section className={styles.eventHighlight} aria-label={next.ongoing ? '正在进行' : '下一场'}>
+    <button type="button" className={styles.feature} aria-label={previewLabel} title={previewLabel}
+      onClick={() => { if (next.event) onSelectDate(date, next.event.id); }}>
+      <span className={styles.featureIcon}><CalendarClock size={17} /></span>
+      <span className={styles.featureBody}>
+        <span className={styles.featureStatus}>{next.ongoing ? '正在进行' : '下一场'} · {nextTime}</span>
+        <strong>{next.event.name}</strong>
+        <time dateTime={next.event.startTime}>{next.event.startTime}–{next.event.endTime}</time>
+        {next.event.event?.location && <span className={styles.featureLocation}><MapPin size={12} />{next.event.event.location}</span>}
+      </span>
+    </button>
+  </section>;
+  const events = <HomeEvents key={date} events={agenda.events} blocks={blocks} convertible={convertible} milestones={agenda.dayMilestones}
+    highlight={eventHighlight}
+    selectedEventId={eventSelection?.date === date ? eventSelection.id : undefined}
+    onSelectEvent={selectEventDetail}
     title={eventTitle} clock={clock} ready={dailyReady} active={active && (Boolean(eventRail) || drawerVisible)}
     focusId={navigation?.date === date ? navigation.eventId : undefined} requestId={navigation?.id}
-    onAddEvent={() => setEventDraft({ date })} onEditEvent={(block) => setEventDraft({ date, block })}
+    onAddEvent={(times) => setEventDraft({ date, times })} onEditEvent={(block) => setEventDraft({ date, block })}
     onEditMilestone={(milestone) => { closeEventDrawer(); onEditMilestone(milestone); }}
+    onCollapse={eventRail ? onCollapseEvents : undefined}
     onClose={eventRail ? undefined : closeEventDrawer} />;
 
   const toggleTask = async (row: HomeTask) => {
@@ -167,20 +187,8 @@ export default function DailyAgenda({
   }
 
   return <><div className={styles.agenda}>
-    {eventRail && next?.event && dailyReady && <section aria-label={next.ongoing ? '正在进行' : '下一场'}>
-      <button type="button" className={styles.feature} onClick={() => {
-        if (next.event) onSelectDate(date, next.event.id);
-      }}>
-          <span className={styles.featureIcon}><CalendarClock size={23} /></span>
-          <span className={styles.featureBody}>
-            <span className={styles.featureStatus}>{next.ongoing ? '正在进行' : '下一场'} · {nextTime}</span>
-            <strong>{next.event.name}</strong>
-            {next.event.event?.location && <span className={styles.featureLocation}><MapPin size={14} />{next.event.event.location}</span>}
-          </span>
-          <time dateTime={next.event.startTime}>{next.event.startTime}–{next.event.endTime}</time>
-      </button>
-    </section>}
-    <div className={styles.shortcuts}>
+    <div className={styles.agendaBar}>
+    <div className={styles.shortcuts} role="group" aria-label="计划概览">
       {!eventRail && <button type="button" className={styles.eventPreview}
         aria-label={previewLabel} title={previewLabel}
         aria-haspopup="dialog" aria-controls={drawerId} aria-expanded={drawerVisible}
@@ -201,10 +209,13 @@ export default function DailyAgenda({
         onClick={() => togglePanel('attention')}>需要处理 <b>{ready ? agenda.attention.length : '…'}</b></button>
       <button type="button" disabled={!ready} aria-expanded={panel === 'upcoming'} aria-controls={panel === 'upcoming' ? panelId : undefined}
         onClick={() => togglePanel('upcoming')}>未来 7 天</button>
+    </div>
+    <div className={`${styles.shortcuts} ${styles.agendaActions}`} role="group" aria-label="计划操作">
       <button type="button" disabled={!ready} onClick={() => setPlannerDate(today)}><BookOpenCheck size={15} />
         {date === today ? '复习计划' : '今日复习计划'}{ready && agenda.remainingReviews > 0 && <b title={`约 ${agenda.reviewMinutes} 分钟`}>{agenda.remainingReviews} 轮</b>}
       </button>
       <button type="button" onClick={onOpenReview}><NotebookPen size={15} />{reviewLabel}</button>
+    </div>
     </div>
     {error && <div className={styles.error} role="alert"><span>{error}</span><button type="button" className={styles.textButton} onClick={() => setError('')}>关闭</button></div>}
     {ready && panel === 'tasks' && <section id={panelId} className={styles.summaryPanel} aria-label="任务总览">
@@ -252,7 +263,7 @@ export default function DailyAgenda({
   </div>
     {eventRail ? createPortal(events, eventRail) : <EventDrawer id={drawerId} title={eventTitle}
       open={drawerVisible} onClose={closeEventDrawer}>{events}</EventDrawer>}
-    {eventDraft && <ScheduleEventDialog date={eventDraft.date} block={eventDraft.block} onClose={() => setEventDraft(null)} />}
+    {eventDraft && <ScheduleEventDialog date={eventDraft.date} block={eventDraft.block} initialTimes={eventDraft.times} onClose={() => setEventDraft(null)} />}
     {progress && progressTask?.kind === 'project' && <Suspense fallback={<p role="status">正在打开进度记录…</p>}>
       <QuantityProgressDialog taskId={progress.taskId} block={progressTask.block} date={progress.date} onClose={() => setProgress(null)} />
     </Suspense>}

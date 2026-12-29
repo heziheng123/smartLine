@@ -4100,15 +4100,27 @@
 }
 
 .eb-topic-row-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
   font-size: 14px;
   font-weight: 600;
   color: #1F2937;
+}
+.eb-topic-row-name-text {
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .eb-topic-row-tag {
+  flex: 0 0 auto;
+  max-inline-size: min(40%, 120px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 4px;

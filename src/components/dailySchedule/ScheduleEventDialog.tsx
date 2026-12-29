@@ -4,16 +4,17 @@ import { requestConfirmation } from '@/services/confirmation';
 import { removeScheduleEvent, saveScheduleEvent, type ScheduleEventDraft } from '@/services/scheduleEventCommands';
 import type { TimeBlock } from './types';
 
-export default function ScheduleEventDialog({ date, block, onClose }: {
+export default function ScheduleEventDialog({ date, block, initialTimes, onClose }: {
   date: string;
   block?: TimeBlock;
+  initialTimes?: Pick<TimeBlock, 'startTime' | 'endTime'>;
   onClose: () => void;
 }) {
   const [eventDate, setEventDate] = useState(date);
   const [draft, setDraft] = useState<ScheduleEventDraft>({
     name: block?.name ?? '',
-    startTime: block?.startTime ?? '09:00',
-    endTime: block?.endTime ?? '10:00',
+    startTime: block?.startTime ?? initialTimes?.startTime ?? '09:00',
+    endTime: block?.endTime ?? initialTimes?.endTime ?? '10:00',
     location: block?.event?.location ?? '',
     notes: block?.detail ?? '',
   });

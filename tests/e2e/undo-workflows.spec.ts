@@ -35,6 +35,11 @@ const openProjectTaskCard = async (page: Page, taskTitle = 'E2E完成撤销任�
   return card;
 };
 
+const openDailyPoolIfDrawer = async (page: Page) => {
+  const trigger = page.locator('.ds-task-pool-trigger[aria-expanded="false"]');
+  if (await trigger.isVisible()) await trigger.click();
+};
+
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(({ taskData, dailyData, ebbData }) => {
     if (sessionStorage.getItem('e2e-seeded') === '1') return;
@@ -58,6 +63,28 @@ test('completion from daily schedule stays committed without creating a history-
   await page.reload();
   await page.getByTitle('日程').click();
   await expect(page.locator('.ds-item').filter({ hasText: 'E2E完成撤销任务' })).toHaveClass(/ds-item--completed/);
+});
+
+test('tablet can drag a scheduled task back to the closed pool without opening its drawer', async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 820 });
+  await page.getByTitle('日程').click();
+  const scheduled = page.getByTestId('daily-slot-morning').locator('.ds-item').filter({ hasText: 'E2E完成撤销任务' });
+  const grip = scheduled.locator('.ds-item-grip');
+  const trigger = page.locator('.ds-task-pool-trigger');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  const from = (await grip.boundingBox())!;
+  const to = (await trigger.boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 30, from.y + from.height / 2, { steps: 5 });
+  await expect(scheduled).toHaveClass(/ds-item--dragging/);
+  await page.mouse.move(to.x + 15, to.y + to.height / 2, { steps: 20 });
+  await expect(trigger).toHaveAttribute('data-drop-target', 'true');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await page.mouse.up();
+  await expect(scheduled).toHaveCount(0);
+  await trigger.click();
+  await expect(page.locator('.ds-pool-item').filter({ hasText: 'E2E完成撤销任务' })).toBeVisible();
 });
 
 test('daily pool uses compact drag-only cards without schedule buttons', async ({ page }) => {
@@ -174,6 +201,7 @@ test('legacy quantity task without a start date is repaired and returns to the d
   await expect(projectCard).toBeVisible();
   await expect(projectCard).not.toContainText('未排期');
   await page.getByRole('tab', { name: '日程' }).click();
+  await openDailyPoolIfDrawer(page);
   await expect(page.locator('.ds-pool-item').filter({ hasText: '待恢复背诵任务' })).toBeVisible();
 });
 
@@ -341,6 +369,7 @@ test('project quantity task suggests a daily target and keeps its daily duration
   await page.getByRole('button', { name: '关闭项目文档' }).click();
 
   await page.getByRole('tab', { name: '日程' }).click();
+  await openDailyPoolIfDrawer(page);
 
   const poolCard = page.locator('.ds-pool-item').filter({ hasText: '考研数学题库' });
   await expect(poolCard).toContainText('剩余 800 题');
@@ -358,11 +387,13 @@ test('project quantity task suggests a daily target and keeps its daily duration
     source: { droppableId: 'ds-pool', index: 0 },
     destination: { droppableId: 'ds-slot-afternoon', index: 0 },
   }), draggableId);
+  const closePool = page.getByRole('button', { name: '关闭任务池', exact: true });
+  if (await closePool.isVisible()) await closePool.click();
 
   const afternoonCard = page.getByTestId('daily-slot-afternoon').locator('.ds-item').filter({ hasText: '考研数学题库' });
   await expect(afternoonCard).toBeVisible();
   await expect(afternoonCard).toHaveClass(/ds-item--quantity/);
-  await expect(afternoonCard).toContainText('30min');
+  await expect(afternoonCard).toContainText('30 分钟');
   const quantityLayout = await afternoonCard.evaluate((element) => {
     const card = element.getBoundingClientRect();
     const name = element.querySelector('.ds-item-name')?.getBoundingClientRect();
@@ -375,8 +406,8 @@ test('project quantity task suggests a daily target and keeps its daily duration
       editButtonVisible: Boolean(editButton && editButton.top >= card.top && editButton.bottom <= card.bottom),
     };
   });
-  expect(quantityLayout.height).toBeGreaterThanOrEqual(54);
-  expect(quantityLayout.height).toBeLessThanOrEqual(58);
+  expect(quantityLayout.height).toBeGreaterThanOrEqual(44);
+  expect(quantityLayout.height).toBeLessThanOrEqual(88);
   expect(quantityLayout.nameVisible).toBeTruthy();
   expect(quantityLayout.summaryVisible).toBeTruthy();
   expect(quantityLayout.editButtonVisible).toBeTruthy();

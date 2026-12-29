@@ -134,7 +134,7 @@
 }
 
 .paletteContainerDocked .panel {
-  width: clamp(280px, 24vw, 340px);
+  width: clamp(280px, 29cqi, 340px);
   height: 100%;
   max-height: none;
   margin-bottom: 0;
@@ -228,47 +228,40 @@
 }
 
 @media (max-width: 900px) {
-  .paletteContainer {
+  .paletteContainer:not(.paletteContainerDocked) {
     right: 12px;
     bottom: calc(84px + env(safe-area-inset-bottom));
     left: 12px;
     align-items: stretch;
   }
 
-  .panel {
+  .paletteContainer:not(.paletteContainerDocked) .panel {
     width: 100% !important;
     height: min(72dvh, 620px, calc(100dvh - 176px)) !important;
     max-height: calc(100dvh - 176px) !important;
     transform-origin: bottom center;
   }
 
-  .capsule {
+  .paletteContainer:not(.paletteContainerDocked) .capsule {
     align-self: flex-end;
   }
+}
 
-  .paletteContainerDocked {
-    position: fixed;
-    right: 12px;
-    bottom: calc(84px + env(safe-area-inset-bottom));
-    left: 12px;
+@container week-stage (max-width: 880px) {
+  .paletteContainerDocked,
+  .paletteContainerDocked:not(.paletteContainerExpanded) {
+    position: absolute;
+    inset: auto 12px var(--week-backlog-bottom) 12px;
     z-index: 1000;
     height: auto;
     border-left: 0;
     background: transparent;
   }
 
-  .paletteContainerDocked:not(.paletteContainerExpanded) {
-    position: fixed;
-    right: 12px;
-    bottom: calc(84px + env(safe-area-inset-bottom));
-    left: 12px;
-  }
-
   .paletteContainerDocked .panel {
-    width: 100%;
-    height: min(72dvh, 620px, calc(100dvh - 176px));
-    max-height: calc(100dvh - 176px);
-    margin-bottom: 12px;
+    width: min(100%, 380px);
+    height: min(68dvh, 620px, calc(100dvh - var(--week-backlog-bottom) - 24px));
+    margin: 0;
     border: 1px solid rgba(255, 255, 255, 0.6);
     border-radius: 16px;
     box-shadow:
@@ -283,9 +276,7 @@
 }
 
 @media (max-width: 640px) {
-  .paletteContainer,
-  .paletteContainerDocked,
-  .paletteContainerDocked:not(.paletteContainerExpanded) {
+  .paletteContainer:not(.paletteContainerDocked) {
     bottom: calc(78px + env(safe-area-inset-bottom));
   }
 }

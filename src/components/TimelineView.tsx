@@ -510,7 +510,7 @@ const TimelineView: React.FC<TimelineViewProps> = ({
           <button type="button" onClick={() => onYearChange(displayYear + 1)} title="下一年"><ChevronRight size={16} /></button>
         </div>
 
-        <button type="button" className="tl-workspace-primary-btn" onClick={onAddTask}>
+        <button type="button" className="tl-workspace-primary-btn" aria-label="新建项目" onClick={onAddTask}>
           <Plus size={17} />
           <span>新建项目</span>
         </button>

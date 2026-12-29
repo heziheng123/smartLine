@@ -3802,7 +3802,7 @@ export default function MindMapCanvas({
   useEffect(() => {
     if (documentSearchTarget && selectedNode?.id !== documentSearchTarget.nodeId) setDocumentSearchTarget(null);
   }, [documentSearchTarget, selectedNode?.id]);
-  const documentWidthMax = Math.min(680, Math.max(400, (surfaceRef.current?.clientWidth ?? window.innerWidth) - 320));
+  const documentWidthMax = Math.min(680, Math.max(400, window.innerWidth - 320));
   const displayedDocumentWidth = Math.min(documentWidth, documentWidthMax);
   useEffect(() => {
     if (!selectedNode || documentTab !== 'document' || documentExpanded || size.width <= 0) return;
@@ -3938,6 +3938,7 @@ export default function MindMapCanvas({
     return [{ node, html: cached.html }];
   });
   const inspectorOpen = Boolean(selectedNode || selectedEdge || selectedSection || selectedProjectReference || selectedTimeline || selectedNodeIds.length > 1) && !editing;
+  const inspectorVisible = inspectorOpen && !connectionMode;
   const outlineChildIds = new Set(Object.values(document.edges).filter((edge) => edge.relationship === 'tree').map((edge) => edge.targetId));
   const outlineRoots = document.zOrder.filter((id) => document.nodes[id] && !outlineChildIds.has(id));
   for (const id of Object.keys(document.nodes)) if (!outlineChildIds.has(id) && !outlineRoots.includes(id)) outlineRoots.push(id);
@@ -3989,8 +3990,7 @@ export default function MindMapCanvas({
   return (
     <div
       ref={surfaceRef}
-      className={`${styles.surface} ${inspectorOpen ? styles.surfaceWithInspector : ''} ${inspectorOpen && selectedNode && documentTab === 'document' && !documentExpanded ? styles.surfaceWithDocument : ''}`}
-      style={{ '--document-width': `${documentWidth}px` } as CSSProperties}
+      className={`${styles.surface} ${inspectorVisible ? styles.surfaceWithInspector : ''} ${inspectorVisible && selectedNode && documentTab === 'document' && !documentExpanded ? styles.surfaceWithDocument : ''}`}
       data-renderer={webglActive ? 'webgl' : 'canvas2d'}
       tabIndex={0}
       aria-label="思维导图画布"
@@ -5098,7 +5098,7 @@ export default function MindMapCanvas({
           <span>空白处拖动平移，Shift 拖动框选，滚轮缩放</span>
         </div>
       )}
-      {inspectorOpen && selectedNode && documentTab === 'document' && <aside ref={documentPanelRef} className={`${styles.inspector} ${styles.documentInspector} ${documentExpanded ? styles.documentInspectorExpanded : ''}`} style={{ '--document-width': `${documentWidth}px` } as CSSProperties} aria-label="节点文档面板" data-document-focus={documentExpanded || undefined}>
+      {inspectorOpen && selectedNode && documentTab === 'document' && <aside ref={documentPanelRef} className={`${styles.inspector} ${styles.documentInspector} ${documentExpanded ? styles.documentInspectorExpanded : ''}`} style={{ '--document-width': `${documentWidth}px` } as CSSProperties} aria-label="节点文档面板" hidden={!inspectorVisible} data-document-focus={inspectorVisible && documentExpanded || undefined}>
         {!documentExpanded && <div className={styles.documentResizeHandle} role="separator" aria-label="调整文档侧栏宽度" aria-orientation="vertical" aria-valuemin={400} aria-valuemax={documentWidthMax} aria-valuenow={displayedDocumentWidth} tabIndex={0}
           onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); documentResize.current = { x: event.clientX, width: displayedDocumentWidth, next: displayedDocumentWidth }; event.currentTarget.setPointerCapture(event.pointerId); }}
           onPointerMove={(event) => { if (!documentResize.current) return; const next = Math.max(400, Math.min(documentWidthMax, documentResize.current.width + documentResize.current.x - event.clientX)); documentResize.current.next = next; documentPanelRef.current?.style.setProperty('--document-width', `${next}px`); surfaceRef.current?.parentElement?.style.setProperty('--document-width', `${next}px`); }}
@@ -5136,7 +5136,7 @@ export default function MindMapCanvas({
           onExpandedChange={setDocumentExpanded}
         />
       </aside>}
-      {inspectorOpen && (!selectedNode || documentTab === 'properties') && (
+      {inspectorVisible && (!selectedNode || documentTab === 'properties') && (
         <aside
           className={`${styles.inspector} ${selectedTimeline ? styles.timelineInspector : ''}`}
           aria-label={selectedTimeline ? '时间线属性' : selectedProjectReference ? '项目引用属性' : selectedNode ? '节点属性' : selectedEdge ? '连线属性' : selectedSection ? '区域属性' : '多选编辑'}

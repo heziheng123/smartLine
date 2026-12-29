@@ -70,7 +70,7 @@ const SYNC_LABEL = {
   error: '云同步异常',
 } as const;
 
-const MindMapWorkspace = () => {
+const MindMapWorkspace = ({ onReturnToWhiteboard }: { onReturnToWhiteboard?: () => void }) => {
   const auth = useAuth();
   const {
     isHydrated,
@@ -518,6 +518,9 @@ const MindMapWorkspace = () => {
     >
       <header className={styles.header}>
         <h1 className={styles.srOnly}>地图工作区</h1>
+        {onReturnToWhiteboard && (
+          <button type="button" onClick={onReturnToWhiteboard}>返回白板</button>
+        )}
         <div className={styles.documentControls}>
           {isHydrated && document ? (
             <div className={styles.documentRow}>

@@ -862,6 +862,12 @@ const WeekMatrixView: React.FC<WeekMatrixViewProps> = ({ tasks, groups, mileston
                       const quantityDailyStatus = quantityTask && header.date
                         ? getQuantityDailyStatus(header, header.date)
                         : null;
+                      const totalQuantity = quantityDailyStatus
+                        ? `${getQuantityCompleted(header)}/${getQuantityTotal(header)} ${getQuantityUnit(header)}`
+                        : '';
+                      const todayQuantity = quantityDailyStatus
+                        ? `当日 ${quantityDailyStatus.actual}/${quantityDailyStatus.target ?? '未设目标'}`
+                        : '';
 
                       return (
                         <motion.div
@@ -915,9 +921,8 @@ const WeekMatrixView: React.FC<WeekMatrixViewProps> = ({ tasks, groups, mileston
                             </button>
                             <span
                               className={`wmv-block-title ${header.isCompleted ? 'wmv-block-title--done' : ''}`}
-                              style={{ display: 'flex', alignItems: 'center', gap: '4px' }}
                             >
-                              {header.title}
+                              <span className="wmv-block-title-text" title={header.title}>{header.title}</span>
                               {!hasGraphNode ? (
                                   <span title="未绑定知识节点" className="inline-flex items-center flex-shrink-0 opacity-40">
                                     <CircleDashed size={12} />
@@ -927,7 +932,12 @@ const WeekMatrixView: React.FC<WeekMatrixViewProps> = ({ tasks, groups, mileston
                           </div>
 
                           <div className="wmv-block-meta">
-                            <span>{quantityTask && quantityDailyStatus ? <><Hash size={12} />{getQuantityCompleted(header)}/{getQuantityTotal(header)} {getQuantityUnit(header)} · {getQuantityProgressPercent(header)}% · 当日 {quantityDailyStatus.actual}/{quantityDailyStatus.target} · <Clock3 size={12} />每日 {getTaskEstimatedMinutes(header)}m</> : <><Clock3 size={12} />{getTaskEstimatedMinutes(header)}m</>}</span>
+                            {quantityDailyStatus ? <div className="wmv-quantity-meta">
+                              <span className="wmv-quantity-value" title={totalQuantity}>{totalQuantity}</span>
+                              <span>{getQuantityProgressPercent(header)}%</span>
+                              <span className="wmv-quantity-value" title={todayQuantity}>{todayQuantity}</span>
+                              <span className="wmv-quantity-time"><Clock3 size={12} />每日 {getTaskEstimatedMinutes(header)}m</span>
+                            </div> : <span><Clock3 size={12} />{getTaskEstimatedMinutes(header)}m</span>}
                           </div>
                           <div className="wmv-block-context">
                             {groupMode === 'project' ? (

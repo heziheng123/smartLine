@@ -193,7 +193,7 @@ export function Dialog(props: DialogProps) {
   if (typeof document === 'undefined') {
     return (
       <div className={overlayClass}>
-        <div className="tl-dialog" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="tl-dialog tl-dialog--bounded" role="dialog" aria-modal="true" aria-label={title}>
           {renderInner({ title, children, errors, sideAction, submitLabel, cancelLabel, canSubmit, handleCancelClick, handleSubmitClick, handleSideActionClick, dialogRef })}
         </div>
       </div>
@@ -208,7 +208,7 @@ export function Dialog(props: DialogProps) {
     >
       <div
         ref={dialogRef}
-        className="tl-dialog"
+        className="tl-dialog tl-dialog--bounded"
         role="dialog"
         aria-modal="true"
         aria-label={title}

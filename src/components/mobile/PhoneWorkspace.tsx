@@ -48,6 +48,7 @@ import { collectBacklogTasks, isBacklogTaskHeader } from '@/domain/taskBacklog';
 import { getSmartTaskBlocks, getValidGraphNodeIds, isQuantityTask } from '@/utils/blocks';
 import { addDays, todayStr } from '@/utils/dateSafe';
 import { openProjectTaskCreate } from '@/components/smartBlock/projectTaskCreate';
+import { usePlanningClock } from '@/components/home/useHomeAgenda';
 import '@/styles/phone.css';
 import '@/styles/daily-review.css';
 import { MOTION_DURATION, MOTION_EASE_ENTER } from '@/motion/system';
@@ -86,7 +87,7 @@ const VIEW_LABEL: Record<AppModule, string> = {
   'week-matrix': '本周',
   ebb: '复习',
   'knowledge-graph': '知识',
-  'mind-map': '思维导图',
+  'mind-map': '白板',
 };
 
 const SLOT_LABEL: Record<TimeSlot, string> = {
@@ -227,6 +228,7 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({
   dailyDate: selectedDate, today, onSelectDailyDate, onEditMilestone,
 }) => {
   const [quickTitle, setQuickTitle] = useState('');
+  const clock = usePlanningClock(selectedDate === today);
   const [review, setReview] = useState<{ date: string; mode: 'today' | 'archive' } | null>(null);
   useEffect(() => {
     if (dailyNavigation?.panel === 'review') setReview({ date: dailyNavigation.date, mode: 'today' });
@@ -302,25 +304,27 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({
   };
 
   return (
-    <section className="phone-page" aria-label="每日安排手机视图">
+    <section className="phone-page phone-page--daily" aria-label="每日安排手机视图">
       <PhoneHeader
         eyebrow={selectedDate === today ? '今天' : '日程'}
         title={`${dayjs(selectedDate).format('M月D日')} · ${WEEKDAY_LABELS[dayjs(selectedDate).day()]}`}
         subtitle={`已排 ${completed}/${entries.length} 完成 · ${formatMinutes(plannedMinutes)}`}
       />
-      <div className="phone-date-control">
-        <button type="button" onClick={() => onSelectDailyDate(addDays(selectedDate, -1))} aria-label="前一天"><ChevronLeft size={18} /></button>
-        <input type="date" value={selectedDate} onChange={(event) => onSelectDailyDate(event.target.value)} aria-label="选择日期" />
-        <button type="button" onClick={() => onSelectDailyDate(addDays(selectedDate, 1))} aria-label="后一天"><ChevronRight size={18} /></button>
-        {selectedDate !== today && <button type="button" className="phone-text-button" onClick={() => onSelectDailyDate(today)}>回到今天</button>}
-      </div>
-      <div className="phone-review-actions">
-        <button type="button" onClick={onOpenFullView}><ExternalLink size={15} />拖拽排程</button>
-        <button type="button" onClick={() => setReview({ date: selectedDate, mode: 'archive' })}>所有记录</button>
-        {dailyWeekReturnContext && <button type="button" onClick={() => returnToWeek(dailyWeekReturnContext)}>返回本周</button>}
+      <div className="phone-daily-controls">
+        <div className="phone-date-control">
+          <button type="button" onClick={() => onSelectDailyDate(addDays(selectedDate, -1))} aria-label="前一天"><ChevronLeft size={18} /></button>
+          <input type="date" value={selectedDate} onChange={(event) => onSelectDailyDate(event.target.value)} aria-label="选择日期" />
+          <button type="button" onClick={() => onSelectDailyDate(addDays(selectedDate, 1))} aria-label="后一天"><ChevronRight size={18} /></button>
+          {selectedDate !== today && <button type="button" className="phone-text-button" onClick={() => onSelectDailyDate(today)}>回到今天</button>}
+        </div>
+        <div className="phone-review-actions">
+          <button type="button" onClick={onOpenFullView}><ExternalLink size={15} />拖拽排程</button>
+          <button type="button" onClick={() => setReview({ date: selectedDate, mode: 'archive' })}>所有记录</button>
+          {dailyWeekReturnContext && <button type="button" onClick={() => returnToWeek(dailyWeekReturnContext)}>返回本周</button>}
+        </div>
       </div>
       <React.Suspense fallback={<p className="phone-list-empty" role="status">正在加载日程摘要…</p>}>
-        <DailyAgenda date={selectedDate} today={today} navigation={dailyNavigation} onSelectDate={onSelectDailyDate}
+        <DailyAgenda date={selectedDate} today={today} clock={selectedDate === today ? clock : undefined} navigation={dailyNavigation} onSelectDate={onSelectDailyDate}
           onEditMilestone={onEditMilestone} onOpenReview={() => setReview({ date: selectedDate, mode: 'today' })} reviewOpen={review !== null} />
       </React.Suspense>
       <div className="phone-summary-grid">

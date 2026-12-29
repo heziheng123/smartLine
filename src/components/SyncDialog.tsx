@@ -337,7 +337,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
       try {
         const v = validateWorkspaceBackup(JSON.parse(String(r.result)));
         if (!v.backup || v.errors.length > 0) { setMessage(v.errors.join('\n') || '备份文件无效。'); return; }
-        if (!window.confirm(`恢复备份会先自动保存当前内容。继续吗？\n任务 ${v.summary?.tasks} · 复盘 ${v.summary?.dailyReviews ?? 0} 天 · 知识 ${v.summary?.graphNodes}`)) return;
+        if (!window.confirm(`恢复备份会先自动保存当前内容。继续吗？\n任务 ${v.summary?.tasks} · 复盘 ${v.summary?.dailyReviews ?? 0} 天 · 知识 ${v.summary?.graphNodes} · 白板 ${v.summary?.whiteboardDocuments ?? 0}`)) return;
         await restoreWorkspaceBackup(v.backup);
         setMessage('已恢复。恢复前的内容已自动存为本地快照。');
       } catch (err) { setMessage(err instanceof Error ? err.message : '恢复失败。'); }

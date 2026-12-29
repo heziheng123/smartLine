@@ -9,6 +9,9 @@ import {
   onRequestPut as saveWorkspaceHistory,
 } from '../../functions/api/workspace-history/[date].ts';
 import type { StorageEnv, SmartLineR2Bucket } from '../../functions/_lib/r2.ts';
+import { onRequestGet as getWhiteboard, onRequestPut as putWhiteboard } from '../../functions/api/whiteboards/[id].ts';
+import { writeWhiteboardObject, readWhiteboardObject } from '../../functions/_lib/whiteboards.ts';
+import { createWhiteboardD1 } from '../fixtures/whiteboard-d1.ts';
 
 const sessionEnv = {
   SMARTLINE_SESSION_SECRET: 'test-session-secret-that-is-longer-than-32-characters',
@@ -18,6 +21,55 @@ async function cookie(): Promise<string> {
   const value = await createSessionCookie('12345', 'owner', sessionEnv);
   return value.match(new RegExp(`${SESSION_COOKIE}=([^;]+)`))?.[1] ?? '';
 }
+
+test('whiteboard writes require the active account, same origin, and a compare-and-set revision', async () => {
+  const { db, sqlite } = createWhiteboardD1();
+  const env = { ...sessionEnv, REVIEW_DB: db };
+  const id = 'test-board';
+  const url = `https://smartline.example/api/whiteboards/${id}`;
+  const session = `${SESSION_COOKIE}=${await cookie()}`;
+  const write = (extra: HeadersInit) => putWhiteboard({ env, params: { id }, request: new Request(url, {
+    method: 'PUT', headers: { Cookie: session, Origin: 'https://smartline.example', 'X-SmartLine-Account': 'gh_12345', ...extra },
+    body: JSON.stringify({ id, title: 'test', updatedAt: 1, elements: [], settings: {}, files: {} }),
+  }) });
+  const created = await write({ 'If-None-Match': '*' });
+  assert.equal(created.status, 200);
+  const etag = created.headers.get('ETag');
+  assert.ok(etag);
+  assert.equal((await write({ 'If-Match': etag })).status, 200);
+  assert.equal((await write({ 'If-Match': '"stale"' })).status, 409);
+  assert.equal((await write({})).status, 400);
+  assert.equal((await write({ 'If-None-Match': '*', Origin: 'https://other.example' })).status, 403);
+  assert.equal((await write({ 'If-None-Match': '*', 'X-SmartLine-Account': 'gh_999' })).status, 403);
+  assert.equal((await getWhiteboard({ env, params: { id }, request: new Request(url) })).status, 401);
+  const otherCookie = (await createSessionCookie('999', 'other', sessionEnv)).split(';')[0];
+  const crossAccount = await getWhiteboard({ env, params: { id }, request: new Request(url, {
+    headers: { Cookie: otherCookie, 'X-SmartLine-Account': 'gh_999' },
+  }) });
+  assert.equal(crossAccount.status, 404);
+  assert.equal(sqlite.prepare('SELECT count(*) AS count FROM whiteboard_chunks').get()?.count, 1);
+  sqlite.close();
+});
+
+test('D1 reconstructs large whiteboard images and stale writes leave the current chunks intact', async () => {
+  const { db, sqlite } = createWhiteboardD1();
+  try {
+    const access = { db, owner: '12345' };
+    const id = 'large-image';
+    const body = JSON.stringify({ dataURL: `data:image/png;base64,${'QUJD'.repeat(600_000)}`, title: '绘图🖼️' });
+    const etag = await writeWhiteboardObject(access, 'image', id, body, null);
+    assert.ok(etag);
+    assert.equal((await readWhiteboardObject(access, 'image', id))?.body, body);
+    assert.deepEqual(await readWhiteboardObject(access, 'image', id, etag), { body: null, etag });
+    const chunkCount = sqlite.prepare('SELECT count(*) AS count FROM whiteboard_chunks').get()?.count as number;
+    assert.ok(chunkCount > 1);
+    assert.equal(await writeWhiteboardObject(access, 'image', id, '{}', '"stale"'), null);
+    assert.equal((await readWhiteboardObject(access, 'image', id))?.body, body);
+    assert.equal(sqlite.prepare('SELECT count(*) AS count FROM whiteboard_chunks').get()?.count, chunkCount);
+  } finally {
+    sqlite.close();
+  }
+});
 
 test('R2 archives are authenticated and scoped to the signed-in user', async () => {
   const writes: Array<{ key: string; metadata?: Record<string, string> }> = [];

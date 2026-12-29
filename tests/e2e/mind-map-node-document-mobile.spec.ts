@@ -1,9 +1,10 @@
+import { openLegacyMap } from './support/openLegacyMap';
 import { expect, test } from '@playwright/test';
 
 test('mobile WebKit touch editing keeps the caret, selection and formatting', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible({ timeout: 30_000 });
-  await page.getByTitle('地图工作区').tap();
+  await openLegacyMap(page);
   const canvas = page.getByTestId('mind-map-canvas');
   await expect(canvas).toBeVisible();
   await canvas.dblclick({ position: { x: 160, y: 230 } });

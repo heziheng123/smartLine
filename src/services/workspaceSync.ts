@@ -1598,7 +1598,7 @@ function recordWorkspaceVerification(roomId: string, repairedFields: string[]): 
     : '云端五个数据域校验一致。');
   if (liveblocksAuthMode === 'authenticated') {
     // Optional R2 history must never hold up or downgrade real-time sync.
-    void createWorkspaceBackupWithMindMap().then(saveWorkspaceDailyHistoryOnce).catch(() => undefined);
+    void createWorkspaceBackupWithMindMap({ includeWhiteboards: false }).then(saveWorkspaceDailyHistoryOnce).catch(() => undefined);
   }
 }
 
