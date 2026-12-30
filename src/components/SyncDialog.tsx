@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Check, Cloud, Download, RefreshCw, Upload } from 'lucide-react';
 import { useTimelineStore } from '@/store';
 import { useEbbStore } from '@/ebb/store';
@@ -7,12 +7,16 @@ import { useGraphStore } from '@/graph/store';
 import { useLifeMapStore } from '@/lifeMap/store';
 import { useAuth } from '@/auth/AuthContext';
 import { liveblocksAuthMode } from '@/auth/config';
-import { MIND_MAP_ENABLED } from '@/mindMap/config';
+import { MIND_MAP_ENABLED, MIND_MAP_SYNC_ENABLED } from '@/mindMap/config';
 import { readMindMapSyncRuntimeState, MIND_MAP_SYNC_RUNTIME_EVENT } from '@/mindMap/syncRuntime';
+import { subscribeToWhiteboardSync, whiteboardHasConflictCopy, whiteboardSyncState } from '@/whiteboard/sync';
+import { loadDailyReviews, loadReviewSyncStates, REVIEW_SYNC_CHANGED } from '@/review/repository';
+import { moduleSyncStatus, summarizeReviewSync, workspaceSyncModuleFields, type ModuleSyncStatus } from '@/services/moduleSyncStatus';
+import { backupCoverageLabels, backupLocalOnly, previewWorkspaceRestore } from '@/services/workspaceRestorePreview';
 import {
-  downloadWorkspaceBackup, listLocalSnapshots,
-  restoreLocalSnapshot, restoreWorkspaceBackup, validateWorkspaceBackup,
-  type WorkspaceSnapshot,
+  createWorkspaceBackupWithMindMap, downloadWorkspaceBackup, listLocalSnapshots, materializeWorkspaceSnapshot,
+  restoreWorkspaceBackup, validateWorkspaceBackup,
+  type WorkspaceBackup, type WorkspaceSnapshot,
 } from '@/services/workspaceBackup';
 import {
   readWorkspaceSyncSettings, reconnectConfiguredWorkspace, disconnectWorkspace,
@@ -26,7 +30,7 @@ import { isCurrentTabSyncLeader, readWorkspaceTabLeadershipEpoch } from '@/servi
 import { createCurrentWorkspaceAuditReport, downloadCurrentWorkspaceAuditReport } from '@/services/workspaceAudit';
 import type { WorkspaceAuditReport } from '@/services/workspaceAuditCore';
 import { discardWorkspaceConflict, listWorkspaceConflicts, readPendingWorkspaceSync, restoreWorkspaceConflictFields, type WorkspaceConflictRecord } from '@/services/workspaceOfflineQueue';
-import { WORKSPACE_QUEUE_EVENT } from '@/services/workspaceSyncQueueCore';
+import { WORKSPACE_QUEUE_EVENT, type WorkspaceStorageField } from '@/services/workspaceSyncQueueCore';
 import { useShallow } from 'zustand/react/shallow';
 
 interface SyncDialogProps { onClose: () => void }
@@ -49,6 +53,14 @@ function describeExport(): string {
 
 const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const auth = useAuth();
+  const owner = auth.enabled && auth.status === 'authenticated' ? auth.userId : undefined;
+  const whiteboardStatus = useSyncExternalStore(subscribeToWhiteboardSync, (): ModuleSyncStatus => {
+    if (!owner) return 'local';
+    const state = whiteboardSyncState(owner);
+    if (state === 'error') return 'error';
+    if (whiteboardHasConflictCopy(owner)) return 'conflict';
+    return state === 'synced' ? 'confirmed' : 'pending';
+  });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
@@ -60,7 +72,9 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const lifeMap = useLifeMapStore(useShallow((s) => ({ enabled: s.syncEnabled, status: s.syncStatus })));
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  const [pendingCount, setPendingCount] = useState(0);
+  const [pendingFields, setPendingFields] = useState<WorkspaceStorageField[] | null>(null);
+  const [reviewStatus, setReviewStatus] = useState<ModuleSyncStatus>('unknown');
+  const [restoring, setRestoring] = useState(false);
   const [conflicts, setConflicts] = useState<WorkspaceConflictRecord[]>([]);
   const [showIssues, setShowIssues] = useState(false);
   const [recoveryId, setRecoveryId] = useState<string | null>(null);
@@ -80,10 +94,32 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const [mindMap, setMindMap] = useState(readMindMapSyncRuntimeState);
 
   useEffect(() => {
+    if (!owner) return;
+    let current = true;
+    let refreshId = 0;
+    const refresh = () => {
+      const id = ++refreshId;
+      void Promise.all([loadDailyReviews(), loadReviewSyncStates()]).then(([reviews, states]) => {
+        if (current && id === refreshId) setReviewStatus(summarizeReviewSync(
+          reviews.map((review) => states[review.id]?.ownerId === owner ? states[review.id].status : 'local_only'),
+        ));
+      }).catch(() => { if (current && id === refreshId) setReviewStatus('error'); });
+    };
+    refresh();
+    window.addEventListener(REVIEW_SYNC_CHANGED, refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      current = false;
+      window.removeEventListener(REVIEW_SYNC_CHANGED, refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [owner]);
+
+  useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const focusable = () => [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+    const focusable = () => [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), summary, a[href], [tabindex]:not([tabindex="-1"])')]
       .filter((element) => element.getClientRects().length > 0);
     (focusable()[0] ?? dialog).focus();
     const onKeyDown = (event: KeyboardEvent) => {
@@ -128,7 +164,9 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
     refreshAudit();
     listLocalSnapshots().then(setSnapshots).catch(() => setSnapshots([]));
     const refresh = () => {
-      readPendingWorkspaceSync().then((p) => setPendingCount(Object.keys(p?.fields ?? {}).length)).catch(() => undefined);
+      readPendingWorkspaceSync().then((p) => {
+        if (!disposed) setPendingFields(Object.keys(p?.fields ?? {}) as WorkspaceStorageField[]);
+      }).catch(() => { if (!disposed) setPendingFields(null); });
       listWorkspaceConflicts().then(setConflicts).catch(() => undefined);
       setArch(readWorkspaceSyncSettings());
     };
@@ -156,6 +194,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
 
   const totalRecords = report ? Object.values(report.collections).reduce((s, c) => s + c.count, 0) : null;
   const activeConflicts = conflicts.filter((c) => c.status !== 'resolved');
+  const pendingCount = pendingFields?.length ?? 0;
   const historicalConflicts = conflicts.filter((c) => c.status === 'resolved');
   const blockers = report?.integrity.blockerCount ?? 0;
   const warnings = report?.integrity.warningCount ?? 0;
@@ -165,19 +204,34 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const isConnected = enabledCount > 0 && connectedCount === 5 && arch.architecture === 'unified';
 
   const hero = !isConnected
-    ? { icon: '☁️', title: '云同步未开启', desc: `本地 ${totalRecords ?? '—'} 条记录，仅保存在此浏览器中。更换设备或清理浏览器数据将无法恢复。`, primary: '开启云同步', tone: '#92400E', bg: '#FEF3C7' }
+    ? { icon: '☁️', title: '统一工作区尚未连接', desc: `本机工作区有 ${totalRecords ?? '—'} 条记录。白板、旧地图和复盘的状态见下方。`, primary: '开启云同步', tone: '#92400E', bg: '#FEF3C7' }
     : needAttention > 0
       ? { icon: '⚠️', title: `${needAttention} 项待处理`, desc: `${activeConflicts.length > 0 ? `设备间冲突 ${activeConflicts.length} 处，需确认保留版本。` : ''}${pendingCount > 0 ? `待云端确认 ${pendingCount} 个字段。` : ''}${blockers > 0 ? `数据校验 ${blockers} 个阻断。` : ''}`, primary: '查看处理', tone: '#991B1B', bg: '#FEE2E2' }
-      : { icon: '✅', title: '已同步', desc: `本地与云端一致（${totalRecords ?? '—'} 条）。更换设备登录即可恢复。`, primary: '导出备份', tone: '#065F46', bg: '#D1FAE5' };
+      : runtime.phase === 'connected' && pendingFields
+        ? { icon: '✅', title: '工作区已获云端确认', desc: '白板、旧地图和复盘的状态见下方。', primary: '导出备份', tone: '#065F46', bg: '#D1FAE5' }
+        : { icon: '☁️', title: '工作区已连接', desc: '正在等待云端确认。', primary: '导出备份', tone: '#92400E', bg: '#FEF3C7' };
 
-  const modules = [
-    { label: '时间轴', hint: '项目 · 任务 · 便签', ...timeline },
-    { label: 'EBB 复习', hint: '轮次 · 收集箱', ...ebb },
-    { label: '每日安排', hint: '日程', ...daily },
-    { label: '知识库', hint: '节点', ...graph },
-    { label: '地图文档', hint: '人生规划', enabled: MIND_MAP_ENABLED && mindMap.status === 'connected', status: mindMap.status === 'connected' ? 'connected' : 'disconnected' },
+  const workspaceModuleStatus = (module: { enabled: boolean; status: string },
+    fields: WorkspaceStorageField[]): ModuleSyncStatus => {
+    if (!module.enabled) return 'local';
+    if (activationConflict || activeConflicts.some((conflict) => fields.some((field) => field in conflict.pending.fields))) return 'conflict';
+    if (module.status === 'error' || runtime.phase === 'error') return 'error';
+    if (module.status !== 'connected' || !pendingFields || pendingFields.some((field) => fields.includes(field))) return 'pending';
+    return runtime.phase === 'connected' ? 'confirmed' : 'unknown';
+  };
+  const mindMapStatus: ModuleSyncStatus = !MIND_MAP_ENABLED || !MIND_MAP_SYNC_ENABLED || !owner ? 'local'
+    : mindMap.status === 'error' ? 'error'
+      : mindMap.status === 'local' || mindMap.status === 'connected' ? 'unknown' : 'pending';
+  const modules: { label: string; hint: string; status: ModuleSyncStatus }[] = [
+    { label: '时间轴', hint: '项目 · 任务 · 便签', status: workspaceModuleStatus(timeline, workspaceSyncModuleFields.timeline) },
+    { label: '人生规划', hint: '阶段 · 目标 · 系统', status: workspaceModuleStatus(lifeMap, workspaceSyncModuleFields.lifeMap) },
+    { label: 'EBB 复习', hint: '轮次 · 收集箱', status: workspaceModuleStatus(ebb, workspaceSyncModuleFields.ebb) },
+    { label: '每日安排', hint: '日程', status: workspaceModuleStatus(daily, workspaceSyncModuleFields.daily) },
+    { label: '知识库', hint: '节点', status: workspaceModuleStatus(graph, workspaceSyncModuleFields.graph) },
+    { label: '旧地图文档', hint: '在旧地图视图中查看详情', status: mindMapStatus },
+    { label: '白板', hint: '图形 · 图片', status: whiteboardStatus },
+    { label: '每日复盘', hint: '本机复盘记录的同步状态', status: owner ? reviewStatus : 'local' },
   ];
-  const moduleState = (m: { enabled: boolean; status: unknown }) => !m.enabled ? { t: '本地', c: '#6B7280', bg: '#F3F4F6' } : m.status === 'connected' ? { t: '已同步', c: '#065F46', bg: '#D1FAE5' } : { t: '待同步', c: '#92400E', bg: '#FEF3C7' };
 
   const identity = auth.userId || auth.login;
   const authenticatedSync = liveblocksAuthMode === 'authenticated' && Boolean(identity);
@@ -329,21 +383,37 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
     }
   };
 
-  const handleFile = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0]; e.target.value = '';
-    if (!f) return;
-    const r = new FileReader();
-    r.onload = async () => {
-      try {
-        const v = validateWorkspaceBackup(JSON.parse(String(r.result)));
-        if (!v.backup || v.errors.length > 0) { setMessage(v.errors.join('\n') || '备份文件无效。'); return; }
-        if (!window.confirm(`恢复备份会先自动保存当前内容。继续吗？\n任务 ${v.summary?.tasks} · 复盘 ${v.summary?.dailyReviews ?? 0} 天 · 知识 ${v.summary?.graphNodes} · 白板 ${v.summary?.whiteboardDocuments ?? 0}`)) return;
-        await restoreWorkspaceBackup(v.backup);
-        setMessage('已恢复。恢复前的内容已自动存为本地快照。');
-      } catch (err) { setMessage(err instanceof Error ? err.message : '恢复失败。'); }
-    };
-    r.readAsText(f);
-  }, []);
+  const previewAndRestore = async (load: () => Promise<WorkspaceBackup>) => {
+    if (restoring) return;
+    setRestoring(true);
+    setMessage('');
+    try {
+      const backup = await load();
+      const current = await createWorkspaceBackupWithMindMap();
+      if (!await requestConfirmation({
+        title: '恢复预览', message: '确认恢复后，当前内容会先存为本地快照。',
+        impact: previewWorkspaceRestore(current, backup), confirmLabel: '确认恢复', tone: 'warning',
+      })) return;
+      await restoreWorkspaceBackup(backup);
+      setSnapshots(await listLocalSnapshots());
+      setMessage('已恢复。恢复前的内容已自动存为本地快照。');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '恢复失败。');
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleFile = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    void previewAndRestore(async () => {
+      const { backup, errors } = validateWorkspaceBackup(JSON.parse(await file.text()));
+      if (!backup || errors.length) throw new Error(errors.join('\n') || '备份文件无效。');
+      return backup;
+    });
+  };
 
   return (
     <div className="tl-dialog-overlay" onClick={onClose}>
@@ -394,7 +464,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
         <section style={{ margin: '0 20px 14px', border: '1px solid #E5E7EB', borderRadius: 10 }}>
           <div style={{ padding: '10px 14px', fontSize: 13, fontWeight: 600 }}>数据分布</div>
           {modules.map((m) => {
-            const s = moduleState(m);
+            const s = moduleSyncStatus[m.status];
             return (
               <div key={m.label} style={{ display: 'flex', alignItems: 'center', padding: '9px 14px', borderTop: '1px solid #F3F4F6', fontSize: 13 }}>
                 <span><strong>{m.label}</strong> <small style={{ color: '#9CA3AF' }}>{m.hint}</small></span>
@@ -402,18 +472,22 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
               </div>
             );
           })}
-          <small style={{ display: 'block', padding: '8px 14px', color: '#9CA3AF', fontSize: 11 }}>本地：仅此浏览器 · 待同步：已保存，联网后上传 · 已同步：云端一致</small>
         </section>
 
         <section style={{ margin: '0 20px 14px', border: '1px solid #E5E7EB', borderRadius: 10 }}>
           <div style={{ padding: '10px 14px', fontSize: 13, fontWeight: 600 }}>备份与恢复</div>
           <div style={{ display: 'flex', gap: 8, padding: '0 14px 12px' }}>
             <button type="button" className="tl-sync-backup-btn tl-sync-backup-btn--export" onClick={() => void handleExport()}><Download size={14} />导出</button>
-            <button type="button" className="tl-sync-backup-btn tl-sync-backup-btn--import" onClick={() => fileInputRef.current?.click()}><Upload size={14} />恢复</button>
+            <button type="button" className="tl-sync-backup-btn tl-sync-backup-btn--import" disabled={restoring} onClick={() => fileInputRef.current?.click()}><Upload size={14} />恢复</button>
             {snapshots.slice(0, 1).map((s) => (
-              <button key={s.id} type="button" className="tl-sync-backup-btn" onClick={() => { if (window.confirm(`回到 ${new Date(s.createdAt).toLocaleString('zh-CN')} 的快照吗？当前内容会先保存。`)) void restoreLocalSnapshot(s).then(() => setMessage('已恢复快照。')).catch((e: Error) => setMessage(e.message)); }}><RefreshCw size={14} />历史快照</button>
+              <button key={s.id} type="button" className="tl-sync-backup-btn" disabled={restoring} onClick={() => void previewAndRestore(() => materializeWorkspaceSnapshot(s))}><RefreshCw size={14} />历史快照</button>
             ))}
           </div>
+          <details style={{ padding: '0 14px 12px', fontSize: 13 }}>
+            <summary>备份包含哪些内容</summary>
+            <p>{backupCoverageLabels.join('、')}。</p>
+            <p>本机专属数据包括{backupLocalOnly}。</p>
+          </details>
         </section>
 
         {message && <p className="tl-sync-backup-hint" role="status" style={{ margin: '0 20px 12px' }}>{message}</p>}

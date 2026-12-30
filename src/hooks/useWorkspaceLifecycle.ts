@@ -1,0 +1,175 @@
+import { useEffect, useRef } from 'react';
+import dayjs from 'dayjs';
+import { useTimelineStore } from '@/store';
+import { useEbbStore } from '@/ebb/store';
+import { useGraphStore } from '@/graph/store';
+import { useDailyScheduleStore } from '@/components/dailySchedule/store';
+import { useLifeMapStore } from '@/lifeMap/store';
+import { createLocalSnapshot } from '@/services/workspaceBackup';
+import { disconnectWorkspace, pauseWorkspaceVerification, resumeConfiguredWorkspace } from '@/services/workspaceSync';
+import { startWorkspaceCrossTabDataSync, startWorkspaceQueueTracking } from '@/services/workspaceOfflineQueue';
+import { isCurrentTabSyncLeader, readWorkspaceTabLeadershipEpoch, startWorkspaceTabCoordinator } from '@/services/workspaceTabCoordinator';
+import { startWhiteboardSync } from '@/whiteboard/sync';
+import type { useAuth } from '@/auth/AuthContext';
+
+interface WorkspaceLifecycle {
+  auth: ReturnType<typeof useAuth>;
+  setSyncNotice: (message: string) => void;
+  isHydrated: boolean;
+  isGraphHydrated: boolean;
+  isEbbHydrated: boolean;
+  isDailyHydrated: boolean;
+  isLifeMapHydrated: boolean;
+  hydrateStore: () => void;
+  hydrateGraphStore: () => void;
+  hydrateEbbStore: () => void;
+  hydrateDailyStore: () => void;
+  hydrateLifeMapStore: () => void;
+  timelineLiveStatus?: string;
+  ebbLiveStatus?: string;
+  dailyLiveStatus?: string;
+  graphLiveStatus?: string;
+  lifeMapLiveStatus?: string;
+}
+
+export function useWorkspaceLifecycle({
+  auth, setSyncNotice,
+  isHydrated, isGraphHydrated, isEbbHydrated, isDailyHydrated, isLifeMapHydrated,
+  hydrateStore, hydrateGraphStore, hydrateEbbStore, hydrateDailyStore, hydrateLifeMapStore,
+  timelineLiveStatus, ebbLiveStatus, dailyLiveStatus, graphLiveStatus, lifeMapLiveStatus,
+}: WorkspaceLifecycle): void {
+  const ready = isHydrated && isGraphHydrated && isEbbHydrated && isDailyHydrated && isLifeMapHydrated;
+  const hasStartedHydration = useRef(false);
+  const syncOwner = auth.enabled && auth.status === 'authenticated' ? auth.userId : undefined;
+  useEffect(() => startWhiteboardSync(syncOwner), [syncOwner]);
+  useEffect(() => {
+    if (!syncOwner) return;
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    void import('@/review/sync').then(({ startReviewBackgroundSync }) => {
+      if (!disposed) stop = startReviewBackgroundSync(syncOwner);
+    }).catch((error: unknown) => console.warn('[review] 后台同步未能启动。', error));
+    return () => { disposed = true; stop?.(); };
+  }, [syncOwner]);
+
+  // 异步加载 IndexedDB 数据
+  useEffect(() => {
+    if (hasStartedHydration.current) return;
+    hasStartedHydration.current = true;
+    if (!isHydrated) {
+      hydrateStore();
+    }
+    // 旧 Life Store 已停止独立写入，但仍是迁移更新和灾难恢复的数据来源，
+    // 因此继续尽早恢复，避免地图工作区读取到默认空状态。
+    if (!isLifeMapHydrated) {
+      hydrateLifeMapStore();
+    }
+    const hydrateSecondaryStores = () => {
+      if (!isGraphHydrated) hydrateGraphStore();
+      if (!isEbbHydrated) hydrateEbbStore();
+      if (!isDailyHydrated) hydrateDailyStore();
+    };
+    const requestIdle = window.requestIdleCallback;
+    if (typeof requestIdle === 'function') {
+      requestIdle(hydrateSecondaryStores, { timeout: 800 });
+    } else {
+      globalThis.setTimeout(hydrateSecondaryStores, 50);
+    }
+  }, [
+    isHydrated,
+    hydrateStore,
+    isGraphHydrated,
+    hydrateGraphStore,
+    isEbbHydrated,
+    hydrateEbbStore,
+    isDailyHydrated,
+    hydrateDailyStore,
+    isLifeMapHydrated,
+    hydrateLifeMapStore,
+  ]);
+
+  useEffect(() => {
+    // “应用已就绪”意味着所有业务与恢复数据域均已恢复，避免自动化或用户操作
+    // 与任一模块的异步 hydration 发生竞争。
+    if (!ready) return;
+    let secondFrame = 0;
+    const firstFrame = window.requestAnimationFrame(() => {
+      secondFrame = window.requestAnimationFrame(() => {
+        window.dispatchEvent(new Event('smartline:app-ready'));
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(firstFrame);
+      window.cancelAnimationFrame(secondFrame);
+    };
+  }, [ready]);
+
+  useEffect(() => {
+    if (!ready) return;
+    let active = true;
+    const reconnect = () => {
+      const leaderEpoch = readWorkspaceTabLeadershipEpoch();
+      if (
+        !active || document.visibilityState === 'hidden'
+        || !isCurrentTabSyncLeader()
+      ) return;
+      void resumeConfiguredWorkspace(
+        auth.userId || auth.login,
+        auth.login,
+        () => active && isCurrentTabSyncLeader() && readWorkspaceTabLeadershipEpoch() === leaderEpoch,
+      ).catch((error) => {
+        if (active) setSyncNotice(error instanceof Error ? error.message : '云端工作区重新连接失败。');
+      });
+    };
+    const stopCoordinator = startWorkspaceTabCoordinator({
+      onLeader: reconnect,
+      onFollower: () => disconnectWorkspace(false),
+    });
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        pauseWorkspaceVerification();
+        return;
+      }
+      reconnect();
+    };
+    window.addEventListener('online', reconnect);
+    window.addEventListener('pageshow', reconnect);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      active = false;
+      window.removeEventListener('online', reconnect);
+      window.removeEventListener('pageshow', reconnect);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      stopCoordinator();
+    };
+  }, [ready, auth.login, auth.userId, setSyncNotice]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const stopTracking = startWorkspaceQueueTracking();
+    const stopCrossTab = startWorkspaceCrossTabDataSync();
+    return () => { stopTracking(); stopCrossTab(); };
+  }, [ready]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const stores = [
+      useTimelineStore.getState(),
+      useEbbStore.getState(),
+      useDailyScheduleStore.getState(),
+      useGraphStore.getState(),
+      useLifeMapStore.getState(),
+    ];
+    const syncEnabled = stores.some((state) => state.syncEnabled);
+    const allConnected = [timelineLiveStatus, ebbLiveStatus, dailyLiveStatus, graphLiveStatus, lifeMapLiveStatus]
+      .every((status) => status === 'connected');
+    if (syncEnabled && !allConnected) return;
+    const today = dayjs().format('YYYY-MM-DD');
+    const key = 'smart-line-last-auto-snapshot-date';
+    if (localStorage.getItem(key) === today) return;
+    createLocalSnapshot('每日自动快照')
+      .then(() => localStorage.setItem(key, today))
+      .catch((error) => console.warn('[workspace] 自动快照失败：', error));
+  }, [ready, timelineLiveStatus, ebbLiveStatus, dailyLiveStatus, graphLiveStatus, lifeMapLiveStatus]);
+
+}

@@ -72,6 +72,7 @@ test('tablet can drag a scheduled task back to the closed pool without opening i
   const grip = scheduled.locator('.ds-item-grip');
   const trigger = page.locator('.ds-task-pool-trigger');
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await grip.hover();
   const from = (await grip.boundingBox())!;
   const to = (await trigger.boundingBox())!;
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);

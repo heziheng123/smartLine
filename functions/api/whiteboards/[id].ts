@@ -31,6 +31,13 @@ export async function onRequestPut(context: WhiteboardRequest): Promise<Response
     if (!bytes) return jsonResponse({ error: 'Whiteboard is too large.' }, 413);
     const board = parseBoard(JSON.parse(new TextDecoder().decode(bytes)), imageKeyIsValid);
     if (!board || board.id !== id) return jsonResponse({ error: 'Invalid whiteboard document.' }, 400);
+    // Clients from before the library upgrade omit this field when saving their edits.
+    if (base && board.management === undefined) {
+      const previous = await readWhiteboardObject(access, 'board', id);
+      if (previous?.etag === base && previous.body) {
+        board.management = parseBoard(JSON.parse(previous.body), imageKeyIsValid)?.management;
+      }
+    }
     const etag = await writeWhiteboardObject(access, 'board', id, JSON.stringify(board), base);
     if (!etag) return jsonResponse({ error: 'Whiteboard changed on another device.' }, 409);
     return Response.json({ ok: true }, { headers: whiteboardHeaders(etag) });

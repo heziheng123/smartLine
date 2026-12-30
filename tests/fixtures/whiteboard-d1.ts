@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { D1Database, D1PreparedStatement } from '../../functions/_lib/reviews';
 
-export function createWhiteboardD1() {
+export function createWhiteboardD1(beforeWhiteboardMigration?: (sqlite: DatabaseSync) => void) {
   const sqlite = new DatabaseSync(':memory:');
+  beforeWhiteboardMigration?.(sqlite);
   sqlite.exec(readFileSync(new URL('../../migrations/0003_whiteboards.sql', import.meta.url), 'utf8'));
   const bound = new WeakMap<D1PreparedStatement, () => { meta: { changes: number } }>();
 

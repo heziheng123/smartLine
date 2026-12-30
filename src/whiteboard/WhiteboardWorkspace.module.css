@@ -26,11 +26,11 @@
   border-bottom: 1px solid var(--border-color, #e2e5eb);
 }
 
-.toolbar button,
-.toolbar select,
-.document input,
-.document button,
-.notice button {
+.toolbar :is(button, select),
+.document :is(button, input),
+.notice button,
+.workspace .primaryButton,
+.libraryOverlay :is(.libraryBar button, .libraryTabs button, .cardActions button, .versionPreview > button) {
   min-height: 30px;
   max-width: 100%;
   padding: 3px 8px;
@@ -41,9 +41,35 @@
   font: inherit;
 }
 
+.toolbar .libraryButton,
+.primaryButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.workspace .libraryButton,
+.workspace .primaryButton,
+.libraryOverlay .primaryButton {
+  border-color: #d8d0ef;
+  color: #483879;
+  background: #f0ebfa;
+}
+
+.toolbar button:enabled,
+.document button:enabled,
+.libraryOverlay button:enabled {
+  cursor: pointer;
+}
+
+.syncStatus {
+  color: #55586b;
+}
+
 .toolbar select,
 .document input {
-  width: min(13rem, 45vw);
+  width: min(13rem, 42vw);
 }
 
 .document,
@@ -59,11 +85,291 @@
   overflow: hidden;
 }
 
+.editorActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.editorActions button,
+.cardActions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.canvasSearch {
+  position: absolute;
+  z-index: 8;
+  inset: 66px 12px auto auto;
+  display: grid;
+  gap: 8px;
+  width: min(310px, calc(100% - 24px));
+  max-height: calc(100% - 100px);
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid #ded9e9;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 6px 22px #21134720;
+  font-size: 13px;
+}
+
+.searchField {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 100px;
+  padding: 5px 8px;
+  border: 1px solid #ded9e9;
+  border-radius: 8px;
+  background: white;
+}
+
+.searchField input {
+  width: 100%;
+  min-width: 0;
+  min-height: 24px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+}
+
+.searchField:focus-within {
+  outline: 2px solid #8e7ac0;
+}
+
+.searchField button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-height: 32px;
+  width: 32px;
+  border: none;
+  border-radius: 6px;
+  background: #f2eff7;
+  color: inherit;
+}
+
+.canvasSearch p,
+.historyCaption {
+  margin: 0;
+  color: #55586b;
+}
+
+.searchResult {
+  overflow: hidden;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: #f5f2fa;
+  color: inherit;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.quickTools { display: none; }
+
+.libraryOverlay :global(.tl-dialog) {
+  width: min(740px, calc(100vw - 24px));
+  max-width: 740px;
+  background: #fff;
+}
+
+.libraryOverlay :global(.tl-dialog-footer .tl-dialog-btn--primary) { display: none; }
+
+.libraryBar, .libraryTabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.libraryTabs button[aria-pressed='true'],
+.versions button[aria-pressed='true'] {
+  color: #413373;
+  background: #efebfa;
+  border-color: #cbbfe9;
+}
+
+.boardGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
+  gap: 10px;
+}
+
+.boardCard {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #e2deec;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.boardCard[data-current] { border-color: #9d8bcf; }
+
+.boardOpen {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 5px;
+  padding: 8px;
+  border: 0;
+  background: transparent;
+  color: #292636;
+  text-align: left;
+  font: inherit;
+}
+
+.boardOpen strong,
+.boardOpen small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.boardOpen small,
+.versions small { color: #59576b; }
+
+.thumbnail {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  aspect-ratio: 2 / 1;
+  border-radius: 6px;
+  background: #f4f0fb;
+  color: #78649e;
+}
+
+.thumbnail img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.cardActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 0 8px 8px;
+}
+
+.empty,
+.emptyWorkspace {
+  padding: 20px 8px;
+  color: #55586b;
+  text-align: center;
+}
+
+.emptyWorkspace {
+  display: grid;
+  place-content: center;
+  flex: 1;
+  gap: 10px;
+}
+
+.historyCaption { margin-bottom: 12px; }
+
+.versions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.versions > ul {
+  flex: 1 1 160px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.versions li button {
+  display: grid;
+  width: 100%;
+  gap: 3px;
+  padding: 8px;
+  border: 1px solid #ded9e9;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  text-align: start;
+}
+
+.versions li + li { margin-top: 5px; }
+
+.versionPreview {
+  display: flex;
+  position: relative;
+  flex: 2 1 270px;
+  flex-direction: column;
+  min-width: 0;
+  height: 244px;
+  overflow: hidden;
+  border: 1px solid #e2deec;
+  border-radius: 8px;
+}
+
+.versionPreview > button { flex: none; }
+
+.versionCanvas {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
 @media (max-width: 600px) {
+  .workspace { box-sizing: border-box; padding-bottom: calc(63px + env(safe-area-inset-bottom, 0px)); }
+
   .toolbar button,
   .toolbar select,
   .document input,
   .document button {
     min-height: 44px;
   }
+
+  .toolbar, .document { gap: 5px; padding: 4px 8px; }
+  .toolbar select { display: none; }
+  .document input { width: min(7rem, 29vw); padding-inline: 5px; }
+  .document > span { font-size: 12px; }
+  .editorActions { gap: 4px; }
+  .editorActions button { width: 44px; padding-inline: 0; }
+  .editorActions button span { display: none; }
+  .quickTools {
+    display: flex;
+    flex: none;
+    justify-content: center;
+    gap: 4px;
+    padding: 4px 5px;
+    border-top: 1px solid #e2deec;
+    background: #fff;
+  }
+
+  .quickTools button {
+    display: grid;
+    place-items: center;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    padding: 3px 0;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: #4b4762;
+    font: inherit;
+    font-size: 10px;
+    white-space: nowrap;
+  }
+
+  .quickTools button[aria-pressed='true'] { background: #f0ebfa; color: #453574; }
+  .quickTools button:disabled { opacity: .42; }
+  .libraryOverlay .cardActions button { min-width: 40px; min-height: 40px; }
 }

@@ -69,6 +69,27 @@ test('one tab can enqueue while another tab waits for an upload acknowledgement'
   expect(pending.map((job) => job.review.reviewDate)).toEqual(['2026-09-28']);
 });
 
+test('an authenticated flush leaves legacy jobs and jobs for other accounts on this device', async ({ page }) => {
+  await openHarness(page);
+  const posted: string[] = [];
+  await page.route('**/api/reviews/**', async (route) => {
+    posted.push(route.request().postDataJSON().review.reviewDate);
+    await route.fulfill({ json: { serverRevision: 1 } });
+  });
+  const pending = await page.evaluate(async () => {
+    const { createDailyReview } = await import('/src/review/model.ts');
+    const { enqueueReviewSync, flushReviewOutbox } = await import('/src/review/sync.ts');
+    const { loadReviewOutbox } = await import('/src/review/repository.ts');
+    await enqueueReviewSync(createDailyReview('2026-09-25'));
+    await enqueueReviewSync(createDailyReview('2026-09-26'), 'gh_other');
+    await enqueueReviewSync(createDailyReview('2026-09-27'), 'gh_active');
+    await flushReviewOutbox('gh_active');
+    return (await loadReviewOutbox()).map(({ review }) => review.reviewDate);
+  });
+  expect(posted).toEqual(['2026-09-27']);
+  expect(pending).toEqual(['2026-09-25', '2026-09-26']);
+});
+
 test('all records shows local days and opens cloud-only days without changing saved local records', async ({ page }) => {
   await openHarness(page);
   const { addReviewItem, appendTextSegment, createDailyReview } = await import('../../src/review/model.ts');

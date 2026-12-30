@@ -28,15 +28,19 @@ test('whiteboard writes require the active account, same origin, and a compare-a
   const id = 'test-board';
   const url = `https://smartline.example/api/whiteboards/${id}`;
   const session = `${SESSION_COOKIE}=${await cookie()}`;
-  const write = (extra: HeadersInit) => putWhiteboard({ env, params: { id }, request: new Request(url, {
+  const write = (extra: HeadersInit, management?: { trashedAt: number }) => putWhiteboard({ env, params: { id }, request: new Request(url, {
     method: 'PUT', headers: { Cookie: session, Origin: 'https://smartline.example', 'X-SmartLine-Account': 'gh_12345', ...extra },
-    body: JSON.stringify({ id, title: 'test', updatedAt: 1, elements: [], settings: {}, files: {} }),
+    body: JSON.stringify({ id, title: 'test', updatedAt: 1, elements: [], settings: {}, files: {}, management }),
   }) });
   const created = await write({ 'If-None-Match': '*' });
   assert.equal(created.status, 200);
   const etag = created.headers.get('ETag');
   assert.ok(etag);
-  assert.equal((await write({ 'If-Match': etag })).status, 200);
+  const trashed = await write({ 'If-Match': etag }, { trashedAt: 100 });
+  assert.equal(trashed.status, 200);
+  assert.equal((await write({ 'If-Match': trashed.headers.get('ETag')! })).status, 200);
+  const saved = await readWhiteboardObject({ db, owner: '12345' }, 'board', id);
+  assert.deepEqual(JSON.parse(saved!.body!).management, { trashedAt: 100 });
   assert.equal((await write({ 'If-Match': '"stale"' })).status, 409);
   assert.equal((await write({})).status, 400);
   assert.equal((await write({ 'If-None-Match': '*', Origin: 'https://other.example' })).status, 403);

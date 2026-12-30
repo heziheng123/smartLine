@@ -1,3 +1,5 @@
+import { COLUMN_PREFERENCES, DEFAULT_EVENT_WIDTH, DEFAULT_POOL_WIDTH, MIN_EVENTS, MIN_POOL,
+  getPlannerColumnSizes, getPlannerLayout, readPlannerColumns } from './planningLayout';
 // ============================================================
 // 每日任务安排页面 - 主视图
 // 事件、时段安排与任务池按可用空间布局
@@ -114,30 +116,7 @@ const timeSlotLabel = (slot: TimeSlot): string => (
 );
 
 const REVIEW_ADJUSTMENT_INTENT_KEY = 'smart-line-review-adjustment-intent';
-const POOL_RAIL_MIN_WIDTH = 760;
-const COMPACT_EVENT_RAIL_WIDTH = 824;
-const FULL_EVENT_RAIL_WIDTH = 1100;
-const DEFAULT_EVENT_WIDTH = 248;
-const DEFAULT_POOL_WIDTH = 302;
-const COLUMN_PREFERENCES = 'smartline-planner-columns';
-const MIN_EVENTS = 172;
-const MIN_POOL = 224;
-const COLLAPSED_WIDTH = 42;
-const COLUMN_SPACING = 24;
 const DAY_NAMES = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
-
-function readPlannerColumns(): { event: number; pool: number; eventsCollapsed: boolean } {
-  try {
-    const saved = JSON.parse(localStorage.getItem(COLUMN_PREFERENCES) ?? '{}');
-    return {
-      event: Number.isFinite(saved?.event) ? saved.event : DEFAULT_EVENT_WIDTH,
-      pool: Number.isFinite(saved?.pool) ? saved.pool : DEFAULT_POOL_WIDTH,
-      eventsCollapsed: saved?.eventsCollapsed === true,
-    };
-  } catch {
-    return { event: DEFAULT_EVENT_WIDTH, pool: DEFAULT_POOL_WIDTH, eventsCollapsed: false };
-  }
-}
 
 // ── 主组件 ───────────────────────────────────────────────────
 
@@ -175,8 +154,7 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
   const [columns, setColumns] = useState(readPlannerColumns);
   const [eventRail, setEventRail] = useState<HTMLDivElement | null>(null);
   const [reviewDate, setReviewDate] = useState<string | null>(null);
-  const eventLayout = bodyWidth >= FULL_EVENT_RAIL_WIDTH ? 'full' : bodyWidth >= COMPACT_EVENT_RAIL_WIDTH ? 'compact' : 'drawer';
-  const poolInDrawer = bodyWidth < POOL_RAIL_MIN_WIDTH;
+  const { eventLayout, poolInDrawer } = getPlannerLayout(bodyWidth);
   const poolOpen = poolInDrawer ? poolDrawerOpen : poolRailOpen;
   const showEventRail = eventLayout !== 'drawer' && !columns.eventsCollapsed;
   const focusEventsToggle = useRef(false);
@@ -673,19 +651,7 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
     ));
   }, [todayProjectTasks, todayReviewTasks, scheduledSourceIds, ebbReviewTasks, ebbSettingsData, getProjectBlockFromSource, selectedDate, ebbRootByNodeId]);
 
-  const centerMin = eventLayout === 'full' ? 420 : 360;
-  const poolReservedSpace = poolInDrawer ? 0 : poolOpen
-    ? Math.max(MIN_POOL, Math.min(510, columns.pool, bodyWidth - centerMin - MIN_EVENTS - COLUMN_SPACING))
-    : COLLAPSED_WIDTH;
-  const eventMax = Math.max(MIN_EVENTS, Math.min(360, bodyWidth - centerMin - poolReservedSpace - COLUMN_SPACING));
-  const getEventWidth = (preferred: number) => {
-    const width = preferred === DEFAULT_EVENT_WIDTH && eventLayout === 'compact' ? 202 : preferred;
-    return Math.max(MIN_EVENTS, Math.min(eventMax, width));
-  };
-  const eventWidth = getEventWidth(columns.event);
-  const occupiedEventWidth = showEventRail ? eventWidth : eventLayout !== 'drawer' ? COLLAPSED_WIDTH : 0;
-  const poolMax = Math.max(MIN_POOL, Math.min(510, bodyWidth - centerMin - occupiedEventWidth - COLUMN_SPACING));
-  const poolWidth = Math.max(MIN_POOL, Math.min(poolMax, columns.pool));
+  const { eventMax, getEventWidth, eventWidth, poolMax, poolWidth } = getPlannerColumnSizes(bodyWidth, columns, poolOpen);
   const previewColumn = (side: 'event' | 'pool', width: number) => {
     scheduleBodyRef.current?.style.setProperty(`--plan-${side}-width`, `${width}px`);
   };

@@ -43,6 +43,21 @@
 
 R2 仅用于可选的每日云端恢复点和月度历史归档。需要这些功能时创建 Production 和 Preview 两个不同 bucket，并分别绑定为 `SMARTLINE_R2`。
 
+### 白板发布前验证
+
+GitHub CI 末尾会用开启登录的生产构建运行预发布测试。测试使用临时 SQLite 数据库和测试会话，执行现有复盘库到白板库的迁移，再验证旧浏览器数据升级、两端同步图片和早期备份恢复。可在本机 PowerShell 重跑。
+
+```powershell
+$env:VITE_LIVEBLOCKS_AUTH_ENDPOINT='/api/liveblocks-auth'
+$env:VITE_DISABLE_PUBLIC_KEY_FALLBACK='true'
+npm run build
+npx playwright test --config=playwright.preview.config.ts
+```
+
+验证 Cloudflare Preview 时，在预览项目绑定独立的 `REVIEW_DB`，依次应用 `migrations/` 中的 SQL，并配置该 Preview 的 GitHub 登录回调。打开 Preview，用同一测试账号在两个浏览器中登录。在一个浏览器写字和插入图片，到另一个浏览器确认都能打开。随后用测试备份文件查看恢复预览并完成恢复。浏览器还开着旧版本时，刷新旧版标签页后再继续编辑白板。
+
+验证复盘后台补传时，先打开复盘，再断网保存一段测试文字。返回日程后重新联网，留在日程页面。在另一台已登录同一账号的设备打开当天复盘，确认收到这段文字。升级前只有本地待传记录的旧复盘，可以在对应日期点一次「立即同步」，把它加入当前账号的待传队列。
+
 ### 2.4 数据覆盖范围
 
 | 数据 | 多端路径 |

@@ -51,3 +51,40 @@ test('restoring a legacy backup preserves local reviews and unsaved text drafts'
   expect(result.reviews.map((review) => review.id)).toContain(result.id);
   expect(result.drafts).toEqual({ '2026-09-27': 'keep local draft' });
 });
+
+test('a later whiteboard failure restores the original review and its pending sync state', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { createWorkspaceBackupWithMindMap, restoreWorkspaceBackup } = await import('/src/services/workspaceBackup.ts');
+    const { createDailyReview } = await import('/src/review/model.ts');
+    const repo = await import('/src/review/repository.ts');
+    const { enqueueReviewSync } = await import('/src/review/sync.ts');
+    const date = '2026-09-27';
+    const review = createDailyReview(date);
+    await repo.saveDailyReview(review);
+    await repo.saveReviewTextDrafts({ [date]: '保留草稿' });
+    await enqueueReviewSync(review);
+    const backup = await createWorkspaceBackupWithMindMap();
+    backup.reviews = { version: 1, reviews: [], textDrafts: {} };
+    const boardId = 'rollback-test-board';
+    backup.whiteboards = { version: 1, boards: [{ id: boardId, title: '恢复失败测试', updatedAt: 1,
+      settings: {}, management: {}, elements: [], files: {} }] };
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function(value, key) {
+      if (this.name === 'boards' && key === boardId) throw new Error('simulated whiteboard write failure');
+      return add.call(this, value, key);
+    };
+    let error = '';
+    try { await restoreWorkspaceBackup(backup); }
+    catch (reason) { error = (reason as Error).message; }
+    finally { IDBObjectStore.prototype.add = add; }
+    return {
+      error, draft: (await repo.loadReviewTextDrafts())[date],
+      dates: (await repo.loadDailyReviews()).map((item) => item.reviewDate),
+      sync: (await repo.loadReviewSyncStates())[review.id]?.status,
+    };
+  });
+  expect(result).toEqual({
+    error: 'simulated whiteboard write failure', draft: '保留草稿',
+    dates: ['2026-09-27'], sync: 'sync_pending',
+  });
+});

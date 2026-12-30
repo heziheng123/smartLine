@@ -64,6 +64,26 @@ test('whiteboard merge keeps independent edits, honors deletions, and detects co
   assert.equal(merged.board.elements.find((element) => element.id === 'same')?.x, 8);
 });
 
+test('whiteboard merge resolves offline layer collisions before editors can normalize them independently', () => {
+  const base: CloudBoard = { id: 'example-board', title: '白板', updatedAt: 1, settings: {}, files: {},
+    elements: [{ id: 'base', type: 'ellipse', index: 'a0', version: 1, boundElements: null }] };
+  const local = { ...base, elements: [...base.elements, { id: 'local', type: 'ellipse', index: 'a1', version: 1, boundElements: null }] };
+  const remote = { ...base, elements: [...base.elements, { id: 'remote', type: 'rectangle', index: 'a1', version: 1, boundElements: null }] };
+  const merged = mergeBoardContent(base, local, remote);
+  assert.equal(merged.conflict, false);
+  assert.deepEqual(merged.board.elements.map(({ index }) => index), ['a0', 'a1', 'a2']);
+  assert.deepEqual(mergeBoardContent(base, remote, local).board.elements, merged.board.elements);
+
+  const normalized = { ...merged.board, elements: merged.board.elements.map((element) => ({
+    ...element, version: 2, versionNonce: 7, updated: 20, boundElements: [],
+  })) };
+  const edited = { ...merged.board, elements: merged.board.elements.map((element) =>
+    element.id === 'base' ? { ...element, x: 15, version: 3 } : element) };
+  const next = mergeBoardContent(merged.board, normalized, edited);
+  assert.equal(next.conflict, false);
+  assert.equal(next.board.elements.find(({ id }) => id === 'base')?.x, 15);
+});
+
 test('old workspace backups remain valid without a mind map field', () => {
   const result = validateWorkspaceBackup(emptyBackup());
   assert.equal(result.errors.length, 0);

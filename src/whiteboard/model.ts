@@ -1,3 +1,5 @@
+import { generateNKeysBetween } from 'fractional-indexing';
+
 export interface BoardElement {
   id: string;
   type: string;
@@ -14,6 +16,14 @@ export interface BoardImage {
   created: number;
 }
 
+export interface BoardManagement {
+  pinned?: true;
+  archived?: true;
+  trashedAt?: number;
+  template?: true;
+  conflictAt?: number;
+}
+
 export interface BoardContent<File = BoardImage> {
   id: string;
   title: string;
@@ -21,6 +31,7 @@ export interface BoardContent<File = BoardImage> {
   elements: BoardElement[];
   settings: Record<string, unknown>;
   files: Record<string, File>;
+  management?: BoardManagement;
 }
 
 export type CloudBoard = BoardContent<string>;
@@ -59,13 +70,26 @@ export function parseBoard<File>(value: unknown, validFile: (value: unknown) => 
   for (const [id, file] of Object.entries(value.files)) {
     if (!elementIdIsValid(id) || !validFile(file)) return null;
   }
+  const management = value.management;
+  if (management !== undefined && (!record(management)
+    || !['pinned', 'archived', 'template'].every((key) => management[key] === undefined || management[key] === true)
+    || !['trashedAt', 'conflictAt'].every((key) => management[key] === undefined
+      || (typeof management[key] === 'number' && Number.isFinite(management[key]) && management[key] > 0)))) return null;
   return { id: value.id, title: value.title, updatedAt: value.updatedAt,
-    elements: value.elements as BoardElement[], settings: value.settings, files: value.files as Record<string, File> };
+    elements: value.elements as BoardElement[], settings: value.settings, files: value.files as Record<string, File>,
+    ...(management && { management: {
+      ...(management.pinned === true && { pinned: true }),
+      ...(management.archived === true && { archived: true }),
+      ...(management.template === true && { template: true }),
+      ...(typeof management.trashedAt === 'number' && { trashedAt: management.trashedAt }),
+      ...(typeof management.conflictAt === 'number' && { conflictAt: management.conflictAt }),
+    } }) };
 }
 
 export function boardContentIsEqual<File>(first: BoardContent<File>, second: BoardContent<File>): boolean {
   return equal(first.title, second.title) && equal(first.elements, second.elements)
-    && equal(first.settings, second.settings) && equal(first.files, second.files);
+    && equal(first.settings, second.settings) && equal(first.files, second.files)
+    && equal(first.management ?? {}, second.management ?? {});
 }
 
 function equal(first: unknown, second: unknown): boolean {
@@ -78,28 +102,48 @@ function equal(first: unknown, second: unknown): boolean {
   );
 }
 
+function comparableElement(element: BoardElement | undefined): BoardElement | undefined {
+  if (!element) return undefined;
+  const content = { ...element };
+  delete content.version;
+  delete content.versionNonce;
+  delete content.updated;
+  if (Array.isArray(content.boundElements) && content.boundElements.length === 0) content.boundElements = null;
+  return content;
+}
+
 export function mergeBoardContent<File>(
   base: BoardContent<File>,
   local: BoardContent<File>,
   remote: BoardContent<File>,
 ): { board: BoardContent<File>; conflict: boolean } {
   let conflict = false;
-  const mergeValue = <T,>(before: T, ours: T, theirs: T): T => {
-    if (equal(ours, theirs) || equal(before, theirs)) return ours;
-    if (!equal(before, ours)) conflict = true;
+  const mergeValue = <T,>(before: T, ours: T, theirs: T, same: (a: T, b: T) => boolean = equal): T => {
+    if (same(ours, theirs)) return theirs;
+    if (same(before, theirs)) return ours;
+    if (!same(before, ours)) conflict = true;
     return theirs;
   };
-  const mergeEntries = <T,>(before: Record<string, T>, ours: Record<string, T>, theirs: Record<string, T>) => {
+  const mergeEntries = <T,>(before: Record<string, T>, ours: Record<string, T>, theirs: Record<string, T>,
+    same: (a: T | undefined, b: T | undefined) => boolean = equal) => {
     return Object.fromEntries([...new Set([...Object.keys(theirs), ...Object.keys(ours)])].flatMap((key) => {
-      const value = mergeValue(owns(before, key) ? before[key] : undefined,
-        owns(ours, key) ? ours[key] : undefined, owns(theirs, key) ? theirs[key] : undefined);
+      const baseValue = owns(before, key) ? before[key] : undefined;
+      const localValue = owns(ours, key) ? ours[key] : undefined;
+      const remoteValue = owns(theirs, key) ? theirs[key] : undefined;
+      const value = mergeValue(baseValue, localValue, remoteValue, same);
       return value === undefined ? [] : [[key, value]];
     }));
   };
   const byId = (elements: BoardElement[]) => Object.fromEntries(elements.map((element) => [element.id, element]));
-  const elements = Object.values(mergeEntries(byId(base.elements), byId(local.elements), byId(remote.elements)));
+  let elements = Object.values(mergeEntries(byId(base.elements), byId(local.elements), byId(remote.elements),
+    (a, b) => a === b || equal(comparableElement(a), comparableElement(b))));
   if (elements.every((element) => typeof element.index === 'string')) {
-    elements.sort((a, b) => a.index! < b.index! ? -1 : a.index! > b.index! ? 1 : 0);
+    elements.sort((a, b) => a.index! < b.index! ? -1 : a.index! > b.index! ? 1 : a.id < b.id ? -1 : 1);
+    // Two offline inserts can pick the same index. Repair it before either editor opens the result.
+    if (new Set(elements.map((element) => element.index)).size !== elements.length) {
+      const indices = generateNKeysBetween(null, null, elements.length);
+      elements = elements.map((element, index) => ({ ...element, index: indices[index] }));
+    }
   }
   const board = {
     ...remote,
@@ -108,6 +152,7 @@ export function mergeBoardContent<File>(
     elements,
     settings: mergeEntries(base.settings, local.settings, remote.settings),
     files: mergeEntries(base.files, local.files, remote.files),
+    management: mergeEntries({ ...base.management }, { ...local.management }, { ...remote.management }),
   };
   return { board, conflict };
 }

@@ -110,6 +110,7 @@ test('two devices sync existing boards and images, merge offline drawings, and k
     await expect.poll(() => readRemote()?.elements.map(({ type }) => type) ?? []).toContain('rectangle');
     await other.setOffline(false);
     await expect.poll(() => readRemote()?.elements.map(({ type }) => type).sort()).toEqual(['ellipse', 'image', 'rectangle']);
+    expect(new Set(readRemote()?.elements.map(({ index }) => index)).size).toBe(3);
     await first.getByRole('button', { name: /同步白板|查看同步更新/ }).click();
     await expect(first.getByText('白板已同步', { exact: true })).toBeVisible();
 
@@ -126,6 +127,16 @@ test('two devices sync existing boards and images, merge offline drawings, and k
     await second.getByRole('button', { name: /同步白板|查看同步更新/ }).click();
     await expect.poll(() => sqlite.prepare("SELECT body FROM whiteboard_chunks WHERE kind = 'board'").all()
       .map(({ body }) => JSON.parse(body as string).title)).toContain('另一端改名（冲突副本）');
+
+    await second.getByRole('button', { name: '白板列表', exact: true }).click();
+    const library = second.getByRole('dialog', { name: '白板列表' });
+    await library.getByRole('article', { name: '电脑改名', exact: true }).getByRole('button', { name: '移到回收站' }).click();
+    await expect.poll(() => Boolean(readRemote()?.management?.trashedAt)).toBe(true);
+    await first.getByRole('button', { name: /同步白板|查看同步更新/ }).click();
+    await expect(first.getByLabel('打开白板').getByRole('option', { name: '电脑改名', exact: true })).toHaveCount(0);
+    await library.getByRole('button', { name: '回收站', exact: true }).click();
+    await library.getByRole('article', { name: '电脑改名', exact: true }).getByRole('button', { name: '恢复白板' }).click();
+    await expect.poll(() => readRemote()?.management?.trashedAt).toBeUndefined();
   } finally {
     await Promise.all([desktop.close(), other.close()]);
     sqlite.close();

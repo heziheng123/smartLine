@@ -29,7 +29,7 @@ import { cleanExpiredVoiceAudio, eraseVoiceAudio, localReviewDeviceId, prepareVo
 import AnnotatedReviewText from '@/review/components/AnnotatedReviewText';
 import ReviewArchive from '@/review/components/ReviewArchive';
 import VoiceCaptureButton from '@/review/components/VoiceCaptureButton';
-import { loadDailyReviews, loadReviewSyncStates, loadReviewTextDrafts, saveDailyReview, updateDailyReviews, saveReviewTextDrafts, type ReviewSyncState } from '@/review/repository';
+import { REVIEW_SYNC_CHANGED, loadDailyReviews, loadReviewSyncStates, loadReviewTextDrafts, saveDailyReview, updateDailyReviews, saveReviewTextDrafts, type ReviewSyncState } from '@/review/repository';
 import { enqueueReviewSync, fetchRemoteReview, flushReviewOutbox, recordReviewRemoteConflict, recordReviewServerRevision, resolveReviewConflict, sterilizeAsrDraft, structureReview, transcribeVoiceSegment, type PersonalTerm } from '@/review/sync';
 import { useAuth } from '@/auth/AuthContext';
 import { todayStr } from '@/utils/dateSafe';
@@ -66,7 +66,8 @@ export default function ReviewView({ targetDate, onClose, initialMode = 'today' 
   const [pageMode, setPageMode] = useState<'today' | 'archive'>(initialMode);
   const viewRef = useRef<HTMLElement | null>(null);
   const reviewsRef = useRef<DailyReview[] | null>(null);
-  const syncEnabled = auth.enabled && auth.status === 'authenticated';
+  const owner = auth.enabled && auth.status === 'authenticated' ? auth.userId : undefined;
+  const syncEnabled = Boolean(owner);
   const reviewsReady = reviews !== null;
   const publishReview = useCallback((next: DailyReview) => {
     const nextReviews = [...(reviewsRef.current ?? []).filter((item) => item.id !== next.id), next]
@@ -105,28 +106,37 @@ export default function ReviewView({ targetDate, onClose, initialMode = 'today' 
 
   const flushSync = useCallback(() => {
     if (!syncEnabled) return;
-    void flushReviewOutbox().then(setSyncStates).catch(() => setStorageError('同步队列读取失败，本机内容仍已保存。'));
-  }, [syncEnabled]);
+    void flushReviewOutbox(owner).then(setSyncStates).catch(() => setStorageError('同步队列读取失败，本机内容仍已保存。'));
+  }, [owner, syncEnabled]);
 
   useEffect(() => {
     if (!syncEnabled) return;
-    flushSync();
-    window.addEventListener('online', flushSync);
-    return () => window.removeEventListener('online', flushSync);
-  }, [flushSync, syncEnabled]);
+    let active = true;
+    let sequence = 0;
+    const refresh = () => {
+      const current = ++sequence;
+      void loadReviewSyncStates().then((states) => {
+        if (active && current === sequence) setSyncStates(states);
+      }).catch(() => {
+        if (active && current === sequence) setStorageError('同步队列读取失败，本机内容仍已保存。');
+      });
+    };
+    window.addEventListener(REVIEW_SYNC_CHANGED, refresh);
+    return () => { active = false; window.removeEventListener(REVIEW_SYNC_CHANGED, refresh); };
+  }, [syncEnabled]);
 
   useEffect(() => {
     if (!syncEnabled || !reviewsReady) return;
     let active = true;
-    void fetchRemoteReview(reviewDate).then((remote) => {
+    void fetchRemoteReview(reviewDate, owner).then((remote) => {
       if (!active || !remote || reviewsRef.current?.some((item) => item.reviewDate === reviewDate)) return;
       publishReview(remote.review);
       void saveDailyReview(remote.review).catch(() => setStorageError('云端复盘未能缓存到本机。'));
-      void recordReviewServerRevision(remote.review.id, remote.serverRevision).then(setSyncStates)
+      void recordReviewServerRevision(remote.review.id, remote.serverRevision, owner).then(setSyncStates)
         .catch(() => setStorageError('云端复盘版本未能保存，请稍后重试同步。'));
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [reviewDate, syncEnabled, reviewsReady, publishReview]);
+  }, [owner, reviewDate, syncEnabled, reviewsReady, publishReview]);
 
   const review = useMemo(() => reviews?.find((item) => item.reviewDate === reviewDate) ?? null, [reviewDate, reviews]);
   const update = useCallback((next: DailyReview, shouldSync = true) => {
@@ -138,15 +148,15 @@ export default function ReviewView({ targetDate, onClose, initialMode = 'today' 
       catch (error) { console.error('[review] 本机保存失败', error); setStorageError('本机保存失败，请暂时不要关闭页面。'); return null; }
       let queued: Record<string, ReviewSyncState> | null = null;
       if (shouldSync && syncEnabled) {
-        try { queued = await enqueueReviewSync(next); setSyncStates(queued); }
+        try { queued = await enqueueReviewSync(next, owner); setSyncStates(queued); }
         catch { setStorageError('同步队列保存失败，本机内容仍会保存。'); }
       }
       if (!queued || queued[next.id]?.status === 'conflict') return queued;
-      try { const states = await flushReviewOutbox(); setSyncStates(states); return states; }
+      try { const states = await flushReviewOutbox(owner); setSyncStates(states); return states; }
       catch { setStorageError('同步失败，本机内容和待传队列仍已保存。'); return queued; }
     };
     return persist();
-  }, [syncEnabled, publishReview]);
+  }, [owner, syncEnabled, publishReview]);
   const current = review ?? createDailyReview(reviewDate);
   const currentItems = activeReviewItems(current);
   const sourceText = textDrafts?.[reviewDate] ?? '';
@@ -175,13 +185,13 @@ export default function ReviewView({ targetDate, onClose, initialMode = 'today' 
     await update(processing, false);
     try {
       try {
-        setSyncStates(await enqueueReviewSync(processing));
-        const states = await flushReviewOutbox();
+        setSyncStates(await enqueueReviewSync(processing, owner));
+        const states = await flushReviewOutbox(owner);
         setSyncStates(states);
         if (states[processing.id]?.status !== 'synced') throw new Error('请先联网同步这段语音的记录，再重试识别。');
         const wav = await prepareVoiceWav({ segmentId, ...voice.audio });
         const receipt = await transcribeVoiceSegment(processing.reviewDate, segmentId, wav, force, personalTerms);
-        setSyncStates(await recordReviewServerRevision(receipt.review.id, receipt.serverRevision));
+        setSyncStates(await recordReviewServerRevision(receipt.review.id, receipt.serverRevision, owner));
         const latest = reviewsRef.current?.find((item) => item.id === processing.id);
         const receivedVoice = receipt.review.inputSegments.find((segment): segment is VoiceInputSegment => segment.id === segmentId && segment.type === 'voice');
         if (latest) {
@@ -191,7 +201,7 @@ export default function ReviewView({ targetDate, onClose, initialMode = 'today' 
           publishReview(next);
           await saveDailyReview(next);
           if (latest !== processing) {
-            setSyncStates(await enqueueReviewSync(next));
+            setSyncStates(await enqueueReviewSync(next, owner));
             flushSync();
           }
         }
@@ -310,11 +320,12 @@ export default function ReviewView({ targetDate, onClose, initialMode = 'today' 
     finally { setIsStructuring(false); }
   };
   const resolveConflict = () => {
-    void resolveReviewConflict(current).then(({ states, review: merged }) => { update(merged, false); setSyncStates(states); return flushReviewOutbox(); }).then(setSyncStates).catch(() => setStorageError('冲突处理未能加入同步队列。'));
+    void resolveReviewConflict(current, owner).then(({ states, review: merged }) => { update(merged, false); setSyncStates(states); return flushReviewOutbox(owner); }).then(setSyncStates).catch(() => setStorageError('冲突处理未能加入同步队列。'));
   };
 
   if (!reviews || !textDrafts || !syncStates) return <div className="review-view review-view--loading" role="status">正在打开复盘…</div>;
-  const syncState = syncStates[current.id] ?? { serverRevision: null, status: 'local_only' as const };
+  const accountStates = Object.fromEntries(Object.entries(syncStates).filter(([, state]) => !state.ownerId || state.ownerId === owner));
+  const syncState = accountStates[current.id] ?? { serverRevision: null, status: 'local_only' as const };
 
   return (
     <main ref={viewRef} className={`review-view ${pageMode === 'archive' ? 'review-view--archive' : ''}`} aria-label="每日复盘">
@@ -332,14 +343,14 @@ export default function ReviewView({ targetDate, onClose, initialMode = 'today' 
       </nav>
       {storageError && <p className="review-storage-error" role="alert">{storageError}</p>}
       {aiError && <p className="review-storage-error" role="alert">{aiError}</p>}
-      {pageMode === 'archive' ? <ReviewArchive key={auth.userId ?? 'local'} reviews={reviews} textDrafts={textDrafts} syncStates={syncStates} syncEnabled={syncEnabled} onOpenDate={(date, remote) => {
+      {pageMode === 'archive' ? <ReviewArchive key={auth.userId ?? 'local'} reviews={reviews} textDrafts={textDrafts} syncStates={accountStates} syncEnabled={syncEnabled} onOpenDate={(date, remote) => {
         const local = reviewsRef.current?.find((item) => item.reviewDate === date);
         if (!local && remote) {
           publishReview(remote.review);
           void saveDailyReview(remote.review).catch(() => setStorageError('云端复盘未能缓存到本机。'));
-          void recordReviewServerRevision(remote.review.id, remote.serverRevision).then(setSyncStates).catch(() => setStorageError('云端版本未能保存，请稍后重试同步。'));
-        } else if (local && remote && remote.serverRevision > (syncStates[local.id]?.serverRevision ?? 0)) {
-          void recordReviewRemoteConflict(local.id, remote).then(setSyncStates)
+          void recordReviewServerRevision(remote.review.id, remote.serverRevision, owner).then(setSyncStates).catch(() => setStorageError('云端版本未能保存，请稍后重试同步。'));
+        } else if (local && remote && remote.serverRevision > (accountStates[local.id]?.serverRevision ?? 0)) {
+          void recordReviewRemoteConflict(local.id, remote, owner).then(setSyncStates)
             .catch(() => setStorageError('同步冲突状态未能保存，请暂时不要关闭页面。'));
         }
         setReviewDate(date);

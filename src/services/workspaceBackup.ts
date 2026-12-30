@@ -770,8 +770,8 @@ export async function restoreWorkspaceBackup(
 ): Promise<void> {
   const dailyErrors = Object.entries(backup.daily.schedules).flatMap(([date, schedule]) => dailyPlacementErrors(date, schedule));
   if (dailyErrors.length) throw new Error(dailyErrors.join('\n'));
-  await createLocalSnapshot('恢复完整工作区前');
   const before = await createWorkspaceBackupWithMindMap();
+  await createWorkspaceSnapshot(before, '恢复完整工作区前');
   const preferencesKey = 'smart-timeline-view-preferences-v2';
   const previousPreferences = localStorage.getItem(preferencesKey);
   const apply = async (source: WorkspaceBackup) => {
@@ -803,6 +803,7 @@ export async function restoreWorkspaceBackup(
       persistDailySchedules(useDailyScheduleStore.getState().schedules),
     ]);
   };
+  let rollbackReviews: (() => Promise<void>) | undefined;
   try {
     await apply(backup);
     if (backup.settings?.timelineViewPreferences !== undefined) {
@@ -812,14 +813,19 @@ export async function restoreWorkspaceBackup(
       await mindMapRepository.replaceFromBundle(backup.mindMap);
       await useMindMapStore.getState().reloadFromRepository();
     }
-    if (backup.reviews) await restoreReviewBackup(backup.reviews);
+    if (backup.reviews) rollbackReviews = await restoreReviewBackup(backup.reviews);
     if (backup.whiteboards) await restoreWhiteboardBackup(backup.whiteboards);
   } catch (error) {
     try {
-      await apply(before);
-      if (before.mindMap) {
-        await mindMapRepository.replaceFromBundle(before.mindMap);
-        await useMindMapStore.getState().reloadFromRepository();
+      const results = await Promise.allSettled([
+        apply(before),
+        rollbackReviews?.(),
+        backup.mindMap && before.mindMap
+          ? mindMapRepository.replaceFromBundle(before.mindMap).then(() => useMindMapStore.getState().reloadFromRepository())
+          : undefined,
+      ]);
+      if (results.some((result) => result.status === 'rejected')) {
+        throw new Error('恢复失败，且自动回滚未全部完成。恢复前的内容已存为本地快照。');
       }
     } finally {
       if (previousPreferences === null) localStorage.removeItem(preferencesKey);

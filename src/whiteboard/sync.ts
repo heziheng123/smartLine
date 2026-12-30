@@ -1,12 +1,15 @@
 import { boardContentIsEqual, boardIdIsValid, imageContentKey, imageIsValid, imageKeyIsValid, mergeBoardContent, parseBoard,
   type BoardContent, type BoardImage, type CloudBoard } from './model';
-import { applyCloudBoard, confirmCloudBoard, fromBoardContent, getBoard, listBoards, setWhiteboardAccount,
+import { applyCloudBoard, confirmCloudBoard, fromBoardContent, getBoard, listBoardSyncEntries, setWhiteboardAccount,
   subscribeToBoards, toBoardContent, type Whiteboard } from './repository';
 
 type CloudVersion = NonNullable<Whiteboard['cloud']>;
 type SyncState = 'syncing' | 'synced' | 'offline' | 'error';
+const conflictOwners = new Set<string>();
+export const whiteboardHasConflictCopy = (owner: string) => conflictOwners.has(owner);
 const jobs = new Map<string, Promise<void>>();
 const states = new Map<string, SyncState>();
+const localChanges = new Map<string, number>();
 const listeners = new Set<() => void>();
 
 export const whiteboardSyncState = (owner: string) => states.get(owner) ?? 'offline';
@@ -157,16 +160,25 @@ export function syncWhiteboards(owner: string): Promise<void> {
     publish(owner, 'offline');
     return Promise.resolve();
   }
+  const localChange = localChanges.get(owner);
   publish(owner, 'syncing');
   const work = (async () => {
-    const [local, remote] = await Promise.all([listBoards(owner), getCloudDirectory(owner)]);
-    const ids = [...new Set([...remote.keys(), ...local.map(({ id }) => id)])];
+    const [local, remote] = await Promise.all([listBoardSyncEntries(owner), getCloudDirectory(owner)]);
+    const ids = new Set([...remote.keys(), ...local.map(({ id }) => id)]);
+    for (const { id, confirmedEtag } of local) {
+      if (confirmedEtag && confirmedEtag === remote.get(id)) ids.delete(id);
+    }
+    const changed = [...ids];
     let failed = false;
-    for (let offset = 0; offset < ids.length; offset += 4) {
-      const batch = await Promise.allSettled(ids.slice(offset, offset + 4).map((id) => syncBoard(owner, id, remote.get(id))));
+    for (let offset = 0; offset < changed.length; offset += 4) {
+      const batch = await Promise.allSettled(changed.slice(offset, offset + 4).map((id) => syncBoard(owner, id, remote.get(id))));
       failed ||= batch.some(({ status }) => status === 'rejected');
     }
-    publish(owner, failed ? 'error' : 'synced');
+    const latest = changed.length ? await listBoardSyncEntries(owner) : local;
+    if (latest.some(({ conflictAt }) => conflictAt)) conflictOwners.add(owner);
+    else conflictOwners.delete(owner);
+    const pending = localChange !== localChanges.get(owner) || latest.some(({ confirmedEtag }) => !confirmedEtag);
+    publish(owner, !navigator.onLine ? 'offline' : failed ? 'error' : pending ? 'syncing' : 'synced');
   })().catch(() => publish(owner, navigator.onLine ? 'error' : 'offline'))
     .finally(() => jobs.delete(owner));
   jobs.set(owner, work);
@@ -177,11 +189,18 @@ export function startWhiteboardSync(owner?: string): () => void {
   setWhiteboardAccount(owner);
   if (!owner) return () => undefined;
   let timeout: number | undefined;
+  let stopped = false;
   const sync = () => { void syncWhiteboards(owner); };
   const onLocal = subscribeToBoards((source) => {
     if (source !== 'local') return;
+    localChanges.set(owner, (localChanges.get(owner) ?? 0) + 1);
+    publish(owner, navigator.onLine ? 'syncing' : 'offline');
     window.clearTimeout(timeout);
-    timeout = window.setTimeout(sync, 500);
+    timeout = window.setTimeout(() => {
+      const inFlight = jobs.get(owner);
+      if (inFlight) void inFlight.then(() => { if (!stopped) sync(); });
+      else sync();
+    }, 500);
   });
   const onVisible = () => { if (document.visibilityState === 'visible') sync(); };
   const offline = () => publish(owner, 'offline');
@@ -191,6 +210,7 @@ export function startWhiteboardSync(owner?: string): () => void {
   document.addEventListener('visibilitychange', onVisible);
   sync();
   return () => {
+    stopped = true;
     setWhiteboardAccount(undefined);
     onLocal();
     window.clearTimeout(timeout);

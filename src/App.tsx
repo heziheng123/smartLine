@@ -30,7 +30,7 @@ import {
   MOTION_EASE_EXIT,
 } from '@/motion/system';
 import { MIND_MAP_ENABLED } from '@/mindMap/config';
-import { startWhiteboardSync } from '@/whiteboard/sync';
+import { useWorkspaceLifecycle } from '@/hooks/useWorkspaceLifecycle';
 
 import '@/styles/design-tokens.css';
 import '@/styles/confirmation.css';
@@ -127,15 +127,10 @@ import { useEbbStore } from '@/ebb/store';
 import { useDailyScheduleStore } from '@/components/dailySchedule/store';
 import { useLifeMapStore } from '@/lifeMap/store';
 import type { DailyNavigationRequest, WeekMatrixContext } from '@/services/actionBridge';
-import { createLocalSnapshot } from '@/services/workspaceBackup';
 import {
-  pauseWorkspaceVerification,
-  resumeConfiguredWorkspace,
   WORKSPACE_CONFLICT_EVENT,
 } from '@/services/workspaceSync';
-import { startWorkspaceCrossTabDataSync, startWorkspaceQueueTracking, WORKSPACE_QUEUE_ERROR_EVENT } from '@/services/workspaceOfflineQueue';
-import { disconnectWorkspace } from '@/services/workspaceSync';
-import { isCurrentTabSyncLeader, readWorkspaceTabLeadershipEpoch, startWorkspaceTabCoordinator } from '@/services/workspaceTabCoordinator';
+import { WORKSPACE_QUEUE_ERROR_EVENT } from '@/services/workspaceOfflineQueue';
 import { requestConfirmation } from '@/services/confirmation';
 import { clearRetiredFeatureArchives, clearRetiredFeatureData } from '@/services/retiredFeatureData';
 import { useAuth } from '@/auth/AuthContext';
@@ -208,8 +203,6 @@ const PANEL_MOTION_VARIANTS: Variants = {
 
 const App: React.FC = () => {
   const auth = useAuth();
-  const whiteboardOwner = auth.enabled && auth.status === 'authenticated' ? auth.userId : undefined;
-  React.useEffect(() => startWhiteboardSync(whiteboardOwner), [whiteboardOwner]);
   const prefersReducedMotion = useReducedMotion();
   const isPhoneLayout = usePhoneLayout();
   const { isHydrated: isGraphHydrated, hydrateStore: hydrateGraphStore } = useGraphStore(
@@ -531,64 +524,17 @@ const App: React.FC = () => {
     return dayjs().year();
   });
   const hasAlignedDisplayYear = React.useRef(false);
-  const hasAttemptedAutoReconnect = React.useRef(false);
-  const hasStartedHydration = React.useRef(false);
   const handleViewChangeRef = React.useRef(handleViewChange);
   React.useEffect(() => {
     handleViewChangeRef.current = handleViewChange;
   }, [handleViewChange]);
 
-  // 异步加载 IndexedDB 数据
-  React.useEffect(() => {
-    if (hasStartedHydration.current) return;
-    hasStartedHydration.current = true;
-    if (!isHydrated) {
-      hydrateStore();
-    }
-    // 旧 Life Store 已停止独立写入，但仍是迁移更新和灾难恢复的数据来源，
-    // 因此继续尽早恢复，避免地图工作区读取到默认空状态。
-    if (!isLifeMapHydrated) {
-      hydrateLifeMapStore();
-    }
-    const hydrateSecondaryStores = () => {
-      if (!isGraphHydrated) hydrateGraphStore();
-      if (!isEbbHydrated) hydrateEbbStore();
-      if (!isDailyHydrated) hydrateDailyStore();
-    };
-    const requestIdle = window.requestIdleCallback;
-    if (typeof requestIdle === 'function') {
-      requestIdle(hydrateSecondaryStores, { timeout: 800 });
-    } else {
-      globalThis.setTimeout(hydrateSecondaryStores, 50);
-    }
-  }, [
-    isHydrated,
-    hydrateStore,
-    isGraphHydrated,
-    hydrateGraphStore,
-    isEbbHydrated,
-    hydrateEbbStore,
-    isDailyHydrated,
-    hydrateDailyStore,
-    isLifeMapHydrated,
-    hydrateLifeMapStore,
-  ]);
-
-  React.useEffect(() => {
-    // “应用已就绪”意味着所有业务与恢复数据域均已恢复，避免自动化或用户操作
-    // 与任一模块的异步 hydration 发生竞争。
-    if (!isHydrated || !isGraphHydrated || !isEbbHydrated || !isDailyHydrated || !isLifeMapHydrated) return;
-    let secondFrame = 0;
-    const firstFrame = window.requestAnimationFrame(() => {
-      secondFrame = window.requestAnimationFrame(() => {
-        window.dispatchEvent(new Event('smartline:app-ready'));
-      });
-    });
-    return () => {
-      window.cancelAnimationFrame(firstFrame);
-      window.cancelAnimationFrame(secondFrame);
-    };
-  }, [isHydrated, isGraphHydrated, isEbbHydrated, isDailyHydrated, isLifeMapHydrated]);
+  useWorkspaceLifecycle({
+    auth, setSyncNotice,
+    isHydrated, isGraphHydrated, isEbbHydrated, isDailyHydrated, isLifeMapHydrated,
+    hydrateStore, hydrateGraphStore, hydrateEbbStore, hydrateDailyStore, hydrateLifeMapStore,
+    timelineLiveStatus, ebbLiveStatus, dailyLiveStatus, graphLiveStatus, lifeMapLiveStatus,
+  });
 
   React.useEffect(() => {
     if (!isHydrated || hasAlignedDisplayYear.current) return;
@@ -599,83 +545,6 @@ const App: React.FC = () => {
     hasAlignedDisplayYear.current = true;
     setDisplayYear(Math.min(...years));
   }, [isHydrated, tasks]);
-
-  React.useEffect(() => {
-    if (
-      !isHydrated
-      || !isGraphHydrated
-      || !isEbbHydrated
-      || !isDailyHydrated
-      || !isLifeMapHydrated
-      || hasAttemptedAutoReconnect.current
-    ) {
-      return;
-    }
-
-    hasAttemptedAutoReconnect.current = true;
-    const reconnect = () => {
-      const leaderEpoch = readWorkspaceTabLeadershipEpoch();
-      if (
-        document.visibilityState === 'hidden'
-        || !isCurrentTabSyncLeader()
-      ) return;
-      void resumeConfiguredWorkspace(
-        auth.userId || auth.login,
-        auth.login,
-        () => isCurrentTabSyncLeader() && readWorkspaceTabLeadershipEpoch() === leaderEpoch,
-      ).catch((error) => {
-        setSyncNotice(error instanceof Error ? error.message : '云端工作区重新连接失败。');
-      });
-    };
-    const stopCoordinator = startWorkspaceTabCoordinator({
-      onLeader: reconnect,
-      onFollower: () => disconnectWorkspace(false),
-    });
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        pauseWorkspaceVerification();
-        return;
-      }
-      reconnect();
-    };
-    window.addEventListener('online', reconnect);
-    window.addEventListener('pageshow', reconnect);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => {
-      window.removeEventListener('online', reconnect);
-      window.removeEventListener('pageshow', reconnect);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      stopCoordinator();
-    };
-  }, [isHydrated, isGraphHydrated, isEbbHydrated, isDailyHydrated, isLifeMapHydrated, auth.login, auth.userId]);
-
-  React.useEffect(() => {
-    if (!isHydrated || !isGraphHydrated || !isEbbHydrated || !isDailyHydrated || !isLifeMapHydrated) return;
-    const stopTracking = startWorkspaceQueueTracking();
-    const stopCrossTab = startWorkspaceCrossTabDataSync();
-    return () => { stopTracking(); stopCrossTab(); };
-  }, [isHydrated, isGraphHydrated, isEbbHydrated, isDailyHydrated, isLifeMapHydrated]);
-
-  React.useEffect(() => {
-    if (!isHydrated || !isGraphHydrated || !isEbbHydrated || !isDailyHydrated || !isLifeMapHydrated) return;
-    const stores = [
-      useTimelineStore.getState(),
-      useEbbStore.getState(),
-      useDailyScheduleStore.getState(),
-      useGraphStore.getState(),
-      useLifeMapStore.getState(),
-    ];
-    const syncEnabled = stores.some((state) => state.syncEnabled);
-    const allConnected = [timelineLiveStatus, ebbLiveStatus, dailyLiveStatus, graphLiveStatus, lifeMapLiveStatus]
-      .every((status) => status === 'connected');
-    if (syncEnabled && !allConnected) return;
-    const today = dayjs().format('YYYY-MM-DD');
-    const key = 'smart-line-last-auto-snapshot-date';
-    if (localStorage.getItem(key) === today) return;
-    createLocalSnapshot('每日自动快照')
-      .then(() => localStorage.setItem(key, today))
-      .catch((error) => console.warn('[workspace] 自动快照失败：', error));
-  }, [isHydrated, isGraphHydrated, isEbbHydrated, isDailyHydrated, isLifeMapHydrated, timelineLiveStatus, ebbLiveStatus, dailyLiveStatus, graphLiveStatus, lifeMapLiveStatus]);
 
   React.useEffect(() => {
     if (timelineLiveStatus) {

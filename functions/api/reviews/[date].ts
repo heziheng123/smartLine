@@ -20,6 +20,10 @@ async function access({ env, request, params }: FunctionContext): Promise<{ env:
   if (!isDate(params.date)) return jsonResponse({ error: 'Invalid review date.' }, 400);
   const session = await readSession(request, env);
   if (!session) return jsonResponse({ error: 'Authentication required.' }, 401);
+  const expectedAccount = request.headers.get('X-SmartLine-Account');
+  if (expectedAccount && expectedAccount !== `gh_${session.githubUserId}`) {
+    return jsonResponse({ error: 'The active account changed.' }, 403);
+  }
   return { env, userId: session.githubUserId, date: params.date };
 }
 

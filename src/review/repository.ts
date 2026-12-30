@@ -9,8 +9,14 @@ const TEXT_DRAFTS_KEY = 'daily-review-text-drafts-v1';
 const OUTBOX_KEY = 'daily-review-outbox-v1';
 const SYNC_STATES_KEY = 'daily-review-sync-states-v1';
 let writes = Promise.resolve();
+export const REVIEW_SYNC_CHANGED = 'smartline:review-sync-changed';
+
+function announceReviewChange() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(REVIEW_SYNC_CHANGED));
+}
 
 export interface ReviewSyncState {
+  ownerId?: string;
   serverRevision: number | null;
   status: 'local_only' | 'sync_pending' | 'synced' | 'sync_error' | 'conflict';
   error?: string;
@@ -18,6 +24,7 @@ export interface ReviewSyncState {
 }
 
 export interface ReviewOutboxJob {
+  ownerId?: string;
   operationId: string;
   review: DailyReview;
   baseRevision: number | null;
@@ -50,14 +57,25 @@ export async function exportReviewBackup(): Promise<ReviewBackupBundle> {
   return { version: 1, reviews, textDrafts };
 }
 
-export function restoreReviewBackup(bundle: ReviewBackupBundle): Promise<void> {
+export async function restoreReviewBackup(bundle: ReviewBackupBundle): Promise<() => Promise<void>> {
   const writes = [
     { key: REVIEWS_KEY, value: bundle.reviews },
     { key: TEXT_DRAFTS_KEY, value: bundle.textDrafts },
     { key: OUTBOX_KEY, value: [] },
     { key: SYNC_STATES_KEY, value: {} },
   ];
-  return queueWrite(() => storage.mutateItems(writes.map(({ key }) => key), () => ({ result: undefined, writes })));
+  const keys = writes.map(({ key }) => key);
+  let previous: unknown[] = [];
+  await queueWrite(() => storage.mutateItems(keys, (values) => {
+    previous = values;
+    return { result: undefined, writes };
+  }));
+  return () => queueWrite(() => storage.mutateItems(keys, () => ({
+    result: undefined,
+    writes: keys.map((key, index) => ({
+      key, value: previous[index] ?? (key === REVIEWS_KEY || key === OUTBOX_KEY ? [] : {}),
+    })),
+  })));
 }
 
 function normalizeVersion(value: unknown, fallback: ReviewVersion): ReviewVersion {
@@ -163,11 +181,11 @@ export function mutateReviewSync<T>(mutate: (
     if (next.jobs) writes.push({ key: OUTBOX_KEY, value: next.jobs });
     if (next.states) writes.push({ key: SYNC_STATES_KEY, value: next.states });
     return { result: next.result, writes };
-  });
+  }).then((result) => { announceReviewChange(); return result; });
 }
 
 function queueWrite(operation: () => Promise<unknown>): Promise<void> {
-  const next = writes.catch(() => undefined).then(operation).then(() => undefined);
+  const next = writes.catch(() => undefined).then(operation).then(announceReviewChange);
   writes = next;
   return next;
 }
