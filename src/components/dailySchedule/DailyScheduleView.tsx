@@ -12,6 +12,7 @@ import '@/styles/daily-review.css';
 import '@/styles/daily-planner.css';
 import { addDays, formatDate, getDayOfWeek } from '@/utils/dateSafe';
 import { projectTasksForDate, reviewTasksForDate } from '@/domain/dailyTaskProjection';
+import { groupScheduleEvents } from '@/domain/homeAgenda';
 import {
   DragDropContext,
   type DragUpdate,
@@ -101,6 +102,7 @@ import {
 } from '@/services/actionBridge';
 import ReviewView from '@/review/components/ReviewView';
 import DailyAgenda from '@/components/home/DailyAgenda';
+import ScheduleEventRows from '@/components/home/ScheduleEventRows';
 import { usePlanningClock } from '@/components/home/useHomeAgenda';
 import type { DailyNavigationRequest } from '@/services/actionBridge';
 
@@ -1105,6 +1107,8 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
     return { config, items, stats: getSlotStats(config, items) };
   }),
     [getSlotItems, getSlotStats, slotConfigs]);
+  const slotEvents = useMemo(() => groupScheduleEvents(daySchedule, slotConfigs), [daySchedule, slotConfigs]);
+  const selectScheduleEvent = (id: string) => onSelectDate(selectedDate, id);
   const dailyOverview = useMemo(() => {
     const stats = slotSections.map((section) => section.stats);
     return {
@@ -1367,6 +1371,9 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
             </div>}
             <div ref={slotScrollRef} className="ds-left">
               <header className="ds-board-heading"><h2>时段安排</h2><span>{dailyOverview.scheduled} 项已排 · {poolItems.length} 项待安排</span></header>
+              {slotEvents.outside.length > 0 && <section className="ds-slot-section" aria-label="时段外事件">
+                <ScheduleEventRows events={slotEvents.outside} onSelect={selectScheduleEvent} />
+              </section>}
               {slotSections.map(({ config, items, stats }) => {
                 const slotId = `ds-slot-${config.slot}`;
                 const target = dropPreview?.destination;
@@ -1378,6 +1385,8 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
                     key={config.slot}
                     config={config}
                     items={items}
+                    fixedEvents={slotEvents[config.slot].length > 0
+                      ? <ScheduleEventRows events={slotEvents[config.slot]} onSelect={selectScheduleEvent} /> : null}
                     stats={stats}
                     current={currentMinute >= config.startHour * 60 && currentMinute < config.endHour * 60}
                     insertionIndex={insertionIndex}

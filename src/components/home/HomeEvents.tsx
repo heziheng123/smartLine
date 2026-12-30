@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { CalendarDays, ChevronDown, Clock3, Flag, List, PanelLeftClose, Plus, X } from 'lucide-react';
 import { minutesToTime, snapToQuarter, timeToMinutes } from '@/components/dailySchedule/conversion';
 import type { TimeBlock } from '@/components/dailySchedule/types';
@@ -20,7 +20,6 @@ function readMode(): EventMode {
 interface HomeEventsProps {
   events: TimeBlock[];
   blocks?: TimeBlock[];
-  highlight?: ReactNode;
   selectedEventId?: string;
   onSelectEvent: (id: string | null) => void;
   convertible: TimeBlock[];
@@ -39,7 +38,7 @@ interface HomeEventsProps {
 }
 
 export default function HomeEvents({
-  events, blocks = events, highlight, selectedEventId, onSelectEvent, convertible, milestones, title, clock, ready, active, focusId, requestId, onAddEvent, onEditEvent, onEditMilestone, onClose, onCollapse,
+  events, blocks = events, selectedEventId, onSelectEvent, convertible, milestones, title, clock, ready, active, focusId, requestId, onAddEvent, onEditEvent, onEditMilestone, onClose, onCollapse,
 }: HomeEventsProps) {
   const titleId = useId();
   const detailsId = useId();
@@ -141,7 +140,6 @@ export default function HomeEvents({
       </div>
     </header>
     <div className={styles.eventScroll}>
-    {highlight}
     {milestones.map((milestone) => <div className={styles.milestone} key={milestone.id}>
       <span>全天</span><Flag size={15} aria-hidden="true" />
       <button type="button" className={styles.itemButton} onClick={() => onEditMilestone(milestone)}>

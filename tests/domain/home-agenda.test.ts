@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildHomeAgenda, nextHomeEvent } from '../../src/domain/homeAgenda';
+import { buildHomeAgenda, groupScheduleEvents, nextHomeEvent } from '../../src/domain/homeAgenda';
 import { DEFAULT_TIME_SLOT_CONFIGS, type TimeBlock } from '../../src/components/dailySchedule/types';
 import { fixedEventMinutesInSlot } from '../../src/components/dailySchedule/conversion';
 import type { SmartTaskBlock, Task } from '../../src/types';
@@ -19,6 +19,16 @@ test('home uses single-day time boundaries and reserves only the occupied part o
   const extending = { ...exam, id: 'extension', startTime: '10:00', endTime: '13:00' };
   assert.equal(fixedEventMinutesInSlot([exam, extending], DEFAULT_TIME_SLOT_CONFIGS[0]), 180);
   assert.equal(fixedEventMinutesInSlot([exam, extending], DEFAULT_TIME_SLOT_CONFIGS[1]), 60);
+});
+
+test('an event appears once, by its start time, including outside custom slots', () => {
+  const spanning = { ...exam, startTime: '11:00', endTime: '13:00' };
+  const outside = { ...exam, id: 'early', startTime: '05:00', endTime: '07:00' };
+  const afternoon = { ...exam, id: 'later', startTime: '12:00', endTime: '13:00' };
+  const task = { ...exam, id: 'task', event: undefined };
+  assert.deepEqual(groupScheduleEvents({ date, items: [], blocks: [afternoon, spanning, outside, task] }, DEFAULT_TIME_SLOT_CONFIGS), {
+    morning: [spanning], afternoon: [afternoon], evening: [], outside: [outside],
+  });
 });
 
 test('home deduplicates project placements, keeps events outside completion counts, and crosses year boundaries', () => {
@@ -73,11 +83,23 @@ test('browsing a future day keeps today-specific attention and upcoming dates an
   };
   const agenda = buildHomeAgenda({
     date: tomorrow, today: date, tasks: [task], archivedNodeIds: new Set(), slots: DEFAULT_TIME_SLOT_CONFIGS,
-    schedules: { [tomorrow]: { date: tomorrow, items: [], blocks: [exam] } },
+    schedules: {
+      [tomorrow]: { date: tomorrow, items: [], blocks: [exam] },
+      [date]: { date, items: [{
+        id: 'old-slot', sourceId: 'project-blk:project::tomorrow-due', name: '明天到期', source: 'project',
+        timeSlot: 'afternoon', order: 0, duration: 10,
+      }], blocks: [{
+        id: 'planned', sourceId: 'project-blk:project::tomorrow-due', name: '明天到期', source: 'project',
+        startTime: '14:00', endTime: '14:10',
+      }] },
+    },
     reviews: [{ id: 'overdue', topicName: '逾期复习', dueDate: '2026-12-29', roundOrder: 1, isCompleted: false }],
     milestones: [{ id: 'deadline', name: '提交材料', date: nextWeek }],
   });
   assert.deepEqual(agenda.attention.map(({ block }) => block.id), ['today-due']);
+  assert.deepEqual(agenda.deadlineGuidance.map(({ block, suggestedMinutes, plannedMinutes }) => [block.id, suggestedMinutes, plannedMinutes]), [
+    ['today-due', 30, 0], ['tomorrow-due', 15, 10],
+  ]);
   assert.deepEqual(agenda.tasks.map(({ title }) => title), ['明天到期']);
   assert.deepEqual(agenda.events, [exam]);
   assert.deepEqual(agenda.upcoming.map((entry) => entry.date), [tomorrow, nextWeek]);

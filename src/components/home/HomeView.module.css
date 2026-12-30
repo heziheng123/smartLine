@@ -58,34 +58,27 @@
 .primary:disabled { opacity: .55; }
 .textButton { padding: 0 5px; color: var(--ui-primary-hover); }
 .textButton:hover { text-decoration: underline; }
-.feature { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; padding: 7px 12px; border: 0; color: inherit; text-align: start; background: var(--ui-primary-soft); border-radius: var(--ui-card-radius); cursor: pointer; }
+.feature { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 5px 12px; border: 1px solid var(--ui-border); border-radius: 8px; color: inherit; text-align: start; background: var(--ui-surface); cursor: pointer; }
 .feature:hover .featureBody strong { text-decoration: underline; }
-.featureIcon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--ui-surface); color: var(--ui-primary-hover); }
-.featureIcon svg { width: 18px; height: 18px; }
-.featureBody { min-width: 0; overflow-wrap: anywhere; }
-.featureBody strong { margin-inline-end: 8px; font-size: 16px; font-weight: 720; }
-.featureStatus { display: block; color: var(--ui-primary-hover); font-size: 12px; font-weight: 650; }
+.feature:focus-visible { outline: 2px solid var(--ui-primary); outline-offset: 2px; }
+.featureIcon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 6px; background: var(--plan-accent-soft); color: var(--plan-accent); }
+.featureBody { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; gap: 2px 12px; overflow-wrap: anywhere; }
+.featureBody strong { font-size: 13px; font-weight: 670; }
+.featureBody time { color: var(--ds-text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.featureStatus { color: var(--ui-primary-hover); font-size: 12px; font-weight: 650; }
 .featureLocation { display: inline-flex; align-items: center; gap: 5px; color: var(--ui-text-muted); font-size: 12px; }
-.feature > time { font-size: clamp(15px, 2vw, 21px); font-variant-numeric: tabular-nums; font-weight: 750; white-space: nowrap; }
-.eventHighlight { margin: 9px 0 4px; }
-.eventHighlight .feature {
-  grid-template-columns: 24px minmax(0, 1fr);
-  align-items: start;
-  gap: 8px;
-  padding: 9px 8px 9px 10px;
-  border-radius: 7px;
-  background: var(--ds-surface);
-  box-shadow: inset 2px 0 var(--plan-accent-line);
-}
-.eventHighlight .feature:hover { background: var(--plan-accent-wash); }
-.eventHighlight .featureIcon { width: 24px; height: 24px; border-radius: 6px; background: var(--plan-accent-soft); color: var(--plan-accent); }
-.eventHighlight .featureIcon svg { width: 15px; height: 15px; }
-.eventHighlight .featureBody { display: grid; gap: 3px; }
-.eventHighlight .featureStatus { color: var(--plan-accent-hover); font-size: 10px; font-weight: 580; }
-.eventHighlight .featureBody strong { margin: 0; font-size: 13px; font-weight: 630; }
-.eventHighlight .featureBody time, .eventHighlight .featureLocation { color: var(--ds-text-muted); font-size: 11px; }
-.eventHighlight .featureBody time { color: var(--ds-text); font-variant-numeric: tabular-nums; }
-.eventHighlight .featureLocation svg { flex: none; }
+.eventHighlight { min-width: 0; }
+.scheduleEvents { display: grid; gap: 2px; margin: 0; padding: 5px 10px; border-block-end: 1px solid var(--ui-border); list-style: none; }
+.scheduleEvents button { display: flex; width: 100%; min-height: 38px; align-items: center; gap: 9px; padding: 5px 8px; border: 0; border-radius: 6px; color: var(--ui-primary-hover); background: var(--ui-primary-soft); text-align: start; cursor: pointer; }
+.scheduleEvents button:hover { background: var(--ui-surface-muted); }
+.scheduleEvents button:focus-visible { outline: 2px solid var(--ui-primary); outline-offset: 1px; }
+.scheduleEvents button > svg { flex: none; }
+.scheduleEventTitle { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; min-width: 0; gap: 1px 12px; overflow-wrap: anywhere; }
+.scheduleEventTitle strong { font-size: 13px; color: var(--ui-text); }
+.scheduleEventTitle > span { font-size: 11px; font-variant-numeric: tabular-nums; }
+.deadlineGuidance { margin-block: 8px; padding-block-start: 8px; border-block-start: 1px solid var(--ui-border); }
+.deadlineGuidance h3 { margin: 0; font-size: 13px; }
+.deadlineGuidance p { margin: 2px 0 4px; color: var(--ui-text-muted); font-size: 12px; }
 .summaryPanel { min-width: 0; padding: 7px 12px; border: 1px solid var(--ui-border); border-radius: var(--ui-card-radius); background: var(--ui-surface); }
 .panel { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; background: var(--ui-surface); }
 .panelHeader { padding-bottom: 6px; border-bottom: 1px solid var(--ui-border); }
@@ -365,9 +358,7 @@
 }
 @media (max-width: 599px) {
   .summaryPanel { padding-inline: 8px; }
-  .feature { grid-template-columns: 34px minmax(0, 1fr); row-gap: 2px; }
-  .featureIcon { align-self: start; grid-row: 1 / 3; }
-  .feature > time { grid-column: 2; }
+  .scheduleEvents button { min-height: 44px; }
   .upcoming { grid-template-columns: 1fr; gap: 0; }
   .upcoming li + li { border-top: 1px solid var(--ui-border); }
   .task { grid-template-columns: 44px minmax(0, 1fr); gap: 2px; }

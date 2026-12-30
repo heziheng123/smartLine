@@ -128,7 +128,6 @@ export default function DailyAgenda({
     </button>
   </section>;
   const events = <HomeEvents key={date} events={agenda.events} blocks={blocks} convertible={convertible} milestones={agenda.dayMilestones}
-    highlight={eventHighlight}
     selectedEventId={eventSelection?.date === date ? eventSelection.id : undefined}
     onSelectEvent={selectEventDetail}
     title={eventTitle} clock={clock} ready={dailyReady} active={active && (Boolean(eventRail) || drawerVisible)}
@@ -187,6 +186,7 @@ export default function DailyAgenda({
   }
 
   return <><div className={styles.agenda}>
+    {eventHighlight}
     <div className={styles.agendaBar}>
     <div className={styles.shortcuts} role="group" aria-label="计划概览">
       {!eventRail && <button type="button" className={styles.eventPreview}
@@ -206,7 +206,8 @@ export default function DailyAgenda({
       <button type="button" disabled={!ready} aria-expanded={panel === 'tasks'} aria-controls={panel === 'tasks' ? panelId : undefined}
         onClick={() => togglePanel('tasks')}>任务总览 <b>{ready ? `${agenda.completed}/${agenda.tasks.length}` : '…'}</b></button>
       <button type="button" disabled={!ready} aria-expanded={panel === 'attention'} aria-controls={panel === 'attention' ? panelId : undefined}
-        onClick={() => togglePanel('attention')}>需要处理 <b>{ready ? agenda.attention.length : '…'}</b></button>
+        onClick={() => togglePanel('attention')}>需要处理 <b>{ready ? agenda.attention.length : '…'}</b>
+        {ready && agenda.deadlineGuidance.length > 0 && <small>有排期建议</small>}</button>
       <button type="button" disabled={!ready} aria-expanded={panel === 'upcoming'} aria-controls={panel === 'upcoming' ? panelId : undefined}
         onClick={() => togglePanel('upcoming')}>未来 7 天</button>
     </div>
@@ -245,6 +246,18 @@ export default function DailyAgenda({
           <strong>{block.header.title}</strong><small>{reason === 'overdue' ? `已逾期 · ${formatDate(deadline, 'M月D日')}` : '今天到期 · 待排时段'}{block.header.frozenAt ? ' · 冷冻仓' : ''}</small>
         </button>
       </li>)}</ul> : <p className={styles.empty}>今天没有需要处理的任务</p>}
+      {agenda.deadlineGuidance.length > 0 && <div className={styles.deadlineGuidance}>
+        <h3>今日排期建议</h3>
+        <p>按预计时长和距截止日的天数估算。</p>
+        <ul className={styles.attention}>{agenda.deadlineGuidance.map(({ task, block, deadline, suggestedMinutes, plannedMinutes }) => (
+          <li key={`${task.id}:${block.id}`}>
+            <button type="button" className={styles.itemButton} onClick={() => openProjectDocument(task.id, block.id)}>
+              <strong>{block.header.title}</strong>
+              <small>{formatDate(deadline, 'M月D日')} 截止 · 今日建议 {suggestedMinutes} 分钟 · 已排 {plannedMinutes} 分钟</small>
+            </button>
+          </li>
+        ))}</ul>
+      </div>}
     </section>}
     {ready && panel === 'upcoming' && <section id={panelId} className={styles.summaryPanel} aria-label="未来 7 天">
       <header className={styles.panelHeader}><h2>近期关键日期</h2><span>从今天起</span></header>

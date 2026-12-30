@@ -1,6 +1,6 @@
-import { durationMinutes, parseSourceId } from '@/components/dailySchedule/conversion';
+import { durationMinutes, parseSourceId, timeToMinutes } from '@/components/dailySchedule/conversion';
 import { getProjectBlockSourceId, getReviewSourceId } from '@/components/dailySchedule/sourceIds';
-import type { DaySchedule, ScheduledItem, TimeBlock, TimeSlotConfig } from '@/components/dailySchedule/types';
+import type { DaySchedule, ScheduledItem, TimeBlock, TimeSlot, TimeSlotConfig } from '@/components/dailySchedule/types';
 import { isTaskAvailableOnDate } from '@/domain/taskRules';
 import { reviewTasksForDate } from '@/domain/dailyTaskProjection';
 import { getDailyReviewCandidates } from '@/ebb/dailyReviewPlanning';
@@ -8,7 +8,7 @@ import { getReviewRoundDuration } from '@/ebb/duration';
 import type { ReviewTask } from '@/ebb/types';
 import type { Milestone, SmartTaskBlock, Task } from '@/types';
 import { getQuantityDailyStatus, getSmartTaskBlocks, getValidGraphNodeIds, isQuantityTask } from '@/utils/blocks';
-import { addDays, isValidCalendarDate } from '@/utils/dateSafe';
+import { addDays, diffDays, isValidCalendarDate } from '@/utils/dateSafe';
 
 type ProjectRow = { kind: 'project'; task: Task; block: SmartTaskBlock };
 type ReviewRow = { kind: 'review'; review: ReviewTask };
@@ -42,6 +42,16 @@ interface HomeAgendaInput {
 export function listScheduleEvents(day: DaySchedule | undefined): TimeBlock[] {
   return (day?.blocks ?? []).filter((block) => block.source === 'free' && block.event)
     .sort((a, b) => a.startTime.localeCompare(b.startTime) || a.endTime.localeCompare(b.endTime) || a.id.localeCompare(b.id));
+}
+
+export function groupScheduleEvents(day: DaySchedule | undefined, slots: TimeSlotConfig[]) {
+  const groups: Record<TimeSlot | 'outside', TimeBlock[]> = { morning: [], afternoon: [], evening: [], outside: [] };
+  for (const event of listScheduleEvents(day)) {
+    const start = timeToMinutes(event.startTime);
+    const slot = slots.find((config) => start >= config.startHour * 60 && start < config.endHour * 60);
+    groups[slot?.slot ?? 'outside'].push(event);
+  }
+  return groups;
 }
 
 export function nextHomeEvent(events: TimeBlock[], now: string) {
@@ -114,17 +124,37 @@ export function buildHomeAgenda({ date, today = date, tasks, milestones, schedul
   }
 
   const todaySchedule = schedules[today];
+  const end = addDays(today, 7);
   const placedTodayKeys = date === today ? placedKeys : new Set([
     ...(todaySchedule?.items ?? []),
     ...(todaySchedule?.blocks ?? []).filter((block) => !block.event),
   ].map(canonicalSourceKey));
   const attention: AttentionRow[] = [];
+  const deadlineGuidance: Array<ProjectRow & { deadline: string; suggestedMinutes: number; plannedMinutes: number }> = [];
+  const plannedProjectMinutes = new Map<string, number>();
+  for (const block of todaySchedule?.blocks ?? []) {
+    if (block.source !== 'project' || block.event) continue;
+    const key = canonicalSourceKey(block);
+    plannedProjectMinutes.set(key, (plannedProjectMinutes.get(key) ?? 0) + durationMinutes(block.startTime, block.endTime));
+  }
+  for (const item of todaySchedule?.items ?? []) {
+    if (item.source !== 'project') continue;
+    const key = canonicalSourceKey(item);
+    if (!plannedProjectMinutes.has(key)) plannedProjectMinutes.set(key, item.duration ?? 30);
+  }
   for (const [key, project] of projectByKey) {
     const { header } = project.block;
     const due = header.deadline;
     if (!header.isCompleted && due && isValidCalendarDate(due)) {
       if (due < today) attention.push({ ...project, reason: 'overdue', deadline: due });
       else if (due === today && !placedTodayKeys.has(key)) attention.push({ ...project, reason: 'due-today', deadline: due });
+      const estimate = header.duration;
+      if (due >= today && due <= end && !header.frozenAt && !isQuantityTask(header)
+        && estimate !== undefined && Number.isFinite(estimate) && estimate > 0) {
+        const suggestedMinutes = Math.ceil(estimate / (diffDays(due, today) + 1));
+        const plannedMinutes = plannedProjectMinutes.get(key) ?? 0;
+        if (plannedMinutes < suggestedMinutes) deadlineGuidance.push({ ...project, deadline: due, suggestedMinutes, plannedMinutes });
+      }
     }
     if (placedKeys.has(key) || header.frozenAt) continue;
     const dailyQuantity = isQuantityTask(header) && isTaskAvailableOnDate(header, date);
@@ -133,6 +163,7 @@ export function buildHomeAgenda({ date, today = date, tasks, milestones, schedul
     }
   }
   attention.sort((a, b) => a.deadline.localeCompare(b.deadline));
+  deadlineGuidance.sort((a, b) => a.deadline.localeCompare(b.deadline));
 
   const dayReviews = reviewTasksForDate(visibleReviews, date, today);
   for (const review of [...dayReviews.pending, ...dayReviews.completed]) {
@@ -142,7 +173,6 @@ export function buildHomeAgenda({ date, today = date, tasks, milestones, schedul
 
   const upcoming: HomeEvent[] = [];
   const dayMilestones: Milestone[] = [];
-  const end = addDays(today, 7);
   for (const milestone of milestones) {
     if (milestone.date === date) dayMilestones.push(milestone);
     if (milestone.date > today && milestone.date <= end) upcoming.push({ kind: 'milestone', date: milestone.date, milestone });
@@ -161,6 +191,7 @@ export function buildHomeAgenda({ date, today = date, tasks, milestones, schedul
     upcoming: upcoming.slice(0, 3),
     tasks: [...rows.values()],
     attention,
+    deadlineGuidance,
     completed: [...rows.values()].filter((row) => row.completed).length,
     remainingReviews: remainingReviews.length,
     reviewMinutes: remainingReviews.reduce((sum, candidate) => sum + candidate.durationMinutes, 0),

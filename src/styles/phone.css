@@ -451,6 +451,9 @@
   .phone-summary-grid strong { color: #30394d; font-size: 14px; font-weight: 800; }
   .phone-summary-grid span { color: #8b94a5; font-size: 9px; }
   .phone-summary-grid--review button:nth-child(2) { color: #e87941; }
+  .phone-daily-summary { gap: 0; border: 1px solid #e5e8ef; border-radius: 10px; background: #fff; }
+  .phone-daily-summary button { min-height: 44px; border: 0; border-radius: 0; background: transparent; }
+  .phone-daily-summary button + button { border-inline-start: 1px solid #e5e8ef; }
 
   .phone-quick-add {
     min-height: 48px;

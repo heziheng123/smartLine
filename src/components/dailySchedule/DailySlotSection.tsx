@@ -19,6 +19,7 @@ export type PlanningSlotItem = ScheduledItem & { reviewOverdue?: boolean };
 interface DailySlotSectionProps {
   config: TimeSlotConfig;
   items: PlanningSlotItem[];
+  fixedEvents: React.ReactNode;
   stats: SlotStats;
   current: boolean;
   insertionIndex?: number;
@@ -51,6 +52,7 @@ interface DailySlotSectionProps {
 const DailySlotSection: React.FC<DailySlotSectionProps> = ({
   config,
   items,
+  fixedEvents,
   stats,
   current,
   insertionIndex,
@@ -126,6 +128,7 @@ const DailySlotSection: React.FC<DailySlotSectionProps> = ({
           <span className={`ds-slot-load-badge ds-slot-load-badge--${loadState}`}>{loadLabel}</span>
         </div>
       </div>
+      {fixedEvents}
       <Droppable droppableId={droppableIdForSlot(config.slot)}>
         {(provided, snapshot) => (
           <div
@@ -135,7 +138,7 @@ const DailySlotSection: React.FC<DailySlotSectionProps> = ({
             className={`ds-slot-dropzone ${snapshot.isDraggingOver ? 'ds-slot-dropzone--active' : ''} ${items.length === 0 ? 'ds-slot-dropzone--empty' : ''}`}
           >
             {items.length === 0 && <div className="ds-slot-drop-hint">
-              <span>{snapshot.isDraggingOver ? `放到${config.label}` : '暂无安排'}</span>
+              <span>{snapshot.isDraggingOver ? `放到${config.label}` : fixedEvents ? '暂无任务' : '暂无安排'}</span>
               <small>可将任务拖到这里</small>
             </div>}
             {items.map((item, index) => {

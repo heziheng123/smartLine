@@ -303,6 +303,7 @@ test('legacy precise time and fixed events both reserve space during automatic s
   await expect(morning.getByText('历史安排')).toBeVisible();
   await expect(morning.getByText('06:00-09:00')).toBeVisible();
   await expect(morning.getByText('固定考试')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: /上午/ }).getByRole('button', { name: '定位固定事件：固定考试' })).toBeVisible();
   await page.getByRole('button', { name: '自动排期' }).click();
   await expect(page.getByTestId('daily-slot-afternoon').getByText('一小时项目任务')).toBeVisible();
   await expect(morning.getByText('一小时项目任务')).toHaveCount(0);
@@ -328,6 +329,9 @@ test('the phone keeps the date between the schedule summary and drag workspace',
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog', { name: /事件侧栏/ })).toBeHidden();
   await expect(eventTrigger).toBeFocused();
+  await schedule.getByRole('button', { name: '定位固定事件：上午考试' }).click();
+  await expect(page.getByRole('dialog', { name: '今日事件侧栏' }).getByRole('region', { name: '上午考试详情' })).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(page.getByLabel('选择日期', { exact: true })).toHaveValue('2026-10-13');
   await page.getByRole('button', { name: '前一天' }).click();
   await expect(page.getByLabel('选择日期', { exact: true })).toHaveValue('2026-10-12');

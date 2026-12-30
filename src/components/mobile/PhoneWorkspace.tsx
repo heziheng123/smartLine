@@ -45,6 +45,8 @@ import { currentSystemStats } from '@/lifeMap/metrics';
 import { useGraphStore } from '@/graph/store';
 import { computeNodeActivationStates } from '@/graph/activation';
 import { collectBacklogTasks, isBacklogTaskHeader } from '@/domain/taskBacklog';
+import { groupScheduleEvents } from '@/domain/homeAgenda';
+import ScheduleEventRows from '@/components/home/ScheduleEventRows';
 import { getSmartTaskBlocks, getValidGraphNodeIds, isQuantityTask } from '@/utils/blocks';
 import { addDays, todayStr } from '@/utils/dateSafe';
 import { openProjectTaskCreate } from '@/components/smartBlock/projectTaskCreate';
@@ -242,6 +244,8 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({
   const slotConfigs = useMemo(() => normalizeTimeSlotConfigs(dailyTimeSlots), [dailyTimeSlots]);
   const allTasks = useMemo(() => tasks, [tasks]);
   const day = schedules[selectedDate] ?? { date: selectedDate, items: [], blocks: [] };
+  const slotEvents = groupScheduleEvents(day, slotConfigs);
+  const selectScheduleEvent = (id: string) => onSelectDailyDate(selectedDate, id);
   const backlog = useMemo(() => collectBacklogTasks(allTasks, groups), [allTasks, groups]);
   const blockBySource = useMemo(() => {
     const result = new Map<string, { task: Task; block: SmartTaskBlock }>();
@@ -327,18 +331,15 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({
         <DailyAgenda date={selectedDate} today={today} clock={selectedDate === today ? clock : undefined} navigation={dailyNavigation} onSelectDate={onSelectDailyDate}
           onEditMilestone={onEditMilestone} onOpenReview={() => setReview({ date: selectedDate, mode: 'today' })} reviewOpen={review !== null} />
       </React.Suspense>
-      <div className="phone-summary-grid">
-        <button type="button" onClick={() => onOpenFullView()}><Target size={17} /><strong>{completed}/{entries.length}</strong><span>完成</span></button>
-        <button type="button" onClick={() => onOpenFullView()}><Clock3 size={17} /><strong>{plannedMinutes}m</strong><span>已安排</span></button>
-        <button type="button" onClick={() => onOpenFullView()}><FolderKanban size={17} /><strong>{backlog.length}</strong><span>待安排</span></button>
-        <button type="button" onClick={() => onOpenFullView()}><BookOpenCheck size={17} /><strong>{dueReviews}</strong><span>待复习</span></button>
-      </div>
       <form className="phone-quick-add" onSubmit={submitQuickItem}>
         <Plus size={18} />
         <input value={quickTitle} onChange={(event) => setQuickTitle(event.target.value)} placeholder="快速添加生活事项" aria-label="快速添加生活事项" />
         <button type="submit" disabled={!quickTitle.trim()}>添加</button>
       </form>
       <div className="phone-schedule">
+        {slotEvents.outside.length > 0 && <section className="phone-section-card" aria-label="时段外事件">
+          <ScheduleEventRows events={slotEvents.outside} onSelect={selectScheduleEvent} />
+        </section>}
         {slotConfigs.map((slot) => {
           const slotEntries = entries.filter((entry) => entry.kind === 'item'
             ? entry.value.timeSlot === slot.slot
@@ -346,6 +347,7 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({
           return (
             <section key={slot.slot} className="phone-section-card">
               <header><div><span>{SLOT_LABEL[slot.slot]}</span><small>{slotEntries.length} 项</small></div><em>{slot.availableMinutes} 分钟容量</em></header>
+              <ScheduleEventRows events={slotEvents[slot.slot]} onSelect={selectScheduleEvent} />
               <div className="phone-task-list">
                 {slotEntries.map((entry) => {
                   const done = isComplete(entry);
@@ -363,11 +365,17 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({
                     </article>
                   );
                 })}
-                {slotEntries.length === 0 && <p className="phone-list-empty">这个时段还没有安排</p>}
+                {slotEntries.length === 0 && slotEvents[slot.slot].length === 0 && <p className="phone-list-empty">这个时段还没有安排</p>}
               </div>
             </section>
           );
         })}
+      </div>
+      <div className="phone-summary-grid phone-daily-summary" aria-label="当天统计">
+        <button type="button" onClick={() => onOpenFullView()}><strong>{completed}/{entries.length}</strong><span>完成</span></button>
+        <button type="button" onClick={() => onOpenFullView()}><strong>{plannedMinutes}m</strong><span>已安排</span></button>
+        <button type="button" onClick={() => onOpenFullView()}><strong>{backlog.length}</strong><span>待安排</span></button>
+        <button type="button" onClick={() => onOpenFullView()}><strong>{dueReviews}</strong><span>待复习</span></button>
       </div>
       {review && <div className="phone-review-overlay" role="presentation"><div className="phone-review-dialog" role="dialog" aria-modal="true" aria-label="每日复盘"><React.Suspense fallback={<p className="phone-review-loading">正在加载每日复盘…</p>}><ReviewView key={review.mode} targetDate={review.date} initialMode={review.mode} onClose={() => setReview(null)} /></React.Suspense></div></div>}
     </section>

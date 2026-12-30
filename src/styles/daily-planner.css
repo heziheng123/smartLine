@@ -640,26 +640,25 @@
 .ds-planner .ds-pool-item {
   position: relative;
   display: grid;
-  grid-template-columns: 11px minmax(0, 1fr);
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  margin: 0;
-  padding: 6px 5px;
-  border: 0;
-  border-bottom: 1px solid var(--plan-rule);
-  border-radius: 4px;
-  box-shadow: none;
-  background: transparent;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  min-height: 48px;
+  margin: 7px 1px 0;
+  padding: 8px 9px 8px 8px;
+  border: 1px solid #dadbe5;
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgb(31 30 62 / 5%);
+  background: var(--ds-surface);
   transform: none;
-  transition: background-color 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 .ds-planner .ds-pool-item:hover, .ds-planner .ds-pool-item:focus-visible {
   transform: none;
-  box-shadow: none;
-  background: var(--ds-surface);
+  border-color: var(--plan-accent-line);
+  box-shadow: 0 2px 5px rgb(31 30 62 / 9%);
 }
-.ds-planner .ds-pool-item[data-selected] { background: var(--plan-accent-soft); }
+.ds-planner .ds-pool-item[data-selected] { border-color: var(--plan-accent-line); background: var(--plan-accent-soft); }
 .ds-planner .ds-pool-item--dragging, .ds-planner .ds-pool-item--dragging:hover {
   filter: none;
   opacity: 1;
@@ -667,9 +666,10 @@
   outline: 1px solid var(--plan-accent-line);
   box-shadow: 0 5px 18px rgb(31 30 62 / 19%);
 }
-.ds-pool-grip { flex: 0 0 11px; color: #767b8c; opacity: .5; }
+.ds-pool-grip { width: 18px; height: 20px; padding: 2px; border-radius: 4px; background: var(--ds-surface-muted); color: #73778c; opacity: .85; }
 .ds-planner .ds-pool-item:hover .ds-pool-grip, .ds-planner .ds-pool-item:focus-visible .ds-pool-grip { opacity: 1; }
-.ds-planner .ds-pool-item .ds-task-accent { left: 0; }
+.ds-planner .ds-pool-item .ds-task-accent { top: 11px; inset-inline-start: 0; }
+.ds-planner .ds-pool-item .ds-pool-select-item { margin: 3px 2px 0; }
 .ds-planner .ds-pool-item .ds-task-title {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -677,8 +677,21 @@
   overflow-wrap: anywhere;
   white-space: normal;
   font-size: 13px;
+  font-weight: 650;
 }
-.ds-planner .ds-pool-item .ds-task-meta { font-size: 11px; }
+.ds-planner .ds-pool-item .ds-task-meta { margin-top: 4px; gap: 4px; font-size: 11px; }
+.ds-pool-card-footer {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px 6px;
+  min-width: 0;
+}
+.ds-pool-card-duration { display: inline-flex; align-items: center; gap: 4px; }
+.ds-pool-card-duration svg { flex: none; }
+.ds-pool-card-footer > .ds-pool-timing { margin-inline-start: auto; text-align: end; overflow-wrap: anywhere; }
 .ds-planner .ds-pool-item .ds-pool-quantity-summary {
   display: flex;
   flex-wrap: wrap;
@@ -686,12 +699,11 @@
   flex-basis: 100%;
   color: var(--ds-text-muted);
 }
-.ds-planner .ds-pool-timing { background: none; padding: 0; color: var(--ds-text-muted); }
-.ds-planner .ds-pool-timing--due { color: #925413; }
-.ds-planner .ds-pool-timing--overdue { color: var(--ds-text-muted); }
+.ds-planner .ds-pool-timing { padding: 2px 6px; font-size: 10px; line-height: 1.3; }
+.ds-planner .ds-pool-timing--overdue::before { display: none; }
 .ds-planner .ds-pool-completed-toggle { min-height: 33px; padding-inline: 8px; }
 .ds-planner .ds-pool-completed-toggle > span:last-child { font-size: 10px; }
-.ds-planner .ds-pool-item--completed { grid-template-columns: minmax(0, 1fr) auto; opacity: 1; color: var(--ds-text-muted); }
+.ds-planner .ds-pool-item--completed { grid-template-columns: minmax(0, 1fr) auto; align-items: center; opacity: 1; color: var(--ds-text-muted); }
 .ds-planner .ds-pool-empty { align-items: flex-start; padding: 18px 7px; text-align: start; }
 .ds-planner .ds-pool-empty button { border: 0; padding: 2px 0; background: transparent; color: var(--plan-accent); cursor: pointer; }
 .ds-planner .ds-pool-collapsed-rail { padding: 9px 5px; }

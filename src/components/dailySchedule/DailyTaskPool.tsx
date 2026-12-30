@@ -1,6 +1,6 @@
 import React from 'react';
 import { Draggable, Droppable } from '@hello-pangea/dnd';
-import { ArrowDownWideNarrow, ChevronDown, GripVertical, ListChecks, ListTodo, PanelRightClose, PanelRightOpen, Search, X } from 'lucide-react';
+import { ArrowDownWideNarrow, ChevronDown, Clock3, GripVertical, ListChecks, ListTodo, PanelRightClose, PanelRightOpen, Search, X } from 'lucide-react';
 import type { TaskSource, TimeSlot } from './types';
 import { DROPPABLE_COMPACT_POOL, DROPPABLE_POOL, DROPPABLE_POOL_CONTAINER, DROPPABLE_REVIEW_POOL, DROPPABLE_VOCABULARY_POOL } from './dndIds';
 import { resolveTaskCategoryTheme } from '@/utils/taskCategoryTheme';
@@ -123,7 +123,6 @@ const PoolGroup: React.FC<PoolGroupProps> = ({
                   const info = [
                     item.source === 'review' ? item.categoryLabel : item.detail,
                     reviewRound,
-                    durationText,
                   ].filter(Boolean).join(' · ');
                   const unit = item.quantityUnit ? ` ${item.quantityUnit}` : '';
                   const done = item.quantityCompleted ?? 0;
@@ -157,7 +156,10 @@ const PoolGroup: React.FC<PoolGroupProps> = ({
                         linkState={item.source !== 'project' ? undefined : unlinked ? 'unlinked' : checkIsLinkedTask(item.sourceId) ? 'linked' : undefined}
                         metadata={<>
                           {info && <span title={info}>{info}</span>}
-                          {timing}
+                          {(durationText || timing) && <div className="ds-pool-card-footer">
+                            {durationText && <span className="ds-pool-card-duration"><Clock3 size={12} aria-hidden="true" />{durationText}</span>}
+                            {timing}
+                          </div>}
                           {quantity && <span className="ds-pool-quantity-summary">
                             <span>总进度 {done}/{total}{unit}</span>
                             <span>剩余 {Math.max(0, total - done)}{unit}</span>
