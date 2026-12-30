@@ -19,13 +19,13 @@ function readOpened(key: string): Record<string, number> {
   } catch { return {}; }
 }
 
-export default function WhiteboardWorkspace({ onOpenLegacy }: { onOpenLegacy: () => void }) {
+export default function WhiteboardWorkspace() {
   const auth = useAuth();
   const owner = auth.enabled ? auth.userId : undefined;
-  return <Workspace key={owner ?? 'local'} owner={owner} onOpenLegacy={onOpenLegacy} />;
+  return <Workspace key={owner ?? 'local'} owner={owner} />;
 }
 
-function Workspace({ owner, onOpenLegacy }: { owner?: string; onOpenLegacy: () => void }) {
+function Workspace({ owner }: { owner?: string }) {
   const syncStatus = useSyncExternalStore(subscribeToWhiteboardSync, () => owner ? whiteboardSyncState(owner) : null);
   const [boards, setBoards] = useState<BoardSummary[]>([]);
   const [board, setBoard] = useState<Whiteboard | null>(null);
@@ -211,7 +211,6 @@ function Workspace({ owner, onOpenLegacy }: { owner?: string; onOpenLegacy: () =
         {owner && <button type="button" disabled={busy || !board} onClick={() => void open(board?.id, true)}>
           {showIncoming ? '查看同步更新' : '同步白板'}
         </button>}
-        <button type="button" disabled={busy} onClick={() => void run(async () => onOpenLegacy(), '请先重试保存当前白板。')}>旧地图</button>
         {syncStatus && board && <span role="status" className={styles.syncStatus}>{cloudLabel}</span>}
       </header>
       {error && !library && <div className={styles.notice} role="alert">

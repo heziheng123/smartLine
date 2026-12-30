@@ -208,7 +208,6 @@
   .phone-card,
   .phone-section-card,
   .phone-empty-card,
-  .phone-hero-card,
   .phone-workload-card,
   .phone-backlog-card {
     border: 1px solid #e4e8ef;
@@ -619,8 +618,7 @@
   .phone-date-edit input { position: absolute; inset: 0; opacity: 0; }
 
   .phone-backlog-card,
-  .phone-workload-card,
-  .phone-hero-card {
+  .phone-workload-card {
     width: 100%;
     min-height: 74px;
     display: flex;
@@ -639,54 +637,7 @@
   .phone-backlog-card small,
   .phone-workload-card small { color: #8a93a4; font-size: 9px; }
 
-  .phone-hero-card > span {
-    width: 42px;
-    height: 42px;
-    display: grid;
-    flex: 0 0 auto;
-    place-items: center;
-    border-radius: 13px;
-    color: #e07843;
-    background: #fff3e9;
-  }
-
-  .phone-hero-card > div { min-width: 0; flex: 1; }
-  .phone-hero-card small { color: #a26f56; font-size: 9px; }
-  .phone-hero-card strong { display: block; margin-top: 3px; overflow: hidden; color: #344054; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
-  .phone-hero-card p { margin: 2px 0 0; color: #8b94a5; font-size: 9px; }
-
-  .phone-system-list,
-  .phone-plan-list,
   .phone-compact-list { display: flex; flex-direction: column; }
-
-  .phone-system-list > article {
-    min-height: 66px;
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    padding: 7px 10px;
-    border-bottom: 1px solid #f0f2f5;
-  }
-
-  .phone-system-list > article > span { width: 36px; height: 36px; display: grid; flex: 0 0 auto; place-items: center; border-radius: 12px; color: #fff; }
-  .phone-system-list > article > div:nth-child(2) { min-width: 0; flex: 1; display: grid; gap: 3px; }
-  .phone-system-list strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-  .phone-system-list small { color: #8a93a4; font-size: 9px; }
-
-  .phone-stepper { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 11px; background: #f3f4f7; }
-  .phone-stepper button { width: 36px; height: 36px; padding: 0; border: 0; border-radius: 9px; color: #565bd7; background: #fff; font-size: 16px; }
-  .phone-stepper button:disabled { color: #c0c5cf; }
-  .phone-stepper b { min-width: 20px; color: #475467; font-size: 11px; text-align: center; }
-
-  .phone-plan-list > article { padding: 11px 12px; border-bottom: 1px solid #f0f2f5; }
-  .phone-plan-list > article > div:first-child { display: grid; gap: 4px; }
-  .phone-plan-list > article > div:first-child > span { display: flex; align-items: center; gap: 5px; color: #8a93a4; font-size: 8px; }
-  .phone-plan-list > article > div:first-child i { width: 7px; height: 7px; border-radius: 99px; }
-  .phone-plan-list strong { font-size: 12px; }
-  .phone-plan-list small { color: #8a93a4; font-size: 9px; }
-  .phone-progress-control { display: flex; align-items: center; gap: 9px; margin-top: 9px; }
-  .phone-progress-control .phone-progress { flex: 1; }
-  .phone-progress-control button { min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; color: #565bd7; background: #f0f1ff; font-size: 9px; font-weight: 700; }
 
   .phone-compact-list > button {
     min-height: 58px;

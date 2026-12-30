@@ -88,7 +88,6 @@ Daily `sourceId` 是引用键。删除、改期、整体顺延、完成与撤销
 | `npm run test:auth` | OAuth、session、Liveblocks auth、R2 鉴权 |
 | `npm run test:sync` | 三方合并、版本门禁、队列、Service Worker 策略 |
 | `npm run test:duration` | 复习时长领域算法 |
-| `npm run test:life-map` | 人生地图创建上下文、系统优先泳道、项目/子阶段布局、schema 与维护期统计 |
 | `npm run test:project-shift` | 整项目顺延、Daily 迁移和撤销 guard |
 | `npm run test:planning` | 自动冷冻、严格日期与 EBB 分散算法回归 |
 | `npm run test:system` | store、迁移、跨域联动与持久化系统模拟 |

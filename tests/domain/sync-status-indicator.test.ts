@@ -1,10 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deriveSyncIndicatorState } from '../../src/components/syncStatusIndicatorState.ts';
-import {
-  readMindMapSyncRuntimeState,
-  reportMindMapSyncRuntimeState,
-} from '../../src/mindMap/syncRuntime.ts';
 
 const connected = { enabled: true, status: 'connected' as const };
 
@@ -103,12 +99,4 @@ test('runtime phases prevent a green status while initialization is still runnin
     queueError: false,
     runtimePhase: 'error',
   }), 'stopped');
-});
-
-test('mind map reports its separate room state to the shared sync UI', () => {
-  reportMindMapSyncRuntimeState({ status: 'connecting', error: null });
-  assert.deepEqual(readMindMapSyncRuntimeState(), { status: 'connecting', error: null });
-
-  reportMindMapSyncRuntimeState({ status: 'error', error: '地图图片上传失败' });
-  assert.deepEqual(readMindMapSyncRuntimeState(), { status: 'error', error: '地图图片上传失败' });
 });

@@ -8,7 +8,6 @@ import {
   type MindMapDocument,
   type MindMapIndex,
 } from './model';
-import type { MindMapSyncState } from './syncCore';
 
 const DATABASE_NAME = 'smart-line-mind-map';
 const STORE_NAME = 'mind_map';
@@ -104,15 +103,6 @@ export interface MindMapImageAsset {
 }
 
 type Storage = ReturnType<typeof createDedicatedStorage>;
-type SaveCallbacks = {
-  onSaved?: () => void;
-  onError?: (error: unknown) => void;
-};
-type PendingSave = SaveCallbacks & {
-  document: MindMapDocument;
-  index: MindMapIndex;
-};
-
 const documentKey = (id: string) => DOCUMENT_PREFIX + id;
 const syncKey = (id: string) => SYNC_PREFIX + id;
 const emergencyKey = (id: string) => EMERGENCY_PREFIX + id;
@@ -136,8 +126,6 @@ function clearSupersededEmergency(document: MindMapDocument): void {
 export class MindMapRepository {
   private storage: Storage | null = null;
   private assetStorage: Storage | null = null;
-  private pending: PendingSave | null = null;
-  private timer: ReturnType<typeof setTimeout> | null = null;
   private writeChain: Promise<void> = Promise.resolve();
 
   private getStorage() {
@@ -196,12 +184,12 @@ export class MindMapRepository {
     return current;
   }
 
-  async loadIndex(): Promise<MindMapIndex | null> {
+  private async loadIndex(): Promise<MindMapIndex | null> {
     const raw = await this.getStorage().getItem<unknown>(INDEX_KEY);
     return normalizeMindMapIndex(raw);
   }
 
-  async loadDocument(id: string): Promise<MindMapDocument | null> {
+  private async loadDocument(id: string): Promise<MindMapDocument | null> {
     let recovered: MindMapDocument | null = null;
     try {
       const emergency = localStorage.getItem(emergencyKey(id));
@@ -226,40 +214,7 @@ export class MindMapRepository {
     return this.migrateInlineImages(document);
   }
 
-  schedule(document: MindMapDocument, index: MindMapIndex, callbacks: SaveCallbacks = {}) {
-    this.pending = { document, index, ...callbacks };
-    if (this.timer) return;
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      void this.flush();
-    }, 350);
-  }
-
-  async flush() {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
-    const pending = this.pending;
-    this.pending = null;
-    if (!pending) return this.writeChain;
-    const save = this.enqueue(async () => {
-      try {
-        await this.getStorage().setItem(documentKey(pending.document.id), pending.document);
-        await this.getStorage().setItem(INDEX_KEY, pending.index);
-        await this.syncDocumentAssetReferences(pending.document);
-        clearSupersededEmergency(pending.document);
-        pending.onSaved?.();
-      } catch (error) {
-        pending.onError?.(error);
-        throw error;
-      }
-    });
-    return save;
-  }
-
-  async saveNow(document: MindMapDocument, index: MindMapIndex) {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
-    this.pending = null;
+  private async saveNow(document: MindMapDocument, index: MindMapIndex) {
     return this.enqueue(async () => {
       await this.getStorage().setItem(documentKey(document.id), document);
       await this.getStorage().setItem(INDEX_KEY, index);
@@ -268,25 +223,7 @@ export class MindMapRepository {
     });
   }
 
-  async saveSyncedDocument(document: MindMapDocument, index: MindMapIndex) {
-    return this.enqueue(async () => {
-      await this.getStorage().setItem(documentKey(document.id), document);
-      await this.getStorage().setItem(INDEX_KEY, index);
-      await this.syncDocumentAssetReferences(document);
-      clearSupersededEmergency(document);
-    });
-  }
-
-  async saveViewport(documentId: string, viewport: MindMapDocument['viewport']) {
-    return this.enqueue(async () => {
-      const raw = await this.getStorage().getItem<unknown>(documentKey(documentId));
-      const document = normalizeMindMapDocument(raw);
-      if (!document || document.id !== documentId) return;
-      await this.getStorage().setItem(documentKey(documentId), { ...document, viewport });
-    });
-  }
-
-  async deleteDocument(id: string) {
+  private async deleteDocument(id: string) {
     localStorage.removeItem(emergencyKey(id));
     await this.enqueue(async () => {
       await Promise.all([
@@ -307,7 +244,7 @@ export class MindMapRepository {
     });
   }
 
-  async saveImageAsset(
+  private async saveImageAsset(
     blob: Blob,
     id: string = crypto.randomUUID(),
     references: Record<string, number> = {},
@@ -328,34 +265,13 @@ export class MindMapRepository {
     return asset;
   }
 
-  async loadImageAsset(id: string): Promise<MindMapImageAsset | null> {
+  private async loadImageAsset(id: string): Promise<MindMapImageAsset | null> {
     const asset = await this.getAssetStorage().getItem<MindMapImageAsset>(ASSET_PREFIX + id);
     return asset?.id === id && asset.blob instanceof Blob ? asset : null;
   }
 
-  async loadSyncState(id: string): Promise<MindMapSyncState | null> {
-    const state = await this.getStorage().getItem<MindMapSyncState>(syncKey(id));
-    if (state?.version !== 1
-      || state.base?.id !== id
-      || (state.pending && (state.pending.version !== 1 || state.pending.documentId !== id))) return null;
-    const base = normalizeMindMapDocument(state.base);
-    return base ? { version: 1, base, pending: state.pending } : null;
-  }
-
-  async saveSyncState(id: string, state: MindMapSyncState) {
-    if (state.base.id !== id || (state.pending && state.pending.documentId !== id)) {
-      throw new Error('拒绝保存不属于当前思维导图的同步状态。');
-    }
-    // Sync-state writes race with rapid publish/reconcile calls. Reuse the
-    // repository's document write chain so an older async completion can
-    // never overwrite the newest pending patch.
-    await this.enqueue(async () => {
-      await this.getStorage().setItem(syncKey(id), state);
-    });
-  }
-
   async exportBundle(): Promise<MindMapBackupBundle> {
-    await this.flush();
+    await this.writeChain;
     const loaded = await this.loadIndex();
     const index = loaded ?? {
       schemaVersion: MIND_MAP_SCHEMA_VERSION,
@@ -390,7 +306,7 @@ export class MindMapRepository {
   }
 
   async replaceFromBundle(bundle: MindMapBackupBundle) {
-    await this.flush();
+    await this.writeChain;
     const existing = await this.loadIndex();
     if (existing) {
       for (const summary of existing.documents) await this.deleteDocument(summary.id);
@@ -430,13 +346,6 @@ export class MindMapRepository {
     }
   }
 
-  saveEmergency(document: MindMapDocument) {
-    try {
-      localStorage.setItem(emergencyKey(document.id), JSON.stringify(document));
-    } catch {
-      // The in-memory document remains available until the page is closed.
-    }
-  }
 }
 
 export const mindMapRepository = new MindMapRepository();

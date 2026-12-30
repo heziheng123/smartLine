@@ -86,8 +86,6 @@
   .eb-panel-overlay,
   .eb-drag-reschedule-overlay,
   .app-confirm-overlay,
-  .life-map-editor,
-  .life-map-planning-drawer__backdrop,
   .phone-sheet-backdrop
 ) {
   animation: ui-overlay-enter var(--ui-motion-fast) ease-out both;
@@ -101,14 +99,13 @@
   .tb-editor,
   .eb-modal,
   .eb-drag-reschedule,
-  .app-confirm,
-  .life-map-editor__panel
+  .app-confirm
 ) {
   transform-origin: 50% 24%;
   animation: ui-surface-enter var(--ui-motion-standard-duration) var(--ui-ease-enter) both;
 }
 
-:where(.eb-panel, .life-map-planning-drawer) {
+:where(.eb-panel) {
   animation: ui-drawer-enter-right var(--ui-motion-panel) var(--ui-ease-enter) both;
 }
 
@@ -121,8 +118,6 @@
   .tl-dock-popover,
   .tl-workspace-popover,
   .tl-create-menu,
-  .life-line__command-menu,
-  .life-map-scope__menu,
   .ds-item-menu > div,
   .eb-more-menu-popover,
   .wmv-offrange-popover,
@@ -141,8 +136,6 @@
   .eb-undo-bar,
   .eb-action-notice,
   .ptm-backlog-notice,
-  .life-map-resilience-notice,
-  .life-map-shift-undo,
   .tl-filter-status
 ) {
   animation: ui-feedback-enter var(--ui-motion-standard-duration) var(--ui-ease-enter) both;
@@ -155,8 +148,7 @@
   .tl-dialog-footer,
   .ds-vocab-form-actions,
   .eb-modal-actions,
-  .phone-card__footer,
-  .phone-stepper
+  .phone-card__footer
 ) button:not(:disabled):active {
   scale: .985;
   transition-duration: var(--ui-motion-instant);
@@ -168,9 +160,6 @@
   .tl-note-pin,
   .tl-note-range,
   .tl-milestone,
-  .life-line__node,
-  .life-line__project-band,
-  .life-line__stage-band,
   .ds-item,
   .ds-pool-item,
   .wmv-block-card,
@@ -190,8 +179,6 @@
 
 :where(
   .tl-seg,
-  .life-line__node,
-  .life-line__project-band,
   .ds-item,
   .ds-pool-item,
   .wmv-block-card,
@@ -257,8 +244,7 @@
   .eb-day-summary-bar-fill,
   .eb-task-card-progress-fill,
   .eb-stats-progress-fill,
-  .phone-progress > i,
-  .life-line__project-progress > span
+  .phone-progress > i
 ) {
   transform-origin: left center;
   transition:
@@ -272,14 +258,13 @@
   .eb-task-group-caret,
   .pdv-date-chevron,
   .phone-node-row__expand svg,
-  .life-line__add-more-toggle svg,
   summary svg
 ) {
   transition: rotate var(--ui-motion-fast) var(--ui-ease-enter), transform var(--ui-motion-fast) var(--ui-ease-enter);
 }
 
 /* One-shot confirmation for programmatic navigation targets. */
-:where(.life-line__task-pulse, .is-navigation-target, [data-motion-target='true']) {
+:where(.is-navigation-target, [data-motion-target='true']) {
   animation: ui-target-confirm var(--ui-motion-emphasis) var(--ui-ease-enter) both;
 }
 
@@ -299,8 +284,6 @@
     .eb-panel-overlay,
     .eb-drag-reschedule-overlay,
     .app-confirm-overlay,
-    .life-map-editor,
-    .life-map-planning-drawer__backdrop,
     .phone-sheet-backdrop,
     .tl-dialog,
     .ds-vocab-dialog,
@@ -311,8 +294,6 @@
     .eb-panel,
     .eb-drag-reschedule,
     .app-confirm,
-    .life-map-editor__panel,
-    .life-map-planning-drawer,
     .phone-sheet
   ) {
     animation: none !important;

@@ -159,105 +159,19 @@
 }
 
 /* ── Shared control vocabulary ─────────────────────────────── */
-.ui-workspace-header :is(
-  .tl-workspace-primary-btn,
-  .tl-workspace-icon-btn,
-  .life-map-scope__trigger,
-  .life-line__add-button,
-  .life-line__jump-button,
-  .life-line__view-button,
-  .life-line__scale-button,
-  .life-line__planning-button,
-  .life-line__next-milestone,
-  .life-line__today-button,
-  .ds-date-input,
-  .ds-header-btn,
-  .wmv-nav-btn,
-  .eb-nav-btn,
-  .workspace-sync-status,
-  :where(.kg-workspace-actions > .tl-dock-popover-wrap > .tl-dock-btn)
-) {
-  box-sizing: border-box;
-  height: var(--workspace-control-height);
-  min-height: var(--workspace-control-height);
-  border: 1px solid var(--workspace-control-border);
-  border-radius: var(--workspace-control-radius);
-  color: var(--ui-text-muted);
-  background: var(--workspace-control-bg);
-  box-shadow: none;
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-  transition:
-    border-color var(--ui-motion-standard),
-    color var(--ui-motion-standard),
-    background-color var(--ui-motion-standard),
-    box-shadow var(--ui-motion-standard);
-}
-
-.ui-workspace-header :is(
-  .tl-workspace-icon-btn,
-  .life-line__jump-button,
-  .life-line__view-button,
-  .workspace-sync-status,
-  :where(.kg-workspace-actions > .tl-dock-popover-wrap > .tl-dock-btn)
-) {
-  width: var(--workspace-control-height);
-  min-width: var(--workspace-control-height);
-  padding: 0;
-}
 
 .ui-workspace-header .tl-workspace-primary-btn,
-.ui-workspace-header .life-line__add-button,
 .ui-workspace-header .eb-nav-btn.eb-nav-btn--primary {
   border-color: var(--ui-primary);
   color: #fff;
   background: var(--ui-primary);
 }
 
-.ui-workspace-header :is(
-  .tl-workspace-icon-btn,
-  .life-map-scope__trigger,
-  .life-line__jump-button,
-  .life-line__view-button,
-  .life-line__scale-button,
-  .life-line__planning-button,
-  .life-line__next-milestone,
-  .life-line__today-button,
-  .ds-date-input,
-  .ds-header-btn,
-  .wmv-nav-btn,
-  .eb-nav-btn,
-  .workspace-sync-status,
-  :where(.kg-workspace-actions > .tl-dock-popover-wrap > .tl-dock-btn)
-):hover {
-  border-color: var(--ui-border-strong);
-  color: var(--ui-text);
-  background: var(--workspace-control-hover);
-  transform: none;
-}
-
 .ui-workspace-header .tl-workspace-primary-btn:hover,
-.ui-workspace-header .life-line__add-button:hover,
 .ui-workspace-header .eb-nav-btn.eb-nav-btn--primary:hover {
   border-color: var(--ui-primary-hover);
   color: #fff;
   background: var(--ui-primary-hover);
-}
-
-.ui-workspace-header :is(
-  .tl-workspace-icon-btn--active,
-  .life-map-scope__trigger[aria-expanded='true'],
-  .life-line__jump-button.is-active,
-  .life-line__view-button.is-active,
-  .life-line__scale-button.is-active,
-  .ds-header-btn--active,
-  .kg-workspace-actions .tl-dock-btn--view-active
-) {
-  border-color: rgba(94, 92, 230, 0.24);
-  color: var(--ui-primary);
-  background: var(--ui-primary-soft);
 }
 
 .ui-workspace-header :is(button, input, select, summary):focus-visible {
@@ -367,29 +281,6 @@
 }
 
 /* View-specific context controls adopt the same typography. */
-.ui-workspace-header .life-map-scope__trigger {
-  min-width: 154px;
-  max-width: 260px;
-  gap: 7px;
-  padding: 0 10px;
-}
-
-.ui-workspace-header .life-map-scope__trigger > span:not(.life-map-scope__dot) {
-  font-size: 12px;
-  font-weight: 650;
-}
-
-.ui-workspace-header .life-map-scope__trigger > small {
-  color: var(--ui-text-tertiary);
-  font-size: 10px;
-  font-weight: 500;
-}
-
-.ui-workspace-header .life-line__scale-button {
-  min-width: 72px;
-  padding: 0 9px;
-  font-size: 12px;
-}
 
 .ui-workspace-header .ds-date-input {
   min-width: 132px;
@@ -529,15 +420,6 @@
   border-radius: 16px 16px 0 0;
 }
 
-.ui-workspace-header.life-line__toolbar {
-  position: relative;
-  min-height: var(--workspace-header-height);
-  padding: 9px 12px;
-  border-bottom: 0;
-  border-radius: var(--ui-card-radius) var(--ui-card-radius) 0 0;
-  background: var(--ui-surface);
-}
-
 .ui-workspace-header.ds-header,
 .ui-workspace-header.eb-nav {
   width: auto;
@@ -559,35 +441,6 @@
   width: auto;
   min-height: var(--workspace-header-height);
   padding: 9px 12px;
-}
-
-/* Life map: title, scope chips and the canvas read as one continuous frame. */
-.ui-workspace-header.life-line__toolbar + .life-line__plan-filter {
-  min-height: 42px;
-  padding: 6px 12px;
-  background: var(--ui-surface-subtle);
-}
-
-.ui-workspace-header.life-line__toolbar + .life-line__plan-filter button {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 8px;
-  font-size: 11px;
-  font-weight: 650;
-}
-
-.ui-workspace-header.life-line__toolbar ~ .life-line__hint {
-  min-height: 36px;
-  margin: 0;
-  border-right: 1px solid var(--ui-border);
-  border-left: 1px solid var(--ui-border);
-  border-radius: 0;
-}
-
-.ui-workspace-header.life-line__toolbar ~ .life-line__scroller {
-  border: 1px solid var(--ui-border);
-  border-top: 0;
-  border-radius: 0 0 var(--ui-card-radius) var(--ui-card-radius);
 }
 
 /* The agenda summary separates the header from the scheduling workspace. */
@@ -781,32 +634,6 @@
 }
 
 @media (max-width: 900px) {
-  .ui-workspace-header.life-line__toolbar :is(
-    .life-line__next-milestone,
-    .life-line__today-button,
-    .life-line__add-button,
-    .life-line__planning-button
-  ) {
-    width: var(--workspace-control-height);
-    min-width: var(--workspace-control-height);
-    padding: 0;
-  }
-
-  .ui-workspace-header.life-line__toolbar :is(
-    .life-line__next-milestone,
-    .life-line__add-button,
-    .life-line__planning-button
-  ) span {
-    display: none;
-  }
-
-  .ui-workspace-header.life-line__toolbar .life-line__today-button {
-    font-size: 0;
-  }
-
-  .ui-workspace-header.life-line__toolbar .life-line__scale-button {
-    white-space: nowrap;
-  }
 }
 
 @media (max-width: 760px) {

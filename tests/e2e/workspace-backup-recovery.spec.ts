@@ -88,3 +88,34 @@ test('a later whiteboard failure restores the original review and its pending sy
     dates: ['2026-09-27'], sync: 'sync_pending',
   });
 });
+
+test('complete backups still round-trip historical maps without loading either editor', async ({ page }) => {
+  const restored = await page.evaluate(async () => {
+    const { createWorkspaceBackupWithMindMap, restoreWorkspaceBackup } = await import('/src/services/workspaceBackup.ts');
+    const { createEmptyMindMapDocument, createTextMindMapNode, summarizeMindMapDocument } = await import('/src/mindMap/model.ts');
+    const backup = await createWorkspaceBackupWithMindMap();
+    const document = createEmptyMindMapDocument('历史导图', { id: 'retired-map-archive' });
+    const node = createTextMindMapNode({ x: 10, y: 10 }, { id: 'archived-node', text: '保留导图正文' });
+    document.nodes[node.id] = node;
+    document.zOrder = [node.id];
+    backup.mindMap = {
+      version: 1,
+      documents: [document],
+      index: { schemaVersion: document.schemaVersion, activeDocumentId: document.id, documents: [summarizeMindMapDocument(document)] },
+    };
+    backup.lifeMap.lifeMapEvents = [{
+      id: 'archived-life-event', name: '保留历史关键日期', date: '2026-09-27',
+      revision: 1, createdAt: '2026-09-27T00:00:00.000Z', updatedAt: '2026-09-27T00:00:00.000Z',
+    }];
+    await restoreWorkspaceBackup(backup);
+    const exported = await createWorkspaceBackupWithMindMap();
+    return {
+      document: exported.mindMap?.documents[0]?.title,
+      node: exported.mindMap?.documents[0]?.nodes[node.id]?.text,
+      event: exported.lifeMap.lifeMapEvents[0]?.name,
+    };
+  });
+  expect(restored).toEqual({ document: '历史导图', node: '保留导图正文', event: '保留历史关键日期' });
+  await expect(page.getByTestId('mind-map-workspace')).toHaveCount(0);
+  await expect(page.getByTitle('人生地图', { exact: true })).toHaveCount(0);
+});

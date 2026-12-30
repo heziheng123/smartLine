@@ -7,8 +7,6 @@ import { useGraphStore } from '@/graph/store';
 import { useLifeMapStore } from '@/lifeMap/store';
 import { useAuth } from '@/auth/AuthContext';
 import { liveblocksAuthMode } from '@/auth/config';
-import { MIND_MAP_ENABLED, MIND_MAP_SYNC_ENABLED } from '@/mindMap/config';
-import { readMindMapSyncRuntimeState, MIND_MAP_SYNC_RUNTIME_EVENT } from '@/mindMap/syncRuntime';
 import { subscribeToWhiteboardSync, whiteboardHasConflictCopy, whiteboardSyncState } from '@/whiteboard/sync';
 import { loadDailyReviews, loadReviewSyncStates, REVIEW_SYNC_CHANGED } from '@/review/repository';
 import { moduleSyncStatus, summarizeReviewSync, workspaceSyncModuleFields, type ModuleSyncStatus } from '@/services/moduleSyncStatus';
@@ -91,7 +89,6 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
     room: string; summary: Awaited<ReturnType<typeof inspectLegacyWorkspace>>['summary'];
   } | null>(null);
   const [runtime, setRuntime] = useState(readWorkspaceSyncRuntimeState);
-  const [mindMap, setMindMap] = useState(readMindMapSyncRuntimeState);
 
   useEffect(() => {
     if (!owner) return;
@@ -174,10 +171,8 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
     const t = window.setInterval(() => { if (!document.hidden) refresh(); }, 30000);
     window.addEventListener(WORKSPACE_QUEUE_EVENT, refresh);
     const onRt = () => { setRuntime(readWorkspaceSyncRuntimeState()); };
-    const onMm = () => { setMindMap(readMindMapSyncRuntimeState()); };
     const refreshActivation = () => setActivationConflict(readPendingWorkspaceActivationConflict());
     window.addEventListener(WORKSPACE_SYNC_RUNTIME_EVENT, onRt);
-    window.addEventListener(MIND_MAP_SYNC_RUNTIME_EVENT, onMm);
     window.addEventListener(WORKSPACE_ACTIVATION_CONFLICT_EVENT, refreshActivation);
     window.addEventListener('storage', refreshActivation);
     return () => {
@@ -186,7 +181,6 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
       window.clearInterval(t);
       window.removeEventListener(WORKSPACE_QUEUE_EVENT, refresh);
       window.removeEventListener(WORKSPACE_SYNC_RUNTIME_EVENT, onRt);
-      window.removeEventListener(MIND_MAP_SYNC_RUNTIME_EVENT, onMm);
       window.removeEventListener(WORKSPACE_ACTIVATION_CONFLICT_EVENT, refreshActivation);
       window.removeEventListener('storage', refreshActivation);
     };
@@ -204,11 +198,11 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const isConnected = enabledCount > 0 && connectedCount === 5 && arch.architecture === 'unified';
 
   const hero = !isConnected
-    ? { icon: '☁️', title: '统一工作区尚未连接', desc: `本机工作区有 ${totalRecords ?? '—'} 条记录。白板、旧地图和复盘的状态见下方。`, primary: '开启云同步', tone: '#92400E', bg: '#FEF3C7' }
+    ? { icon: '☁️', title: '统一工作区尚未连接', desc: `本机工作区有 ${totalRecords ?? '—'} 条记录。白板和复盘的状态见下方。`, primary: '开启云同步', tone: '#92400E', bg: '#FEF3C7' }
     : needAttention > 0
       ? { icon: '⚠️', title: `${needAttention} 项待处理`, desc: `${activeConflicts.length > 0 ? `设备间冲突 ${activeConflicts.length} 处，需确认保留版本。` : ''}${pendingCount > 0 ? `待云端确认 ${pendingCount} 个字段。` : ''}${blockers > 0 ? `数据校验 ${blockers} 个阻断。` : ''}`, primary: '查看处理', tone: '#991B1B', bg: '#FEE2E2' }
       : runtime.phase === 'connected' && pendingFields
-        ? { icon: '✅', title: '工作区已获云端确认', desc: '白板、旧地图和复盘的状态见下方。', primary: '导出备份', tone: '#065F46', bg: '#D1FAE5' }
+        ? { icon: '✅', title: '工作区已获云端确认', desc: '白板和复盘的状态见下方。', primary: '导出备份', tone: '#065F46', bg: '#D1FAE5' }
         : { icon: '☁️', title: '工作区已连接', desc: '正在等待云端确认。', primary: '导出备份', tone: '#92400E', bg: '#FEF3C7' };
 
   const workspaceModuleStatus = (module: { enabled: boolean; status: string },
@@ -219,16 +213,11 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
     if (module.status !== 'connected' || !pendingFields || pendingFields.some((field) => fields.includes(field))) return 'pending';
     return runtime.phase === 'connected' ? 'confirmed' : 'unknown';
   };
-  const mindMapStatus: ModuleSyncStatus = !MIND_MAP_ENABLED || !MIND_MAP_SYNC_ENABLED || !owner ? 'local'
-    : mindMap.status === 'error' ? 'error'
-      : mindMap.status === 'local' || mindMap.status === 'connected' ? 'unknown' : 'pending';
   const modules: { label: string; hint: string; status: ModuleSyncStatus }[] = [
     { label: '时间轴', hint: '项目 · 任务 · 便签', status: workspaceModuleStatus(timeline, workspaceSyncModuleFields.timeline) },
-    { label: '人生规划', hint: '阶段 · 目标 · 系统', status: workspaceModuleStatus(lifeMap, workspaceSyncModuleFields.lifeMap) },
     { label: 'EBB 复习', hint: '轮次 · 收集箱', status: workspaceModuleStatus(ebb, workspaceSyncModuleFields.ebb) },
     { label: '每日安排', hint: '日程', status: workspaceModuleStatus(daily, workspaceSyncModuleFields.daily) },
     { label: '知识库', hint: '节点', status: workspaceModuleStatus(graph, workspaceSyncModuleFields.graph) },
-    { label: '旧地图文档', hint: '在旧地图视图中查看详情', status: mindMapStatus },
     { label: '白板', hint: '图形 · 图片', status: whiteboardStatus },
     { label: '每日复盘', hint: '本机复盘记录的同步状态', status: owner ? reviewStatus : 'local' },
   ];
@@ -504,12 +493,11 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
         </details>}
 
         <details style={{ margin: '0 20px 14px', fontSize: 12, color: '#6B7280' }}>
-          <summary style={{ cursor: 'pointer' }}>开发者详情：房间号、诊断、旧人生地图</summary>
+          <summary style={{ cursor: 'pointer' }}>开发者详情：房间号与诊断</summary>
           <div style={{ paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
             <span>架构：{arch.architecture} · 模块 {connectedCount}/{enabledCount} · 待确认 {pendingCount} · 阻断 {blockers} · 警告 {warnings}</span>
             <span>运行：{runtime.phase}{runtime.message ? ` · ${runtime.message}` : ''}</span>
             <span>记录：{totalRecords ?? '统计中'} 条{report ? ` · ${(report.backupBytes / 1024).toFixed(1)} KB` : ''}</span>
-            <span>旧人生地图模块状态：{lifeMap.enabled ? lifeMap.status : '未启用'}（仅用于旧数据恢复，新规划请用地图文档）</span>
             <span style={{ display: 'flex', gap: 6 }}>
               <button type="button" className="tl-sync-backup-btn" onClick={() => void downloadCurrentWorkspaceAuditReport().then(() => setMessage('数据盘点报告已导出。')).catch((error: Error) => setMessage(error.message))}>导出盘点报告</button>
               <button type="button" className="tl-sync-backup-btn" onClick={() => { if (window.confirm('暂时断开云端吗？本机数据保留。')) { disconnectWorkspace(false); setMessage('已断开，本机数据保留。'); } }}><Check size={12} />暂时断开</button>

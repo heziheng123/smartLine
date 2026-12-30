@@ -1,17 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import dayjs from 'dayjs';
 import {
   activeLifeMapItems,
-  canDeleteLifeArea,
   createEmptyLifeMapData,
   hasIndependentLifeMapContent,
   migrateLegacyLifeMapLayouts,
   normalizeLifeMapData,
 } from '../../src/lifeMap/data.ts';
 import { mergeWorkspaceFieldChanges } from '../../src/services/workspaceSyncCore.ts';
-import { calculateGoalProgress, currentSystemStats, systemTargetForRange } from '../../src/lifeMap/metrics.ts';
-import { activeMaintenancePeriod, isDateInMaintenance, maintenanceDayCount } from '../../src/lifeMap/maintenance.ts';
 import { SUPPORTED_WORKSPACE_SCHEMA_VERSIONS, WORKSPACE_SCHEMA_VERSION } from '../../src/services/workspaceSchema.ts';
 
 const meta = { createdAt: '2026-07-30T00:00:00.000Z', updatedAt: '2026-07-30T00:00:00.000Z', revision: 1 };
@@ -155,17 +151,6 @@ test('历史目标与删除墓碑在二级分类删除后仍保持原样', () =>
   assert.equal(data.lifeMapGoals.find((item) => item.id === 'deleted-phase')?.deletedAt, deletedAt);
 });
 
-test('二级分类删除保护只统计仍可见的规划引用', () => {
-  const base = createEmptyLifeMapData();
-  const historicalGoal = { id: 'hidden-goal', areaId: 'learning', name: '历史目标', start: '2026-08-01', targetDate: '2026-12-01', status: 'active' as const, kind: 'goal' as const, ...meta };
-  assert.equal(canDeleteLifeArea({ ...base, lifeMapGoals: [historicalGoal] }, 'learning'), true);
-
-  const plan = { ...historicalGoal, id: 'plan', name: '项目', kind: 'plan' as const };
-  assert.equal(canDeleteLifeArea({ ...base, lifeMapGoals: [plan] }, 'learning'), false);
-  assert.equal(canDeleteLifeArea({ ...base, lifeMapGoals: [{ ...plan, deletedAt: '2026-08-09T00:00:00.000Z' }] }, 'learning'), true);
-  assert.equal(canDeleteLifeArea({ ...base, lifeMapEvents: [{ id: 'event', areaId: 'learning', name: '关键日期', date: '2026-08-20', ...meta }] }, 'learning'), false);
-  assert.equal(canDeleteLifeArea({ ...base, lifeMapNotes: [{ id: 'note', areaId: 'learning', name: '便签', date: '2026-08-20', type: 'pin', ...meta }] }, 'learning'), false);
-});
 
 test('删除墓碑会保留在同步数据中，但不会出现在活动内容中', () => {
   const deletedAt = '2026-07-31T00:00:00.000Z';
@@ -273,11 +258,6 @@ test('大类偏好按实体合并，不同大类可并行修改而同一属性�
   assert.deepEqual(conflict.conflicts, ['lifeMapPlanGroups[learning].placement']);
 });
 
-test('目标进度可根据起始值、当前值和目标值自动计算增加型与减少型目标', () => {
-  assert.equal(calculateGoalProgress({ progressMode: 'auto', initialValue: 50, currentValue: 60, targetValue: 75 }), 40);
-  assert.equal(calculateGoalProgress({ progressMode: 'auto', initialValue: 80, currentValue: 74, targetValue: 70 }), 60);
-  assert.equal(calculateGoalProgress({ progressMode: 'manual', progress: 37 }), 37);
-});
 
 test('旧的本机人生地图布局会迁移到可同步实体字段且不会覆盖已有云端偏好', () => {
   const source = normalizeLifeMapData({
@@ -312,19 +292,6 @@ test('旧的本机人生地图布局会迁移到可同步实体字段且不会�
   assert.equal(result.data.lifeMapThemes.find((item) => item.id === 'health-theme')?.layoutLane, 2);
 });
 
-test('长期系统严格按每天、每周和每月各自周期统计，不再换算成本周', () => {
-  const base = { id: 'system', areaId: 'health', name: '系统', start: '2026-07-01', status: 'active' as const, targetCount: 1, ...meta };
-  const daily = { ...base, frequency: 'daily' as const };
-  const weekly = { ...base, frequency: 'weekly' as const, targetCount: 3 };
-  const monthly = { ...base, frequency: 'monthly' as const };
-  assert.equal(systemTargetForRange(daily, '2026-07-01', '2026-07-31'), 31);
-  assert.equal(systemTargetForRange(weekly, '2026-07-01', '2026-07-31'), 15);
-  assert.equal(systemTargetForRange(monthly, '2026-07-01', '2026-09-30'), 3);
-  const stats = currentSystemStats(daily, [{ id: 'check', systemId: 'system', date: '2026-07-30', count: 1, ...meta }], dayjs('2026-07-30'));
-  assert.equal(stats.label, '今天');
-  assert.equal(stats.completed, 1);
-  assert.equal(stats.target, 1);
-});
 
 test('维护期会随人生领域和长期系统数据规范化保留，供多端同步使用', () => {
   const data = normalizeLifeMapData({
@@ -354,27 +321,4 @@ test('维护期会随人生领域和长期系统数据规范化保留，供多�
   assert.deepEqual(data.lifeMapSystems[0]?.maintenancePeriods, [
     { id: 'system-pause', start: '2026-07-10', end: '2026-07-13' },
   ]);
-});
-
-test('维护结束日期是恢复日，维护期间不计入长期系统目标', () => {
-  const periods = [{ id: 'pause', start: '2026-07-10', end: '2026-07-13' }];
-  assert.equal(isDateInMaintenance('2026-07-09', periods), false);
-  assert.equal(isDateInMaintenance('2026-07-10', periods), true);
-  assert.equal(isDateInMaintenance('2026-07-12', periods), true);
-  assert.equal(isDateInMaintenance('2026-07-13', periods), false);
-  assert.equal(maintenanceDayCount(periods, '2026-07-01', '2026-07-31'), 3);
-  assert.equal(activeMaintenancePeriod(periods, dayjs('2026-07-11'))?.id, 'pause');
-
-  const daily = {
-    id: 'sleep', areaId: 'health', name: '按时睡觉', start: '2026-07-01', status: 'active' as const,
-    frequency: 'daily' as const, targetCount: 1, maintenancePeriods: periods, ...meta,
-  };
-  const weekly = {
-    ...daily,
-    frequency: 'weekly' as const,
-    targetCount: 3,
-    maintenancePeriods: [{ id: 'full-week', start: '2026-07-06', end: '2026-07-13' }],
-  };
-  assert.equal(systemTargetForRange(daily, '2026-07-01', '2026-07-31'), 28);
-  assert.equal(systemTargetForRange(weekly, '2026-07-06', '2026-07-12'), 0);
 });

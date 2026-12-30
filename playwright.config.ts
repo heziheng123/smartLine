@@ -5,7 +5,6 @@ const chromium = executablePath ? { launchOptions: { executablePath } } : {};
 
 export default defineConfig({
   testDir: './tests/e2e',
-  testIgnore: 'mind-map-node-document-mobile.spec.ts',
   fullyParallel: false,
   workers: 2,
   timeout: 30_000,

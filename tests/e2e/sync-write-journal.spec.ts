@@ -174,24 +174,6 @@ test.beforeEach(async ({ page }) => {
   ).__smartlineAppReady)).toBe(true);
 });
 
-test.skip('人生地图创建人生计划只写入 Life Map 离线队列', async ({ page }) => {
-  await page.getByTitle('人生地图').click();
-  const lifeMap = page.getByRole('main', { name: '人生地图' });
-  await lifeMap.getByRole('button', { name: '添加到时间线' }).click();
-  await lifeMap.getByRole('menuitem', { name: '新建人生计划' }).click();
-  const editor = page.locator('.life-map-editor form');
-  await editor.getByLabel('名称').fill('多端同步健康计划');
-  await editor.getByLabel('人生领域').selectOption('health');
-  await editor.getByLabel('开始日期').fill(today);
-  await editor.getByLabel('结束日期').fill(today);
-  await editor.getByRole('button', { name: '保存', exact: true }).click();
-
-  await expect.poll(async () => {
-    const pending = await readPendingWorkspaceSync(page);
-    const fields = pending?.fields as { lifeMapGoals?: Array<{ name?: string; areaId?: string }> } | undefined;
-    return fields?.lifeMapGoals?.find((item) => item.name === '多端同步健康计划')?.areaId ?? null;
-  }).toBe('health');
-});
 
 test('远端式人生阶段更新会落盘，并在统一工作区未就绪时进入兜底队列', async ({ page }) => {
   const remoteStage = {

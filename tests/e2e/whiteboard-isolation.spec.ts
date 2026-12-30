@@ -1,4 +1,3 @@
-import { openLegacyMap } from './support/openLegacyMap';
 import { expect, test, type Page } from '@playwright/test';
 
 const businessSnapshot = async (page: Page) => page.evaluate(async () => {
@@ -44,43 +43,22 @@ const waitForBusinessHydration = async (page: Page) => {
   }), { timeout: 20_000 }).toBe(true);
 };
 
-test('opening and closing the mind map leaves every existing business store unchanged', async ({ page }) => {
-  await page.goto('/');
-  await expect(page.getByRole('tablist', { name: '主导航' })).toBeVisible();
-  await waitForBusinessHydration(page);
-  const before = await businessSnapshot(page);
-
-  await openLegacyMap(page);
-  await expect(page.getByTestId('mind-map-workspace')).toBeVisible();
-  await page.getByTestId('mind-map-new-document').click();
-  await page.getByTestId('mind-map-title').fill('隔离性验证');
-  await expect(page.getByTestId('mind-map-save-status')).toHaveText('已保存');
-  await page.getByTestId('mind-map-canvas').dblclick({ position: { x: 260, y: 200 } });
-  await page.getByLabel('新节点文本').fill('只属于思维导图');
-  await page.getByLabel('新节点文本').press('Enter');
-  await expect(page.getByTestId('mind-map-save-status')).toHaveText('已保存');
-  await page.getByTitle('项目规划').click();
-  await expect(page.getByTitle('项目规划')).toHaveAttribute('aria-selected', 'true');
-
-  expect(await businessSnapshot(page)).toBe(before);
-});
-
 for (const viewport of [
   { name: '390px phone', width: 390, height: 844 },
   { name: '820px tablet', width: 820, height: 1180 },
   { name: '1440px desktop', width: 1440, height: 1000 },
 ]) {
-  test(`${viewport.name} keeps every business store unchanged`, async ({ page }, testInfo) => {
+  test(`${viewport.name} keeps business and legacy data intact while editing a whiteboard`, async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop-chromium');
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     await page.goto('/');
     await waitForBusinessHydration(page);
     const before = await businessSnapshot(page);
-    await openLegacyMap(page);
-    await expect(page.getByTestId('mind-map-workspace')).toBeVisible();
-    await page.getByTestId('mind-map-title').fill(`隔离验收 ${viewport.width}`);
-    await expect(page.getByTestId('mind-map-save-status')).toHaveText('已保存');
-    await page.getByTitle('项目规划').click();
+    await page.getByTitle('白板', { exact: true }).click();
+    await expect(page.getByTestId('whiteboard-canvas')).toBeVisible();
+    await page.getByLabel('白板名称').fill(`隔离验收 ${viewport.width}`);
+    await page.getByRole('button', { name: '新建白板', exact: true }).focus();
+    await page.getByTitle('项目规划', { exact: true }).click();
     expect(await businessSnapshot(page)).toBe(before);
   });
 }

@@ -1934,12 +1934,17 @@ try {
     const classifiedProject = project('classified-project', []);
     classifiedProject.planningAreaId = 'health';
     useTimelineStore.setState({ tasks: [classifiedProject] });
-    useLifeMapStore.getState().addGoal({
+    useLifeMapStore.setState({ lifeMapGoals: [{
+      id: 'legacy-life-goal',
       areaId: 'health',
       name: '恢复稳定作息',
       start: '2026-07-30',
       targetDate: '2026-09-30',
-    });
+      status: 'active',
+      createdAt: '2026-07-30T00:00:00.000Z',
+      updatedAt: '2026-07-30T00:00:00.000Z',
+      revision: 1,
+    }] });
     const backup = backupModule.createWorkspaceBackup();
     assert.equal(backup.schemaVersion, 11);
     assert.equal(backup.lifeMap.lifeMapGoals.length, 1);

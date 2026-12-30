@@ -10,7 +10,7 @@
 浏览器 → Cloudflare Pages 静态站点
        → /api/auth/* GitHub OAuth
        → /api/liveblocks-auth 房间令牌
-       → Liveblocks 统一工作区及思维导图图片文件
+       → Liveblocks 统一工作区
        → /api/whiteboards/*、/api/whiteboard-images/*（D1 REVIEW_DB）
        → /api/workspace-history/*、/api/archives/*（可选 R2）
 ```
@@ -62,8 +62,8 @@ npx playwright test --config=playwright.preview.config.ts
 
 | 数据 | 多端路径 |
 | --- | --- |
-| 项目、任务与文档、日程、人生规划、复习任务、知识大盘 | Liveblocks 统一工作区。 |
-| 旧地图文档和图片 | 旧地图自己的 Liveblocks 房间和图片存储。 |
+| 项目、任务与文档、日程、复习任务、知识大盘 | Liveblocks 统一工作区。 |
+| 旧地图文档和图片 | 本机已有的内容包含在整站备份中。旧版本读取已有云端文件的接口仍兼容。 |
 | 白板名称、图形、文本和图片 | 登录后自动通过 D1 同步。离线改动在本机保存，联网后上传。不同元素的改动可合并，同一元素或名称发生冲突时保留白板副本。白板也包含在手动整站备份和本地快照中。 |
 | 已保存的每日复盘、转写和复盘结构 | 复盘 API 和 D1。 |
 | 复盘输入框里尚未保存为记录的文字草稿 | 本机保存，包含在整站备份中。 |
@@ -87,7 +87,6 @@ Pages 会自动识别仓库根目录的 `functions/`。`public/_headers` 会进�
 ```env
 VITE_LIVEBLOCKS_AUTH_ENDPOINT=/api/liveblocks-auth
 VITE_DISABLE_PUBLIC_KEY_FALLBACK=true
-VITE_MIND_MAP_SYNC_ENABLED=true
 ```
 
 迁移观察期：
@@ -128,7 +127,6 @@ Preview 环境使用独立 secrets 和 R2 bucket；不得复用 Production Secre
 7. 断网修改后恢复网络，确认离线队列清空且无冲突副本。
 8. 检查响应头 CSP、frame deny、nosniff 和 Service Worker no-cache。
 9. 如启用 R2，确认当天完整恢复点可下载和恢复，并测试首次 PUT、带 ETag 更新和错误 ETag 的 409。
-10. 在设备 A 上传思维导图图片，确认 Liveblocks Files 中出现文件、设备 B 能下载并刷新恢复；断网失败时本机图片不得被删除。
 11. 导出完整 JSON，并实际验证一次本地快照恢复流程。
 
 ## 5. 旧房间迁移
@@ -143,7 +141,7 @@ Preview 环境使用独立 secrets 和 R2 bucket；不得复用 Production Secre
 
 ## 6. 云端文件与 R2 历史备份
 
-思维导图图片使用 Liveblocks LiveFile，文件引用保存在所属导图房间；`/api/mind-map-files/{documentId}/{fileId}` 仅为当前登录账号代理下载，随后写入本机 IndexedDB 缓存。R2 不参与实时同步，只保存可选的每日完整恢复点和月度归档。
+R2 保存可选的每日完整恢复点和月度归档。`/api/mind-map-files/{documentId}/{fileId}` 保留供旧客户端访问账号下的历史图片。
 
 每日完整恢复点 API 路径为 `/api/workspace-history/{YYYY-MM-DD}`，支持 GET、HEAD、PUT。客户端在当天首次完成云端校验后写入一次完整工作区快照，并可在同步对话框按日期下载或恢复。恢复前仍会创建本机安全快照。
 

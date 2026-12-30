@@ -1,9 +1,8 @@
 import React, { type ReactNode } from 'react';
 import { BrainCircuit, CalendarClock, CalendarDays, LayoutGrid, Map, Network, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import { MIND_MAP_ENABLED } from '@/mindMap/config';
 import '@/styles/workspace-navigation.css';
 
-export type AppModule = 'life-map' | 'timeline' | 'ebb' | 'daily-schedule' | 'week-matrix' | 'knowledge-graph' | 'mind-map';
+export type AppModule = 'timeline' | 'ebb' | 'daily-schedule' | 'week-matrix' | 'knowledge-graph' | 'whiteboard';
 
 interface ToolbarProps {
   currentView: AppModule;
@@ -15,9 +14,7 @@ interface ToolbarProps {
 const NAV_EXPANDED_KEY = 'smartline-workspace-navigation-expanded';
 const NAV_ITEMS: { module: AppModule; label: string; phoneLabel: string; icon: ReactNode }[] = [
   { module: 'daily-schedule', label: '日程', phoneLabel: '日程', icon: <CalendarClock size={18} /> },
-  ...(MIND_MAP_ENABLED
-    ? [{ module: 'mind-map' as const, label: '白板', phoneLabel: '白板', icon: <Map size={18} /> }]
-    : [{ module: 'life-map' as const, label: '人生地图', phoneLabel: '人生', icon: <Map size={18} /> }]),
+  { module: 'whiteboard', label: '白板', phoneLabel: '白板', icon: <Map size={18} /> },
   { module: 'timeline', label: '项目规划', phoneLabel: '项目', icon: <CalendarDays size={18} /> },
   { module: 'week-matrix', label: '周矩阵', phoneLabel: '本周', icon: <LayoutGrid size={18} /> },
   { module: 'ebb', label: '艾宾浩斯复习', phoneLabel: '复习', icon: <BrainCircuit size={18} /> },

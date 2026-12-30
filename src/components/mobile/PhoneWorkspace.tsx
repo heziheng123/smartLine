@@ -14,7 +14,6 @@ import {
   Circle,
   Clock3,
   ExternalLink,
-  Flag,
   FolderKanban,
   ListTree,
   Network,
@@ -39,9 +38,6 @@ import { buildBalancedDailyReviewPlan } from '@/ebb/dailyReviewPlanning';
 import { planReviewRoundReschedule } from '@/ebb/reschedulePlanning';
 import { requestManualReviewToggle } from '@/services/reviewCompletionCommands';
 import { requestProjectTaskCompletion } from '@/services/projectTaskCompletion';
-import { useLifeMapStore } from '@/lifeMap/store';
-import { activeLifeMapItems } from '@/lifeMap/data';
-import { currentSystemStats } from '@/lifeMap/metrics';
 import { useGraphStore } from '@/graph/store';
 import { computeNodeActivationStates } from '@/graph/activation';
 import { collectBacklogTasks, isBacklogTaskHeader } from '@/domain/taskBacklog';
@@ -83,13 +79,12 @@ interface PhoneHeaderProps {
 }
 
 const VIEW_LABEL: Record<AppModule, string> = {
-  'life-map': '人生地图',
   timeline: '项目规划',
   'daily-schedule': '日程',
   'week-matrix': '本周',
   ebb: '复习',
   'knowledge-graph': '知识',
-  'mind-map': '白板',
+  'whiteboard': '白板',
 };
 
 const SLOT_LABEL: Record<TimeSlot, string> = {
@@ -502,57 +497,6 @@ const PhoneReviewView: React.FC<PhoneWorkspaceProps> = ({ onOpenFullView }) => {
   );
 };
 
-const PhoneLifeMapView: React.FC<PhoneWorkspaceProps> = ({ onOpenFullView }) => {
-  const store = useLifeMapStore();
-  const today = todayStr();
-  const areas = activeLifeMapItems(store.lifeMapAreas).filter((area) => !area.isHidden);
-  const areaById = new Map(areas.map((area) => [area.id, area]));
-  const plans = activeLifeMapItems(store.lifeMapGoals).filter((goal) => goal.kind === 'plan' && goal.status !== 'archived');
-  const systems = activeLifeMapItems(store.lifeMapSystems).filter((system) => system.status === 'active');
-  const events = activeLifeMapItems(store.lifeMapEvents).filter((event) => event.date >= today).sort((left, right) => left.date.localeCompare(right.date));
-  const nextEvent = events[0];
-
-  return (
-    <section className="phone-page" aria-label="人生地图手机概览">
-      <PhoneHeader eyebrow="长期方向" title="人生地图" subtitle={`${plans.length} 个人生计划 · ${systems.length} 个长期系统`} onOpenFullView={onOpenFullView} onPrimaryAction={onOpenFullView} primaryLabel="添加人生内容" />
-      {nextEvent ? (
-        <button type="button" className="phone-hero-card" onClick={onOpenFullView}>
-          <span><Flag size={19} /></span><div><small>下一关键日期 · {dayjs(nextEvent.date).diff(dayjs(today), 'day')} 天后</small><strong>{nextEvent.name}</strong><p>{dayjs(nextEvent.date).format('YYYY年M月D日')}</p></div><ArrowRight size={18} />
-        </button>
-      ) : <EmptyCard icon={<Flag size={20} />} title="还没有未来关键日期" detail="在完整人生地图中添加考试、截止日或重要纪念日。" />}
-      <section className="phone-section-card">
-        <header><div><span>长期系统</span><small>今天快速打卡</small></div><button type="button" onClick={onOpenFullView}>管理</button></header>
-        <div className="phone-system-list">
-          {systems.slice(0, 6).map((system) => {
-            const stats = currentSystemStats(system, store.lifeMapSystemCheckIns, dayjs());
-            const todayCount = activeLifeMapItems(store.lifeMapSystemCheckIns).find((item) => item.systemId === system.id && item.date === today)?.count ?? 0;
-            return (
-              <article key={system.id}>
-                <span style={{ background: system.color ?? areaById.get(system.areaId)?.color ?? '#6366f1' }}><Zap size={15} /></span>
-                <div><strong>{system.name}</strong><small>{stats.completed}/{stats.target} {system.unit || '次'} · {stats.label}</small></div>
-                <div className="phone-stepper"><button type="button" disabled={todayCount <= 0} onClick={() => store.setSystemCheckIn(system.id, today, Math.max(0, todayCount - 1))}>−</button><b>{todayCount}</b><button type="button" onClick={() => store.setSystemCheckIn(system.id, today, todayCount + 1)}>＋</button></div>
-              </article>
-            );
-          })}
-          {systems.length === 0 && <p className="phone-list-empty">还没有正在运行的长期系统</p>}
-        </div>
-      </section>
-      <section className="phone-section-card">
-        <header><div><span>人生计划</span><small>长期推进方向</small></div><button type="button" onClick={onOpenFullView}>时间轴</button></header>
-        <div className="phone-plan-list">
-          {plans.slice(0, 6).map((plan) => (
-            <article key={plan.id}>
-              <div><span><i style={{ background: plan.color ?? areaById.get(plan.areaId)?.color ?? '#6366f1' }} />{areaById.get(plan.areaId)?.name ?? '未分类'}</span><strong>{plan.name}</strong><small>{plan.start}—{plan.targetDate}</small></div>
-              <div className="phone-progress-control"><span className="phone-progress"><i style={{ width: `${plan.progress ?? 0}%` }} /></span><button type="button" onClick={() => store.updateGoal(plan.id, { progress: Math.min(100, (plan.progress ?? 0) + 10) })}>+10%</button></div>
-            </article>
-          ))}
-          {plans.length === 0 && <p className="phone-list-empty">还没有人生计划</p>}
-        </div>
-      </section>
-    </section>
-  );
-};
-
 const PhoneKnowledgeView: React.FC<PhoneWorkspaceProps> = ({ tasks, onOpenFullView }) => {
   const nodes = useGraphStore((state) => state.nodes);
   const addNode = useGraphStore((state) => state.addNode);
@@ -646,9 +590,7 @@ const PhoneWorkspace: React.FC<PhoneWorkspaceProps> = (props) => {
         ? <PhoneWeekView {...props} />
         : props.currentView === 'ebb'
           ? <PhoneReviewView {...props} />
-          : props.currentView === 'life-map'
-            ? <PhoneLifeMapView {...props} />
-            : <PhoneKnowledgeView {...props} />;
+          : <PhoneKnowledgeView {...props} />;
 
   return (
     <motion.main

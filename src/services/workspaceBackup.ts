@@ -15,7 +15,6 @@ import { persistLifeMapData, useLifeMapStore } from '@/lifeMap/store';
 import { LIFE_MAP_FIELDS, activeLifeMapItems, normalizeLifeMapData, validateLifeMapData } from '@/lifeMap/data';
 import type { LifeMapData } from '@/lifeMap/types';
 import { parseMindMapBackupBundle, mindMapRepository, type MindMapBackupBundle } from '@/mindMap/repository';
-import { useMindMapStore } from '@/mindMap/store';
 import { exportWhiteboardBackup, parseWhiteboardBackup, restoreWhiteboardBackup, type WhiteboardBackup } from '@/whiteboard/repository';
 import { exportReviewBackup, parseReviewBackupBundle, restoreReviewBackup, type ReviewBackupBundle } from '@/review/repository';
 import {
@@ -756,7 +755,6 @@ export async function getSnapshotStorageStats(): Promise<SnapshotStorageStats> {
 
 export async function createWorkspaceBackupWithMindMap(options: { includeWhiteboards?: boolean } = {}): Promise<WorkspaceBackup> {
   const backup = createWorkspaceBackup();
-  await useMindMapStore.getState().flushSave();
   backup.mindMap = await mindMapRepository.exportBundle();
   backup.reviews = await exportReviewBackup();
   const whiteboards = options.includeWhiteboards === false ? undefined : await exportWhiteboardBackup();
@@ -811,7 +809,6 @@ export async function restoreWorkspaceBackup(
     }
     if (backup.mindMap) {
       await mindMapRepository.replaceFromBundle(backup.mindMap);
-      await useMindMapStore.getState().reloadFromRepository();
     }
     if (backup.reviews) rollbackReviews = await restoreReviewBackup(backup.reviews);
     if (backup.whiteboards) await restoreWhiteboardBackup(backup.whiteboards);
@@ -821,7 +818,7 @@ export async function restoreWorkspaceBackup(
         apply(before),
         rollbackReviews?.(),
         backup.mindMap && before.mindMap
-          ? mindMapRepository.replaceFromBundle(before.mindMap).then(() => useMindMapStore.getState().reloadFromRepository())
+          ? mindMapRepository.replaceFromBundle(before.mindMap)
           : undefined,
       ]);
       if (results.some((result) => result.status === 'rejected')) {

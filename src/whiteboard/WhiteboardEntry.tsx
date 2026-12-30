@@ -11,11 +11,11 @@ const WhiteboardWorkspace = lazy(() => {
   return import('./WhiteboardWorkspace');
 });
 
-export default function WhiteboardEntry({ onOpenLegacy }: { onOpenLegacy: () => void }) {
+export default function WhiteboardEntry() {
   return (
     <ViewErrorBoundary viewName="白板">
       <Suspense fallback={<p role="status">正在加载白板工具…</p>}>
-        <WhiteboardWorkspace onOpenLegacy={onOpenLegacy} />
+        <WhiteboardWorkspace />
       </Suspense>
     </ViewErrorBoundary>
   );

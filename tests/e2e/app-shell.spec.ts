@@ -123,7 +123,7 @@ test('all six main workspaces remain reachable through the real interface', asyn
   await expect(page.getByRole('button', { name: '打开专注面板' })).toHaveCount(0);
   const workspaces = [
     ['日程', 'view-daily-schedule'],
-    ['白板', 'view-mind-map'],
+    ['白板', 'view-whiteboard'],
     ['周矩阵', 'view-week-matrix'],
     ['艾宾浩斯复习', 'view-ebb'],
     ['知识大盘', 'view-knowledge-graph'],
@@ -266,14 +266,14 @@ test('tablet viewport keeps the existing project timeline layout', async ({ page
   await expect(page.locator('.tl-year-stack')).toBeVisible();
 });
 
-test('the whiteboard replaces the map entry and keeps legacy maps accessible', async ({ page }) => {
-  await expect(page.getByTitle('人生地图')).toHaveCount(0);
-  await page.getByTitle('白板').click();
-  await expect(page.getByTestId('whiteboard-workspace')).toBeVisible();
-  await page.getByRole('button', { name: '旧地图', exact: true }).click();
-  await expect(page.getByTestId('mind-map-workspace')).toBeVisible();
-  await page.getByRole('button', { name: '返回白板', exact: true }).click();
+test('whiteboard and knowledge graph remain available without legacy map navigation', async ({ page }) => {
+  await expect(page.getByTitle('人生地图', { exact: true })).toHaveCount(0);
+  await page.getByTitle('白板', { exact: true }).click();
   await expect(page.getByTestId('whiteboard-canvas')).toBeVisible();
+  await expect(page.getByRole('button', { name: '旧地图', exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('mind-map-workspace')).toHaveCount(0);
+  await page.getByTitle('知识大盘', { exact: true }).click();
+  await expect(page.locator('#view-knowledge-graph')).toBeVisible();
 });
 
 test('project planning opens the timeline directly without an internal view menu', async ({ page }) => {
