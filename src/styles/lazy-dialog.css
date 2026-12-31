@@ -14,10 +14,10 @@
   align-items: center;
   gap: 10px;
   padding: 14px 18px;
-  border: 1px solid #E5E7EB;
+  border: 1px solid light-dark(#e5e7eb, var(--ui-border));
   border-radius: 12px;
-  background: #FFFFFF;
-  color: #374151;
+  background: var(--ui-surface);
+  color: light-dark(#374151, var(--ui-text));
   box-shadow: 0 18px 46px rgba(17, 24, 39, 0.2);
   font-size: 13px;
   font-weight: 600;
@@ -37,7 +37,7 @@
 .lazy-dialog-loading__spinner {
   width: 18px;
   height: 18px;
-  border: 2px solid #DCE5F3;
+  border: 2px solid light-dark(#dce5f3, var(--ui-border));
   border-top-color: #3568E8;
   border-radius: 50%;
   animation: lazy-dialog-spin .8s linear infinite;

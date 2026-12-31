@@ -1,0 +1,109 @@
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ui-canvas: #15171d;
+  --ui-surface: #1f222a;
+  --ui-surface-subtle: #191c23;
+  --ui-surface-muted: #272b36;
+  --ui-surface-inset: #14171d;
+  --ui-hover: #303544;
+  --ui-border: #343947;
+  --ui-border-strong: #50596a;
+  --ui-text: #edf0f6;
+  --ui-text-muted: #b8c0cf;
+  --ui-text-tertiary: #9da7b9;
+  --ui-overlay: rgba(4, 6, 10, 0.68);
+  --ui-card-shadow: 0 8px 26px rgba(0, 0, 0, 0.18);
+  --ui-dialog-shadow: 0 24px 70px -18px rgba(0, 0, 0, 0.65);
+  --ui-shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --ui-shadow-dialog: var(--ui-dialog-shadow);
+}
+
+:root[data-accent='blue'] {
+  --ui-primary: light-dark(#3565a3, #3d6db1);
+  --ui-primary-hover: light-dark(#285389, #3865a5);
+  --ui-primary-ink: light-dark(#28558c, #a6caff);
+  --ui-primary-soft: light-dark(#e9f1fb, #25374e);
+  --ui-nav-accent: var(--ui-primary-ink);
+  --ui-nav-accent-ink: var(--ui-primary-ink);
+  --ui-nav-accent-soft: var(--ui-primary-soft);
+}
+
+:root[data-accent='teal'] {
+  --ui-primary: light-dark(#0e756a, #087c70);
+  --ui-primary-hover: light-dark(#0c635b, #096e64);
+  --ui-primary-ink: light-dark(#0a675e, #80dbcd);
+  --ui-primary-soft: light-dark(#e1f3ef, #203d3a);
+  --ui-nav-accent: var(--ui-primary-ink);
+  --ui-nav-accent-ink: var(--ui-primary-ink);
+  --ui-nav-accent-soft: var(--ui-primary-soft);
+}
+
+.appearance-overlay .tl-dialog { width: min(430px, 100%); }
+.appearance-controls { display: grid; gap: 20px; }
+.appearance-controls fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.appearance-controls legend { margin-bottom: 9px; font-size: 13px; font-weight: 700; color: var(--ui-text); }
+.appearance-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.appearance-options label { position: relative; cursor: pointer; }
+.appearance-options input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.appearance-options label > span {
+  display: flex;
+  min-height: 58px;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 2px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-control-radius);
+  background: var(--ui-surface);
+  color: var(--ui-text-muted);
+  text-align: center;
+  font-size: 12px;
+}
+.appearance-options label:hover > span { background: var(--ui-surface-muted); }
+.appearance-options input:checked + span {
+  border-color: var(--ui-primary-ink);
+  background: var(--ui-primary-soft);
+  color: var(--ui-primary-ink);
+  font-weight: 700;
+}
+.appearance-options input:focus-visible + span { outline: 2px solid var(--ui-primary-ink); outline-offset: 2px; }
+.appearance-options i { width: 16px; height: 16px; border-radius: 50%; }
+.appearance-options [data-swatch='indigo'] { background: #5e5ce6; }
+.appearance-options [data-swatch='blue'] { background: #3565a3; }
+.appearance-options [data-swatch='teal'] { background: #0e756a; }
+
+/* Excalidraw's tool colors are separate from its saved canvas and artwork. */
+:root[data-theme='dark'] .excalidraw {
+  --island-bg-color: var(--ui-surface);
+  --input-bg-color: var(--ui-surface);
+  --input-hover-bg-color: var(--ui-hover);
+  --input-border-color: var(--ui-border-strong);
+  --input-label-color: var(--ui-text-muted);
+  --popup-secondary-bg-color: var(--ui-surface-muted);
+  --popup-text-color: var(--ui-text);
+  --color-on-surface: var(--ui-text);
+  --color-on-surface-low: var(--ui-text-muted);
+  --color-surface-low: var(--ui-surface-subtle);
+  --color-surface-high: var(--ui-hover);
+  --color-surface-lowest: var(--ui-surface);
+  --default-border-color: var(--ui-border);
+  --dialog-border-color: var(--ui-border);
+  --overlay-bg-color: var(--ui-overlay);
+  --button-gray-1: var(--ui-surface-muted);
+  --button-gray-2: var(--ui-hover);
+  --button-gray-3: var(--ui-border-strong);
+  --keybinding-color: var(--ui-text-tertiary);
+  --button-destructive-bg-color: var(--ui-danger-soft);
+  --button-destructive-color: var(--ui-danger);
+  --link-color: var(--ui-info);
+}
+:root[data-accent] .excalidraw {
+  --color-surface-primary-container: var(--ui-primary-soft);
+  --color-on-primary-container: var(--ui-primary-ink);
+  --color-primary: var(--ui-primary);
+  --color-primary-hover: var(--ui-primary-hover);
+  --color-brand-active: var(--ui-primary-ink);
+  --focus-highlight-color: var(--ui-primary-ink);
+}

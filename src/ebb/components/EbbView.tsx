@@ -4,6 +4,7 @@
 // 视图：矩阵视图 / 目录视图 / 看板视图
 // ============================================================
 
+import { coloredSurface } from '@/appearance/colors';
 import React, { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { requestConfirmation } from '@/services/confirmation';
@@ -1077,7 +1078,7 @@ export const DayTaskList: React.FC<DayTaskListProps> = ({ tasks, settings, selec
                     return category ? (
                       <span
                         className="eb-cal-task-card-tag"
-                        style={color ? { backgroundColor: `${color}40`, color: '#374151' } : undefined}
+                        style={color ? { backgroundColor: coloredSurface(color, `${color}40`), color: 'var(--ui-text)' } : undefined}
                       >
                         {category.label}
                       </span>

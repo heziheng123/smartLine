@@ -2,12 +2,12 @@ import type { ReviewSyncState } from '@/review/repository';
 import type { WorkspaceStorageField } from './workspaceSyncQueueCore';
 
 export const moduleSyncStatus = {
-  local: { t: '仅本机', c: '#6B7280', bg: '#F3F4F6' },
-  pending: { t: '待云端确认', c: '#92400E', bg: '#FEF3C7' },
-  confirmed: { t: '已获云端确认', c: '#065F46', bg: '#D1FAE5' },
-  conflict: { t: '发现冲突', c: '#991B1B', bg: '#FEE2E2' },
-  error: { t: '同步失败', c: '#991B1B', bg: '#FEE2E2' },
-  unknown: { t: '尚无确认记录', c: '#6B7280', bg: '#F3F4F6' },
+  local: { t: '仅本机', c: 'var(--ui-text-muted)', bg: 'var(--ui-surface-muted)' },
+  pending: { t: '待云端确认', c: 'var(--ui-warning)', bg: 'var(--ui-warning-soft)' },
+  confirmed: { t: '已获云端确认', c: 'var(--ui-success)', bg: 'var(--ui-success-soft)' },
+  conflict: { t: '发现冲突', c: 'var(--ui-danger)', bg: 'var(--ui-danger-soft)' },
+  error: { t: '同步失败', c: 'var(--ui-danger)', bg: 'var(--ui-danger-soft)' },
+  unknown: { t: '尚无确认记录', c: 'var(--ui-text-muted)', bg: 'var(--ui-surface-muted)' },
 } as const;
 
 export type ModuleSyncStatus = keyof typeof moduleSyncStatus;

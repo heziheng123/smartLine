@@ -1,12 +1,13 @@
 const CACHE_PREFIX = 'smartline-shell-';
 const META_CACHE = 'smartline-shell-meta-v1';
-const WORKER_VERSION = '2026-12-29-whiteboard-runtime-cache';
+const WORKER_VERSION = '2026-12-31-workspace-appearance';
 const ACTIVE_CACHE_KEY = '/__smartline_active_cache__';
 const RELOAD_CLIENTS_KEY = '/__smartline_reload_clients__';
 const APP_SHELL_URL = '/';
 const MAX_ASSET_COUNT = 160;
 const STATIC_URLS = [
   '/manifest.json',
+  '/appearance.js',
   '/favicon.png',
   '/apple-touch-icon.png',
 ];

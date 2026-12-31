@@ -6,6 +6,7 @@ import type { Milestone, Task, TaskGroup, SmartTaskBlock, SmartBlockDragPayload 
 import { getQuantityCompleted, getQuantityDailyStatus, getQuantityProgressPercent, getQuantityTotal, getQuantityUnit, getSmartTaskBlocks, getTagColor, getTaskEstimatedMinutes, getValidGraphNodeIds, isQuantityTask } from '@/utils/blocks';
 import { sanitizeHtml } from '@/utils/sanitize';
 import { openProjectTaskModal } from './projectTaskModal';
+import { coloredSurface } from '@/appearance/colors';
 import { resolveTaskCategoryTheme } from '@/utils/taskCategoryTheme';
 import { isTaskOverdueOnDate } from '@/domain/taskRules';
 import { resolveProjectTask, rescheduleProjectTask } from '@/services/projectTaskCommands';
@@ -890,7 +891,7 @@ const WeekMatrixView: React.FC<WeekMatrixViewProps> = ({ tasks, groups, mileston
                           data-block-id={block.id}
                           data-task-id={block._taskId}
                           style={{
-                            backgroundColor: categoryTheme.backgroundColor,
+                            backgroundColor: coloredSurface(categoryTheme.accentColor, categoryTheme.backgroundColor),
                             borderLeftColor: categoryTheme.accentColor,
                           }}
                           onKeyDown={(event) => {

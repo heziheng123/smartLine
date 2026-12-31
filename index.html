@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/favicon.png" />
@@ -9,10 +9,14 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#f5f7fb" />
+    <meta name="theme-color" content="#f5f5f7" />
+    <script src="/appearance.js"></script>
     <title>Smart Timeline</title>
     <style>
-      html, body { height: 100%; margin: 0; background: #f5f7fb; }
+      html, body { height: 100%; margin: 0; background: var(--ui-canvas, #f5f5f7); }
+      html[data-theme="dark"] { color-scheme: dark; --ui-canvas: #15171d; --boot-text: #edf0f6; --boot-muted: #b8c0cf; --boot-track: #343947; }
+      html[data-accent="blue"] { --boot-accent: light-dark(#3565a3, #a6caff); }
+      html[data-accent="teal"] { --boot-accent: light-dark(#0e756a, #80dbcd); }
       #root { min-height: 100%; }
       .boot-screen {
         min-height: 100vh;
@@ -20,7 +24,7 @@
         place-items: center;
         box-sizing: border-box;
         padding: 24px;
-        color: #172033;
+        color: var(--boot-text, #172033);
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       }
       .boot-card { text-align: center; }
@@ -31,18 +35,18 @@
         margin: 0 auto 18px;
         place-items: center;
         border-radius: 22px;
-        color: #3568e8;
-        background: #e9f1ff;
+        color: var(--boot-accent, light-dark(#5e5ce6, #bab8ff));
+        background: color-mix(in srgb, currentColor 13%, transparent);
         box-shadow: 0 12px 32px rgba(53, 104, 232, .16);
       }
       .boot-title { margin: 0; font-size: 25px; font-weight: 700; letter-spacing: -.02em; }
-      .boot-status { margin: 11px 0 0; color: #6b7485; font-size: 14px; }
+      .boot-status { margin: 11px 0 0; color: var(--boot-muted, #6b7485); font-size: 14px; }
       .boot-spinner {
         width: 22px;
         height: 22px;
         margin: 22px auto 0;
-        border: 3px solid #dbe5f5;
-        border-top-color: #3568e8;
+        border: 3px solid var(--boot-track, #dbe5f5);
+        border-top-color: var(--boot-accent, light-dark(#5e5ce6, #bab8ff));
         border-radius: 50%;
         animation: boot-spin .8s linear infinite;
       }

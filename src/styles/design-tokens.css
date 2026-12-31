@@ -1,4 +1,8 @@
 :root {
+  color-scheme: light;
+  --ui-canvas: #f5f5f7;
+  --ui-surface-inset: #f9fafb;
+  --ui-hover: #eceef3;
   --ui-surface: #ffffff;
   --ui-surface-subtle: #f5f5f7;
   --ui-surface-muted: #f1f1f4;
@@ -7,10 +11,22 @@
   --ui-text: #1d1d1f;
   --ui-text-muted: #6e6e73;
   --ui-text-tertiary: #9a9aa0;
-  --ui-primary: #5e5ce6;
-  --ui-primary-hover: #4f4dcc;
-  --ui-primary-soft: #efefff;
-  --ui-danger: #dc2626;
+  --ui-primary: light-dark(#5e5ce6, #6563d9);
+  --ui-primary-hover: light-dark(#4f4dcc, #5e5cce);
+  --ui-primary-ink: light-dark(#514bc2, #bab8ff);
+  --ui-primary-soft: light-dark(#efefff, #30304e);
+  --ui-nav-accent: light-dark(#6959b6, #bab8ff);
+  --ui-nav-accent-ink: light-dark(#52448e, #bab8ff);
+  --ui-nav-accent-soft: light-dark(#ece8f7, #30304e);
+  --ui-success: light-dark(#047857, #79d9ab);
+  --ui-success-soft: light-dark(#ecfdf5, #21392f);
+  --ui-warning: light-dark(#92400e, #f8cf85);
+  --ui-warning-soft: light-dark(#fffbeb, #413321);
+  --ui-info: light-dark(#1d4ed8, #9ac6ff);
+  --ui-info-soft: light-dark(#eff6ff, #24364d);
+  --ui-danger: light-dark(#dc2626, #ffa3a8);
+  --ui-danger-fill: light-dark(#dc2626, #b13b4d);
+  --ui-danger-soft: light-dark(#fef2f2, #442b35);
   --ui-control-height: 36px;
   --ui-control-radius: 10px;
   --ui-card-radius: 14px;
@@ -51,7 +67,7 @@
   --ui-shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.04);
   --ui-shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.06);
   --ui-shadow-dialog: 0 24px 70px -18px rgba(0, 0, 0, 0.18);
-  --ui-focus-ring: 0 0 0 4px var(--ui-primary-soft);
+  --ui-focus-ring: 0 0 0 3px color-mix(in srgb, var(--ui-primary-ink) 40%, transparent);
 }
 
 @keyframes ui-popover-in {

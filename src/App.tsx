@@ -31,14 +31,13 @@ import {
 } from '@/motion/system';
 import { useWorkspaceLifecycle } from '@/hooks/useWorkspaceLifecycle';
 
-import '@/styles/design-tokens.css';
 import '@/styles/confirmation.css';
 import '@/styles/timeline.css';
 import '@/styles/smart-block.css';
 import '@/styles/lazy-dialog.css';
 import '@/styles/motion-system.css';
 
-type DialogType = 'task' | 'group' | 'note' | 'milestone' | 'sync' | null;
+type DialogType = 'appearance' | 'task' | 'group' | 'note' | 'milestone' | 'sync' | null;
 type TimelineNavigateDetail = {
   view?: AppModule;
   date?: string;
@@ -73,6 +72,7 @@ const loadTaskDialog = () => import('@/components/TaskDialog');
 const loadGroupDialog = () => import('@/components/GroupDialog');
 const loadNoteDialog = () => import('@/components/NoteDialog');
 const loadMilestoneDialog = () => import('@/components/MilestoneDialog');
+const AppearanceDialog = React.lazy(() => import('@/appearance/AppearanceDialog'));
 const loadSyncDialog = () => import('@/components/SyncDialog');
 const loadIceboxPalette = () => import('@/components/smartBlock/IceboxPalette')
   .then((module) => ({ default: module.IceboxPalette }));
@@ -902,6 +902,7 @@ const App: React.FC = () => {
     <div className={`tl-app ${isPhoneLayout ? 'tl-app--phone' : ''} ${(currentView === 'ebb' || currentView === 'daily-schedule' || currentView === 'week-matrix' || currentView === 'knowledge-graph' || currentView === 'whiteboard') ? 'tl-app--ebb' : ''} ${currentView === 'timeline' && drawerTask ? 'tl-app--project-split-open' : ''}`}>
       <Toolbar
         currentView={currentView}
+        onOpenAppearance={() => setDialogType('appearance')}
         onViewChange={handleViewChange}
         onViewPreload={preloadView}
         desktop={!isPhoneLayout}
@@ -1219,6 +1220,7 @@ const App: React.FC = () => {
             onCancel={closeDialog}
           />
         )}
+        {dialogType === 'appearance' && <AppearanceDialog onClose={closeDialog} />}
         {dialogType === 'sync' && (
           <SyncDialog onClose={closeDialog} />
         )}

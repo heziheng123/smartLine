@@ -1,5 +1,5 @@
 import React, { type ReactNode } from 'react';
-import { BrainCircuit, CalendarClock, CalendarDays, LayoutGrid, Map, Network, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { BrainCircuit, CalendarClock, CalendarDays, LayoutGrid, Map, Network, PanelLeftClose, PanelLeftOpen, Settings2 } from 'lucide-react';
 import '@/styles/workspace-navigation.css';
 
 export type AppModule = 'timeline' | 'ebb' | 'daily-schedule' | 'week-matrix' | 'knowledge-graph' | 'whiteboard';
@@ -9,6 +9,7 @@ interface ToolbarProps {
   onViewChange: (view: AppModule) => void;
   onViewPreload?: (view: AppModule) => void;
   desktop: boolean;
+  onOpenAppearance: () => void;
 }
 
 const NAV_EXPANDED_KEY = 'smartline-workspace-navigation-expanded';
@@ -21,7 +22,7 @@ const NAV_ITEMS: { module: AppModule; label: string; phoneLabel: string; icon: R
   { module: 'knowledge-graph', label: '知识大盘', phoneLabel: '知识', icon: <Network size={18} /> },
 ];
 
-const Toolbar: React.FC<ToolbarProps> = ({ currentView, onViewChange, onViewPreload, desktop }) => {
+const Toolbar: React.FC<ToolbarProps> = ({ currentView, onViewChange, onViewPreload, desktop, onOpenAppearance }) => {
   const [expanded, setExpanded] = React.useState(() => {
     try { return localStorage.getItem(NAV_EXPANDED_KEY) === 'true'; } catch { return false; }
   });
@@ -107,12 +108,18 @@ const Toolbar: React.FC<ToolbarProps> = ({ currentView, onViewChange, onViewPrel
         );
       })}
     </div>
-    {desktop && <button type="button" className="workspace-nav-toggle" onClick={toggleNavigation}
+    <div className="workspace-nav-actions">
+      <button type="button" className="workspace-appearance-button" aria-label="外观" title="外观"
+        onClick={onOpenAppearance}>
+        <Settings2 size={17} strokeWidth={1.75} /><span className="workspace-nav-label">外观</span>
+      </button>
+      {desktop && <button type="button" className="workspace-nav-toggle" onClick={toggleNavigation}
       aria-expanded={expanded} aria-controls="workspace-nav-tabs"
       aria-label={expanded ? '折叠导航' : '展开导航'} title={expanded ? '折叠导航' : '展开导航'}>
       {expanded ? <PanelLeftClose size={17} strokeWidth={1.75} /> : <PanelLeftOpen size={17} strokeWidth={1.75} />}
       <span>折叠导航</span>
-    </button>}
+      </button>}
+    </div>
   </nav>;
 };
 

@@ -3,6 +3,7 @@
 // 筛选栏 + 标签统计 + 主题任务列表（圆形进度环卡片）
 // ============================================================
 
+import { coloredSurface } from '@/appearance/colors';
 import React, { useState, useMemo, memo, useDeferredValue, useEffect, useRef } from 'react';
 import { Search, ChevronRight, CircleDashed, Clock3, CalendarRange, Plus, RotateCcw, SlidersHorizontal, ChevronDown } from 'lucide-react';
 import type { ReviewTask, EbbSettings, TopicStat } from '../types';
@@ -387,7 +388,7 @@ const TopicRow: React.FC<TopicRowProps> = memo(({ stat, tagColor, topicTasks, ta
               )}
             </span>
             {stat.tag && (
-              <span className="eb-topic-row-tag" title={stat.tag} style={tagColor ? { backgroundColor: `${tagColor}40`, color: '#374151' } : undefined}>
+              <span className="eb-topic-row-tag" title={stat.tag} style={tagColor ? { backgroundColor: coloredSurface(tagColor, `${tagColor}40`), color: 'var(--ui-text)' } : undefined}>
                 {stat.tag}
               </span>
             )}

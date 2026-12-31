@@ -194,7 +194,7 @@ export function Dialog(props: DialogProps) {
     return (
       <div className={overlayClass}>
         <div className="tl-dialog tl-dialog--bounded" role="dialog" aria-modal="true" aria-label={title}>
-          {renderInner({ title, children, errors, sideAction, submitLabel, cancelLabel, canSubmit, handleCancelClick, handleSubmitClick, handleSideActionClick, dialogRef })}
+          {renderInner({ title, children, errors, sideAction, submitLabel, cancelLabel, canSubmit, hasSubmit: Boolean(onSubmit), handleCancelClick, handleSubmitClick, handleSideActionClick, dialogRef })}
         </div>
       </div>
     );
@@ -214,7 +214,7 @@ export function Dialog(props: DialogProps) {
         aria-label={title}
         tabIndex={-1}
       >
-        {renderInner({ title, children, errors, sideAction, submitLabel, cancelLabel, canSubmit, handleCancelClick, handleSubmitClick, handleSideActionClick, dialogRef })}
+        {renderInner({ title, children, errors, sideAction, submitLabel, cancelLabel, canSubmit, hasSubmit: Boolean(onSubmit), handleCancelClick, handleSubmitClick, handleSideActionClick, dialogRef })}
       </div>
     </div>,
     document.body,
@@ -229,6 +229,7 @@ interface InnerArgs {
   submitLabel: string;
   cancelLabel: string;
   canSubmit: boolean;
+  hasSubmit: boolean;
   handleCancelClick: () => Promise<void>;
   handleSubmitClick: () => Promise<void>;
   handleSideActionClick: () => Promise<void>;
@@ -243,6 +244,7 @@ function renderInner({
   submitLabel,
   cancelLabel,
   canSubmit,
+  hasSubmit,
   handleCancelClick,
   handleSubmitClick,
   handleSideActionClick,
@@ -287,7 +289,7 @@ function renderInner({
           >
             {cancelLabel}
           </button>
-          <button
+          {hasSubmit && <button
             type="button"
             className="tl-dialog-btn tl-dialog-btn--primary"
             onClick={handleSubmitClick}
@@ -295,7 +297,7 @@ function renderInner({
             aria-disabled={!canSubmit}
           >
             {submitLabel}
-          </button>
+          </button>}
         </div>
       </div>
     </>

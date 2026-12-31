@@ -1,6 +1,8 @@
 import { lazy, StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MotionConfig } from 'framer-motion'
+import './styles/design-tokens.css'
+import './styles/appearance.css'
 import AuthGate from './auth/AuthGate'
 import { MOTION_TRANSITION_STANDARD } from './motion/system'
 

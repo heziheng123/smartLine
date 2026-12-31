@@ -1486,10 +1486,10 @@ export const KnowledgeGraphView: React.FC = React.memo(function KnowledgeGraphVi
   }
 
   return (
-    <div className="knowledge-graph-view w-full h-full bg-white relative overflow-hidden" ref={containerRef}>
+    <div className="knowledge-graph-view w-full h-full relative overflow-hidden" ref={containerRef}>
       {/* Background grid */}
       <div className="absolute inset-0 pointer-events-none" style={{
-        backgroundImage: 'radial-gradient(circle at 1px 1px, #e5e7eb 1px, transparent 0)',
+        backgroundImage: 'radial-gradient(circle at 1px 1px, var(--ui-border) 1px, transparent 0)',
         backgroundSize: '24px 24px',
         opacity: 0.6
       }} />
@@ -1870,7 +1870,7 @@ export const KnowledgeGraphView: React.FC = React.memo(function KnowledgeGraphVi
                   textAnchor="middle"
                   fontSize={16}
                   fontWeight={700}
-                  fill="#64748b"
+                  fill="var(--ui-text-muted)"
                   className="pointer-events-none select-none opacity-50"
                 >
                   {island.root?.data.name}
@@ -1894,7 +1894,7 @@ export const KnowledgeGraphView: React.FC = React.memo(function KnowledgeGraphVi
 
                   const fillColor = node.data.color;
                   const hasOverdueRounds = node.data.overdueCount > 0;
-                  const strokeColor = isBindingSelected ? '#4f46e5' : (isMultiSelected ? '#7c3aed' : (isSelected ? '#0f172a' : (hasOverdueRounds ? '#ef4444' : '#ffffff')));
+                  const strokeColor = isBindingSelected || isMultiSelected ? 'var(--ui-primary-ink)' : (isSelected ? 'var(--ui-text)' : (hasOverdueRounds ? 'var(--ui-danger)' : 'var(--ui-surface)'));
                   const strokeWidth = isBindingSelected ? 4 : (isMultiSelected ? 4 : (isSelected ? 2.5 : (hasOverdueRounds ? 3 : 1.5)));
                   const strokeDasharray = isMultiSelected ? '7 3' : undefined;
 
@@ -2017,7 +2017,7 @@ export const KnowledgeGraphView: React.FC = React.memo(function KnowledgeGraphVi
                       />
                       {multiBadgeCenter && (
                         <g pointerEvents="none">
-                          <circle cx={multiBadgeCenter[0]} cy={multiBadgeCenter[1]} r={11} fill="#7c3aed" stroke="#ffffff" strokeWidth={2.5} />
+                          <circle cx={multiBadgeCenter[0]} cy={multiBadgeCenter[1]} r={11} fill="var(--ui-primary)" stroke="var(--ui-surface)" strokeWidth={2.5} />
                           <text x={multiBadgeCenter[0]} y={multiBadgeCenter[1]} textAnchor="middle" dy="0.35em" fontSize={12} fontWeight={800} fill="#ffffff">✓</text>
                         </g>
                       )}
@@ -2063,7 +2063,7 @@ export const KnowledgeGraphView: React.FC = React.memo(function KnowledgeGraphVi
 
       {/* Floating Control Panel */}
       {!bindingSession.active && (isPanelOpen ? (
-        <div className={styles.panel} style={{ background: 'rgba(255,255,255,0.9)', boxShadow: '0 10px 40px rgba(0,0,0,0.1)' }}>
+        <div className={styles.panel} style={{ background: 'var(--ui-surface)', boxShadow: 'var(--ui-card-shadow)' }}>
           {selectedNode ? (
             <div className={styles.panelContainer}>
               <div className={styles.header}>

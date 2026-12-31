@@ -198,12 +198,12 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const isConnected = enabledCount > 0 && connectedCount === 5 && arch.architecture === 'unified';
 
   const hero = !isConnected
-    ? { icon: '☁️', title: '统一工作区尚未连接', desc: `本机工作区有 ${totalRecords ?? '—'} 条记录。白板和复盘的状态见下方。`, primary: '开启云同步', tone: '#92400E', bg: '#FEF3C7' }
+    ? { icon: '☁️', title: '统一工作区尚未连接', desc: `本机工作区有 ${totalRecords ?? '—'} 条记录。白板和复盘的状态见下方。`, primary: '开启云同步', tone: 'var(--ui-warning)', bg: 'var(--ui-warning-soft)' }
     : needAttention > 0
-      ? { icon: '⚠️', title: `${needAttention} 项待处理`, desc: `${activeConflicts.length > 0 ? `设备间冲突 ${activeConflicts.length} 处，需确认保留版本。` : ''}${pendingCount > 0 ? `待云端确认 ${pendingCount} 个字段。` : ''}${blockers > 0 ? `数据校验 ${blockers} 个阻断。` : ''}`, primary: '查看处理', tone: '#991B1B', bg: '#FEE2E2' }
+      ? { icon: '⚠️', title: `${needAttention} 项待处理`, desc: `${activeConflicts.length > 0 ? `设备间冲突 ${activeConflicts.length} 处，需确认保留版本。` : ''}${pendingCount > 0 ? `待云端确认 ${pendingCount} 个字段。` : ''}${blockers > 0 ? `数据校验 ${blockers} 个阻断。` : ''}`, primary: '查看处理', tone: 'var(--ui-danger)', bg: 'var(--ui-danger-soft)' }
       : runtime.phase === 'connected' && pendingFields
-        ? { icon: '✅', title: '工作区已获云端确认', desc: '白板和复盘的状态见下方。', primary: '导出备份', tone: '#065F46', bg: '#D1FAE5' }
-        : { icon: '☁️', title: '工作区已连接', desc: '正在等待云端确认。', primary: '导出备份', tone: '#92400E', bg: '#FEF3C7' };
+        ? { icon: '✅', title: '工作区已获云端确认', desc: '白板和复盘的状态见下方。', primary: '导出备份', tone: 'var(--ui-success)', bg: 'var(--ui-success-soft)' }
+        : { icon: '☁️', title: '工作区已连接', desc: '正在等待云端确认。', primary: '导出备份', tone: 'var(--ui-warning)', bg: 'var(--ui-warning-soft)' };
 
   const workspaceModuleStatus = (module: { enabled: boolean; status: string },
     fields: WorkspaceStorageField[]): ModuleSyncStatus => {
@@ -411,14 +411,14 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
 
         <section style={{ background: hero.bg, borderRadius: 10, padding: '16px 18px', margin: '0 20px 14px' }}>
           <div style={{ fontSize: 20 }}>{hero.icon} <strong style={{ color: hero.tone }}>{hero.title}</strong></div>
-          <p style={{ margin: '8px 0 12px', fontSize: 13, color: '#374151', lineHeight: 1.6 }}>{hero.desc}</p>
+          <p style={{ margin: '8px 0 12px', fontSize: 13, color: 'var(--ui-text)', lineHeight: 1.6 }}>{hero.desc}</p>
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="tl-dialog-btn tl-dialog-btn--primary" disabled={busy || Boolean(migrationAction) || Boolean(activationConflict) || enterNewRoom} onClick={() => { if (!isConnected) void handleConnect(); else if (needAttention > 0) setShowIssues(true); else void handleExport(); }}>{busy ? '处理中…' : hero.primary}</button>
             {!isConnected && <button type="button" className="tl-dialog-btn tl-dialog-btn--cancel" onClick={() => void handleExport()}>导出备份</button>}
             {isConnected && needAttention > 0 && <button type="button" className="tl-dialog-btn tl-dialog-btn--cancel" onClick={() => setMessage(`冲突 ${activeConflicts.length} · 待确认 ${pendingCount} · 阻断 ${blockers}。`)}>详情</button>}
             {authenticatedSync && arch.roomCode && <button type="button" className="tl-dialog-btn tl-dialog-btn--cancel" disabled={busy || Boolean(migrationAction)} onClick={() => void handleChangeWorkspace()}>更换工作区</button>}
           </div>
-          {isConnected && <small style={{ display: 'block', marginTop: 8, color: '#6B7280' }}>上次导出：{describeExport()} · 快照 {snapshots.length}</small>}
+          {isConnected && <small style={{ display: 'block', marginTop: 8, color: 'var(--ui-text-muted)' }}>上次导出：{describeExport()} · 快照 {snapshots.length}</small>}
         </section>
 
         {authenticatedSync && enterNewRoom && <section aria-label="连接新工作区" style={{ margin: '0 20px 14px' }}>
@@ -450,20 +450,20 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
           <button type="button" onClick={() => setRecoveryId(null)}>取消</button>
         </section>}
 
-        <section style={{ margin: '0 20px 14px', border: '1px solid #E5E7EB', borderRadius: 10 }}>
+        <section style={{ margin: '0 20px 14px', border: '1px solid var(--ui-border)', borderRadius: 10 }}>
           <div style={{ padding: '10px 14px', fontSize: 13, fontWeight: 600 }}>数据分布</div>
           {modules.map((m) => {
             const s = moduleSyncStatus[m.status];
             return (
-              <div key={m.label} style={{ display: 'flex', alignItems: 'center', padding: '9px 14px', borderTop: '1px solid #F3F4F6', fontSize: 13 }}>
-                <span><strong>{m.label}</strong> <small style={{ color: '#9CA3AF' }}>{m.hint}</small></span>
+              <div key={m.label} style={{ display: 'flex', alignItems: 'center', padding: '9px 14px', borderTop: '1px solid var(--ui-border)', fontSize: 13 }}>
+                <span><strong>{m.label}</strong> <small style={{ color: 'var(--ui-text-tertiary)' }}>{m.hint}</small></span>
                 <span style={{ marginLeft: 'auto', fontSize: 12, color: s.c, background: s.bg, padding: '2px 10px', borderRadius: 10, fontWeight: 600 }}>{s.t}</span>
               </div>
             );
           })}
         </section>
 
-        <section style={{ margin: '0 20px 14px', border: '1px solid #E5E7EB', borderRadius: 10 }}>
+        <section style={{ margin: '0 20px 14px', border: '1px solid var(--ui-border)', borderRadius: 10 }}>
           <div style={{ padding: '10px 14px', fontSize: 13, fontWeight: 600 }}>备份与恢复</div>
           <div style={{ display: 'flex', gap: 8, padding: '0 14px 12px' }}>
             <button type="button" className="tl-sync-backup-btn tl-sync-backup-btn--export" onClick={() => void handleExport()}><Download size={14} />导出</button>
@@ -492,7 +492,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
           </section>
         </details>}
 
-        <details style={{ margin: '0 20px 14px', fontSize: 12, color: '#6B7280' }}>
+        <details style={{ margin: '0 20px 14px', fontSize: 12, color: 'var(--ui-text-muted)' }}>
           <summary style={{ cursor: 'pointer' }}>开发者详情：房间号与诊断</summary>
           <div style={{ paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
             <span>架构：{arch.architecture} · 模块 {connectedCount}/{enabledCount} · 待确认 {pendingCount} · 阻断 {blockers} · 警告 {warnings}</span>

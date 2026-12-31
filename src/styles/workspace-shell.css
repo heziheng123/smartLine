@@ -38,8 +38,8 @@
 }
 
 .tl-card--bare { padding: 0; }
-.tl-card--warning { border-color: #FED7AA; background: linear-gradient(180deg, #fff, #FFF7ED); }
-.tl-card--danger  { border-color: #FECACA; background: var(--ui-danger-soft, #FEF2F2); }
+.tl-card--warning { border-color: light-dark(#fed7aa, color-mix(in srgb, var(--ui-warning) 48%, var(--ui-border))); background: linear-gradient(180deg, var(--ui-surface), light-dark(#fff7ed, var(--ui-warning-soft))); }
+.tl-card--danger  { border-color: light-dark(#fecaca, color-mix(in srgb, var(--ui-danger) 48%, var(--ui-border))); background: var(--ui-danger-soft, light-dark(#fef2f2, var(--ui-danger-soft))); }
 
 .tl-icon-btn {
   display: inline-grid;
@@ -60,7 +60,7 @@
 .tl-icon-btn--md { width: 36px; height: 36px; min-width: 36px; }
 .tl-icon-btn--lg { width: 44px; height: 44px; min-width: 44px; }
 .tl-icon-btn--primary { color: #fff; background: var(--ui-primary); border-color: transparent; }
-.tl-icon-btn--danger  { color: #fff; background: var(--ui-danger); border-color: transparent; }
+.tl-icon-btn--danger  { color: #fff; background: var(--ui-danger-fill); border-color: transparent; }
 
 .tl-tag {
   display: inline-flex;
@@ -74,9 +74,9 @@
   font-weight: 600;
   white-space: nowrap;
 }
-.tl-tag--primary { background: var(--ui-primary-soft); color: var(--ui-primary); }
-.tl-tag--success { background: #ECFDF5; color: #047857; }
-.tl-tag--warning { background: #FFF7ED; color: #B45309; }
+.tl-tag--primary { background: var(--ui-primary-soft); color: var(--ui-primary-ink); }
+.tl-tag--success { background: light-dark(#ecfdf5, var(--ui-surface-muted)); color: light-dark(#047857, var(--ui-success)); }
+.tl-tag--warning { background: light-dark(#fff7ed, var(--ui-warning-soft)); color: light-dark(#b45309, var(--ui-warning)); }
 .tl-tag--danger  { background: var(--ui-danger-soft); color: var(--ui-danger); }
 
 @media (prefers-reduced-motion: reduce) {
@@ -103,7 +103,7 @@
   align-items: center;
   justify-content: center;
   border-radius: 9px;
-  color: var(--ui-primary);
+  color: var(--ui-primary-ink);
   background: var(--ui-primary-soft);
 }
 
@@ -264,11 +264,11 @@
 
 .ui-workspace-header .wmv-mode-btn:hover {
   color: var(--ui-text);
-  background: rgba(255, 255, 255, 0.62);
+  background: light-dark(rgba(255, 255, 255, 0.62), rgba(34, 38, 48, 0.62));
 }
 
 .ui-workspace-header .wmv-mode-btn--active {
-  color: var(--ui-primary);
+  color: var(--ui-primary-ink);
   background: var(--ui-primary-soft);
   box-shadow: 0 1px 2px rgba(22, 22, 28, 0.04);
 }
@@ -309,33 +309,33 @@
 }
 
 .ui-workspace-header .workspace-sync-status--connecting {
-  border-color: #bfdbfe;
-  color: #2563eb;
-  background: #eff6ff;
+  border-color: light-dark(#bfdbfe, color-mix(in srgb, var(--ui-info) 48%, var(--ui-border)));
+  color: light-dark(#2563eb, var(--ui-info));
+  background: light-dark(#eff6ff, var(--ui-surface-subtle));
 }
 
 .ui-workspace-header .workspace-sync-status--connected {
-  border-color: #bbf7d0;
-  color: #059669;
-  background: #f0fdf4;
+  border-color: light-dark(#bbf7d0, color-mix(in srgb, var(--ui-success) 48%, var(--ui-border)));
+  color: light-dark(#059669, var(--ui-success));
+  background: light-dark(#f0fdf4, var(--ui-surface-subtle));
 }
 
 .ui-workspace-header .workspace-sync-status--pending {
-  border-color: #fde68a;
-  color: #b45309;
-  background: #fffbeb;
+  border-color: light-dark(#fde68a, color-mix(in srgb, var(--ui-warning) 48%, var(--ui-border)));
+  color: light-dark(#b45309, var(--ui-warning));
+  background: light-dark(#fffbeb, var(--ui-warning-soft));
 }
 
 .ui-workspace-header .workspace-sync-status--needs-action {
-  border-color: #fed7aa;
-  color: #c2410c;
-  background: #fff7ed;
+  border-color: light-dark(#fed7aa, color-mix(in srgb, var(--ui-warning) 48%, var(--ui-border)));
+  color: light-dark(#c2410c, var(--ui-warning));
+  background: light-dark(#fff7ed, var(--ui-warning-soft));
 }
 
 .ui-workspace-header .workspace-sync-status--stopped {
-  border-color: #fecaca;
-  color: #dc2626;
-  background: #fef2f2;
+  border-color: light-dark(#fecaca, color-mix(in srgb, var(--ui-danger) 48%, var(--ui-border)));
+  color: light-dark(#dc2626, var(--ui-danger));
+  background: light-dark(#fef2f2, var(--ui-danger-soft));
 }
 
 /* ── Shared context rail and content entry ─────────────────── */
@@ -391,7 +391,7 @@
   [role='tab'][aria-selected='true']
 ) {
   border-color: rgba(94, 92, 230, 0.20);
-  color: var(--ui-primary);
+  color: var(--ui-primary-ink);
   background: var(--ui-primary-soft);
 }
 
@@ -490,7 +490,7 @@
 
 .ui-workspace-header.eb-nav ~ .eb-tabs .eb-tab--active {
   border-color: rgba(94, 92, 230, 0.20);
-  color: var(--ui-primary);
+  color: var(--ui-primary-ink);
   background: var(--ui-primary-soft);
 }
 
@@ -517,7 +517,7 @@
 .ui-workspace-header.tl-workspace-bar ~ .tl-filter-status button {
   min-height: 24px;
   margin-left: auto;
-  color: var(--ui-primary);
+  color: var(--ui-primary-ink);
   background: var(--ui-primary-soft);
 }
 
@@ -539,9 +539,11 @@
 }
 
 /* The graph is a canvas, so its entry edge is expressed by a quiet header rail. */
+.knowledge-graph-view { background: var(--ui-surface); }
+
 .knowledge-graph-view .ui-workspace-header.kg-workspace-bar {
   border-bottom-color: var(--ui-border);
-  background: rgba(255, 255, 255, 0.96);
+  background: light-dark(rgba(255, 255, 255, 0.96), rgba(34, 38, 48, 0.96));
 }
 
 .knowledge-graph-view .kg-canvas-stage {
@@ -586,12 +588,12 @@
 }
 
 .kg-control-popover .kg-filter-option[aria-pressed='true'] {
-  color: var(--ui-primary);
+  color: var(--ui-primary-ink);
   background: var(--ui-primary-soft);
 }
 
 .kg-control-popover button[aria-pressed='true']:not(.kg-filter-option) {
-  color: var(--ui-primary);
+  color: var(--ui-primary-ink);
   background: var(--ui-surface);
   box-shadow: 0 1px 3px rgba(29, 29, 31, 0.08);
 }

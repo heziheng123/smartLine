@@ -1,4 +1,5 @@
 import type React from 'react';
+import { coloredSurface } from '@/appearance/colors';
 import type { Task, TaskGroup } from '@/types';
 import {
   getTaskBorderColor,
@@ -48,10 +49,11 @@ export function resolveProjectAppearance(
 /** CSS variables consumed by every project-name badge. */
 export function projectBadgeStyle(backgroundColor?: string): React.CSSProperties {
   const background = backgroundColor || '#E0E7FF';
+  const border = getTaskBorderColor(background);
   return {
-    '--project-bg': background,
-    '--project-border': getTaskBorderColor(background),
-    '--project-text': getTaskTextColor(background),
+    '--project-bg': coloredSurface(border, background),
+    '--project-border': border,
+    '--project-text': `light-dark(${getTaskTextColor(background)}, var(--ui-text))`,
   } as React.CSSProperties;
 }
 

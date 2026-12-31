@@ -2,7 +2,7 @@
   position: absolute;
   top: 76px;
   left: 24px;
-  background: rgba(255, 255, 255, 0.9);
+  background: light-dark(rgba(255, 255, 255, 0.9), rgba(34, 38, 48, 0.9));
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   padding: 10px;
@@ -12,7 +12,7 @@
     0 8px 24px -4px rgba(0, 0, 0, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.8);
   border: 1px solid rgba(0, 0, 0, 0.06);
-  color: #64748b;
+  color: light-dark(#64748b, var(--ui-text-muted));
   transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
   z-index: 10;
   cursor: pointer;
@@ -22,9 +22,9 @@
 }
 
 .triggerBtn:hover {
-  color: #2563eb;
-  background: #eff6ff;
-  border-color: #bfdbfe;
+  color: light-dark(#2563eb, var(--ui-info));
+  background: light-dark(#eff6ff, var(--ui-surface-subtle));
+  border-color: light-dark(#bfdbfe, color-mix(in srgb, var(--ui-info) 48%, var(--ui-border)));
   transform: translateY(-1px) scale(1.02);
   box-shadow: 
     0 4px 12px -2px rgba(37, 99, 235, 0.15), 
@@ -38,7 +38,7 @@
   left: 24px;
   width: 340px;
   max-height: calc(100% - 164px);
-  background: rgba(255, 255, 255, 0.85);
+  background: light-dark(rgba(255, 255, 255, 0.85), rgba(34, 38, 48, 0.85));
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
   border-radius: 16px;
@@ -87,7 +87,7 @@
 }
 
 .panelBody::-webkit-scrollbar { width: 6px; }
-.panelBody::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+.panelBody::-webkit-scrollbar-thumb { background: light-dark(#cbd5e1, var(--ui-hover)); border-radius: 999px; }
 
 .panelBody > * {
   min-width: 0;
@@ -122,7 +122,7 @@
   justify-content: space-between;
   padding: 16px 20px;
   border-bottom: 1px solid rgba(0, 0, 0, 0.04);
-  background: rgba(255, 255, 255, 0.6);
+  background: light-dark(rgba(255, 255, 255, 0.6), rgba(34, 38, 48, 0.6));
   position: sticky;
   top: 0;
   z-index: 10;
@@ -133,12 +133,12 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #475569;
+  color: light-dark(#475569, var(--ui-text));
 }
 
 .headerTitle {
   font-weight: 600;
-  color: #1e293b;
+  color: light-dark(#1e293b, var(--ui-text));
   font-size: 14px;
   letter-spacing: 0.02em;
   margin: 0;
@@ -150,7 +150,7 @@
   justify-content: center;
   padding: 6px;
   border-radius: 8px;
-  color: #94a3b8;
+  color: light-dark(#94a3b8, var(--ui-text-tertiary));
   background: transparent;
   border: none;
   cursor: pointer;
@@ -158,8 +158,8 @@
 }
 
 .closeBtn:hover {
-  color: #334155;
-  background: #f1f5f9;
+  color: light-dark(#334155, var(--ui-text));
+  background: light-dark(#f1f5f9, var(--ui-surface-muted));
 }
 
 .section {
@@ -169,7 +169,7 @@
 .sectionTitle {
   font-size: 11px;
   font-weight: 700;
-  color: #94a3b8;
+  color: light-dark(#94a3b8, var(--ui-text-tertiary));
   text-transform: uppercase;
   letter-spacing: 0.1em;
   margin-bottom: 8px;
@@ -177,8 +177,8 @@
 
 .composer {
   position: relative;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: light-dark(#f8fafc, var(--ui-surface-subtle));
+  border: 1px solid light-dark(#e2e8f0, var(--ui-border));
   border-radius: 12px;
   transition: all 0.2s ease;
   display: flex;
@@ -187,8 +187,8 @@
 }
 
 .composer:focus-within {
-  background: #ffffff;
-  border-color: #bfdbfe;
+  background: var(--ui-surface);
+  border-color: light-dark(#bfdbfe, color-mix(in srgb, var(--ui-info) 48%, var(--ui-border)));
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1), inset 0 2px 4px rgba(0,0,0,0.01);
 }
 
@@ -200,7 +200,7 @@
   font-family: inherit;
   font-size: 13px;
   font-weight: 500;
-  color: #334155;
+  color: light-dark(#334155, var(--ui-text));
   resize: none;
   outline: none;
   line-height: 1.5;
@@ -208,7 +208,7 @@
 }
 
 .textarea::placeholder {
-  color: #94a3b8;
+  color: light-dark(#94a3b8, var(--ui-text-tertiary));
   font-weight: 400;
 }
 
@@ -241,7 +241,7 @@
 }
 
 .submitBtn:disabled {
-  background: #e2e8f0;
+  background: light-dark(#e2e8f0, var(--ui-surface-muted));
   color: #f8fafc;
   cursor: not-allowed;
   box-shadow: none;
@@ -263,25 +263,25 @@
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+  background: linear-gradient(135deg, light-dark(#f8fafc, var(--ui-surface-subtle)) 0%, light-dark(#f1f5f9, var(--ui-surface-muted)) 100%);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #94a3b8;
+  color: light-dark(#94a3b8, var(--ui-text-tertiary));
   margin-bottom: 12px;
   box-shadow: inset 0 2px 4px rgba(255,255,255,0.8), 0 2px 8px rgba(0,0,0,0.02);
   border: 1px solid rgba(0,0,0,0.02);
 }
 
 .emptyStateTitle {
-  color: #475569;
+  color: light-dark(#475569, var(--ui-text));
   font-weight: 600;
   font-size: 13px;
   margin: 0 0 6px 0;
 }
 
 .emptyStateDesc {
-  color: #94a3b8;
+  color: light-dark(#94a3b8, var(--ui-text-tertiary));
   font-size: 11px;
   line-height: 1.6;
   margin: 0;
@@ -304,7 +304,7 @@
   justify-content: center;
   padding: 6px;
   border-radius: 6px;
-  color: #64748b;
+  color: light-dark(#64748b, var(--ui-text-muted));
   background: transparent;
   border: none;
   cursor: pointer;
@@ -312,18 +312,18 @@
 }
 
 .actionBtn:hover {
-  color: #334155;
-  background: #ffffff;
+  color: light-dark(#334155, var(--ui-text));
+  background: var(--ui-surface);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
 }
 
 .actionBtn.active {
-  color: #3b82f6;
+  color: light-dark(#3b82f6, var(--ui-info));
 }
 
 .actionBtn.danger:hover {
-  color: #ef4444;
-  background: #fef2f2;
+  color: light-dark(#ef4444, var(--ui-danger));
+  background: light-dark(#fef2f2, var(--ui-danger-soft));
 }
 
 .actionDivider {
@@ -354,19 +354,19 @@
 .statValue {
   font-size: 18px;
   font-weight: 700;
-  color: #334155; /* 统一深灰 */
+  color: light-dark(#334155, var(--ui-text)); /* 统一深灰 */
   line-height: 1;
   margin-bottom: 4px;
 }
 
 .statValue.overdue {
-  color: #ef4444; /* 仅突出逾期 */
+  color: light-dark(#ef4444, var(--ui-danger)); /* 仅突出逾期 */
 }
 
 .statLabel {
   font-size: 10px;
   font-weight: 500;
-  color: #94a3b8;
+  color: light-dark(#94a3b8, var(--ui-text-tertiary));
 }
 
 .statDivider {

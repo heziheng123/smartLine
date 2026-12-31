@@ -4,6 +4,7 @@
 // 支持：完成切换、标签选择、日期修改、Body 内联编辑
 // ============================================================
 
+import { coloredInk } from '@/appearance/colors';
 import React, { useCallback, useRef, useState, useEffect, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
 import dayjs from 'dayjs';
@@ -414,7 +415,7 @@ export const SmartTaskBlockCard: React.FC<SmartTaskBlockCardProps> = memo(functi
       : header.tagColor;
 
   // 极淡的标签底色（用于徽章）
-  const tagBgStyle = { color: header.tagColor };
+  const tagBgStyle = { color: header.tagColor ? coloredInk(header.tagColor) : undefined };
 
   if (compact) {
     // 紧凑模式：单行卡条
@@ -524,7 +525,7 @@ export const SmartTaskBlockCard: React.FC<SmartTaskBlockCardProps> = memo(functi
                   right: 4,
                   bottom: 0,
                   pointerEvents: 'none',
-                  color: '#9ca3af',
+                  color: 'var(--ui-text-tertiary)',
                   fontFamily: 'inherit',
                   fontSize: '14px',
                   fontWeight: 500,
@@ -541,10 +542,10 @@ export const SmartTaskBlockCard: React.FC<SmartTaskBlockCardProps> = memo(functi
                 <span style={{ 
                   marginLeft: 8, 
                   fontSize: 10, 
-                  backgroundColor: '#f3f4f6', 
+                  backgroundColor: 'var(--ui-surface-muted)',
                   padding: '0 4px', 
                   borderRadius: 4,
-                  color: '#6b7280',
+                  color: 'var(--ui-text-muted)',
                   border: '1px solid #e5e7eb',
                   height: '16px',
                   lineHeight: '14px',
@@ -625,7 +626,7 @@ export const SmartTaskBlockCard: React.FC<SmartTaskBlockCardProps> = memo(functi
                 <button
                   type="button"
                   className="stb-tag-badge"
-                  style={{ color: '#6b7280', flexShrink: 0 }}
+                  style={{ color: 'var(--ui-text-muted)', flexShrink: 0 }}
                   onClick={() => setShowGraphPicker(!showGraphPicker)}
                   title="绑定知识节点"
                 >
@@ -649,7 +650,7 @@ export const SmartTaskBlockCard: React.FC<SmartTaskBlockCardProps> = memo(functi
                     <button
                       type="button"
                       className="stb-tag-badge"
-                      style={{ color: '#6b7280', backgroundColor: '#f3f4f6', flexShrink: 0 }}
+                      style={{ color: 'var(--ui-text-muted)', backgroundColor: 'var(--ui-surface-muted)', flexShrink: 0 }}
                       onClick={() => setShowGraphPicker(!showGraphPicker)}
                       title={graphNodes.map(node => node.name).join(', ')}
                     >
@@ -789,8 +790,8 @@ export const SmartTaskBlockCard: React.FC<SmartTaskBlockCardProps> = memo(functi
               onChange={handleGraphNodeSelect}
               taskTitle={header.title}
               footer={
-                <div style={{ padding: '8px 12px', borderTop: '1px solid #f3f4f6', backgroundColor: '#fafaf9', borderBottomLeftRadius: '8px', borderBottomRightRadius: '8px', display: 'grid', gap: 8 }}>
-                  <button type="button" className="stb-graph-option" onClick={handleOpenGraphBinding} style={{ justifyContent: 'center', color: '#4f46e5', fontWeight: 600 }}>
+                <div style={{ padding: '8px 12px', borderTop: '1px solid var(--ui-surface-muted)', backgroundColor: 'var(--ui-surface-subtle)', borderBottomLeftRadius: '8px', borderBottomRightRadius: '8px', display: 'grid', gap: 8 }}>
+                  <button type="button" className="stb-graph-option" onClick={handleOpenGraphBinding} style={{ justifyContent: 'center', color: 'var(--ui-primary-ink)', fontWeight: 600 }}>
                     去知识大盘选择
                   </button>
                   <label className="stb-sync-checkbox flex items-center cursor-pointer" title="任务完成后是否自动安排艾宾浩斯复习">

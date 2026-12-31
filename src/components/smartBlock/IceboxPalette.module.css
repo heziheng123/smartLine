@@ -11,8 +11,8 @@
 
 .paletteDropActive .capsule {
   border-color: #60a5fa;
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: light-dark(#eff6ff, var(--ui-surface-subtle));
+  color: light-dark(#1d4ed8, var(--ui-info));
   box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.16), 0 12px 30px rgba(37, 99, 235, 0.16);
 }
 
@@ -23,12 +23,12 @@
   align-items: center;
   gap: 8px;
   padding: 8px 16px;
-  background: rgba(255, 255, 255, 0.7);
+  background: light-dark(rgba(255, 255, 255, 0.7), rgba(34, 38, 48, 0.7));
   backdrop-filter: blur(24px) saturate(180%);
   -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.8);
+  border: 1px solid light-dark(rgba(255, 255, 255, 0.8), var(--ui-border));
   border-radius: 999px;
-  color: var(--text-secondary, #52525B);
+  color: var(--text-secondary, light-dark(#52525b, var(--ui-text)));
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -43,8 +43,8 @@
 }
 
 .capsule:hover, .capsule:focus-visible {
-  color: var(--text-primary, #18181B);
-  background: rgba(255, 255, 255, 0.9);
+  color: var(--text-primary, light-dark(#18181b, var(--ui-text)));
+  background: light-dark(rgba(255, 255, 255, 0.9), rgba(34, 38, 48, 0.9));
   transform: translateY(-2px);
   box-shadow: 
     0 8px 32px -8px rgba(0, 0, 0, 0.12), 
@@ -60,8 +60,8 @@
 }
 
 .capsuleActive {
-  background: rgba(255, 255, 255, 0.95);
-  color: var(--text-primary, #18181B);
+  background: light-dark(rgba(255, 255, 255, 0.95), rgba(34, 38, 48, 0.95));
+  color: var(--text-primary, light-dark(#18181b, var(--ui-text)));
   border-color: rgba(228, 228, 231, 0.5);
   box-shadow: 
     0 2px 10px -2px rgba(0, 0, 0, 0.05),
@@ -75,10 +75,10 @@
   width: min(400px, calc(100vw - 48px));
   height: min(720px, calc(100vh - 152px));
   max-height: calc(100vh - 152px);
-  background: rgba(255, 255, 255, 0.75);
+  background: light-dark(rgba(255, 255, 255, 0.75), rgba(34, 38, 48, 0.75));
   backdrop-filter: blur(32px) saturate(200%);
   -webkit-backdrop-filter: blur(32px) saturate(200%);
-  border: 1px solid rgba(255, 255, 255, 0.6);
+  border: 1px solid light-dark(rgba(255, 255, 255, 0.6), var(--ui-border));
   border-radius: 16px;
   /* 极具深度的物理弥散阴影 */
   box-shadow: 
@@ -99,13 +99,13 @@
   justify-content: space-between;
   padding: 14px 16px;
   border-bottom: 1px solid rgba(0, 0, 0, 0.04);
-  background: linear-gradient(180deg, rgba(255,255,255,0.6) 0%, rgba(255,255,255,0) 100%);
+  background: linear-gradient(180deg, light-dark(rgba(255,255,255,0.6), rgba(34, 38, 48, 0.6)) 0%, rgba(255,255,255,0) 100%);
 }
 
 .panelTitle {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-primary, #18181B);
+  color: var(--text-primary, light-dark(#18181b, var(--ui-text)));
   display: flex;
   align-items: center;
   gap: 8px;
@@ -120,8 +120,8 @@
   z-index: 20;
   height: 100%;
   justify-content: flex-end;
-  border-left: 1px solid #e5e7eb;
-  background: #fff;
+  border-left: 1px solid light-dark(#e5e7eb, var(--ui-border));
+  background: var(--ui-surface);
 }
 
 .paletteContainerDocked:not(.paletteContainerExpanded) {
@@ -140,7 +140,7 @@
   margin-bottom: 0;
   border-width: 0;
   border-radius: 0;
-  background: #fff;
+  background: var(--ui-surface);
   box-shadow: -12px 0 32px rgba(15, 23, 42, 0.08);
 }
 
@@ -160,8 +160,8 @@
   align-items: center;
   justify-content: center;
   border-radius: 999px;
-  background: #eff6ff;
-  color: #2563eb;
+  background: light-dark(#eff6ff, var(--ui-surface-subtle));
+  color: light-dark(#2563eb, var(--ui-info));
   font-size: 11px;
   font-weight: 700;
 }
@@ -169,7 +169,7 @@
 .panelClose {
   background: transparent;
   border: none;
-  color: var(--text-tertiary, #A1A1AA);
+  color: var(--text-tertiary, light-dark(#a1a1aa, var(--ui-text-tertiary)));
   cursor: pointer;
   padding: 4px;
   border-radius: 6px;
@@ -180,7 +180,7 @@
 }
 
 .panelClose:hover {
-  color: var(--text-primary, #18181B);
+  color: var(--text-primary, light-dark(#18181b, var(--ui-text)));
   background: rgba(0, 0, 0, 0.04);
 }
 
@@ -194,10 +194,10 @@
 }
 
 .message {
-  border-bottom: 1px solid #dbeafe;
-  background: #eff6ff;
+  border-bottom: 1px solid light-dark(#dbeafe, color-mix(in srgb, var(--ui-info) 48%, var(--ui-border)));
+  background: light-dark(#eff6ff, var(--ui-surface-subtle));
   padding: 8px 14px;
-  color: #1d4ed8;
+  color: light-dark(#1d4ed8, var(--ui-info));
   font-size: 11px;
   display: flex;
   align-items: center;
@@ -214,7 +214,7 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #1d4ed8;
+  color: light-dark(#1d4ed8, var(--ui-info));
   padding: 3px 5px;
   font: inherit;
   font-weight: 700;
@@ -223,7 +223,7 @@
 
 .message button:hover,
 .message button:focus-visible {
-  background: #dbeafe;
+  background: light-dark(#dbeafe, var(--ui-info-soft));
   outline: none;
 }
 
@@ -262,7 +262,7 @@
     width: min(100%, 380px);
     height: min(68dvh, 620px, calc(100dvh - var(--week-backlog-bottom) - 24px));
     margin: 0;
-    border: 1px solid rgba(255, 255, 255, 0.6);
+    border: 1px solid light-dark(rgba(255, 255, 255, 0.6), var(--ui-border));
     border-radius: 16px;
     box-shadow:
       0 32px 64px -16px rgba(0, 0, 0, 0.12),
@@ -300,7 +300,7 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.8px;
-  color: var(--text-tertiary, #A1A1AA);
+  color: var(--text-tertiary, light-dark(#a1a1aa, var(--ui-text-tertiary)));
   display: flex;
   align-items: center;
   gap: 6px;
@@ -316,7 +316,7 @@
 
 /* 任务卡片（明亮风格） */
 .taskCard {
-  background: #FFFFFF;
+  background: var(--ui-surface);
   border: 1px solid rgba(0, 0, 0, 0.04);
   border-radius: 10px;
   padding: 10px 12px;
@@ -342,13 +342,13 @@
 }
 
 .taskIcon {
-  color: var(--text-tertiary, #D4D4D8);
+  color: var(--text-tertiary, light-dark(#d4d4d8, var(--ui-text-tertiary)));
   margin-top: 1px;
   transition: color 0.2s;
 }
 
 .taskCard:hover .taskIcon {
-  color: var(--text-secondary, #A1A1AA);
+  color: var(--text-secondary, light-dark(#a1a1aa, var(--ui-text-tertiary)));
 }
 
 .taskContent {
@@ -361,19 +361,19 @@
 .taskTitle {
   font-size: 13px;
   font-weight: 500;
-  color: var(--text-secondary, #52525B);
+  color: var(--text-secondary, light-dark(#52525b, var(--ui-text)));
   line-height: 1.4;
   transition: color 0.2s;
 }
 
 .taskCard:hover .taskTitle {
-  color: var(--text-primary, #18181B);
+  color: var(--text-primary, light-dark(#18181b, var(--ui-text)));
 }
 
 .emptyState {
   padding: 40px 16px;
   text-align: center;
-  color: var(--text-tertiary, #A1A1AA);
+  color: var(--text-tertiary, light-dark(#a1a1aa, var(--ui-text-tertiary)));
   font-size: 13px;
   display: flex;
   flex-direction: column;

@@ -3,6 +3,7 @@
 // P1 a11y：键盘可达性 + role="button" + Enter/Space 触发
 // ============================================================
 
+import { coloredSurface } from '@/appearance/colors';
 import { type FC, useRef } from 'react';
 import type { TaskSegment } from '@/types';
 import type { TimelineMetrics } from '@/utils/timeline-utils';
@@ -71,9 +72,9 @@ const SegmentBar: FC<{
         width: `${widthPct}%`,
         top: topPx,
         height: metrics.barHeight,
-        background: color,
+        background: coloredSurface(taskBorderColor, color),
         borderRadius: `${radiusL}px ${radiusR}px ${radiusR}px ${radiusL}px`,
-        color: textColor,
+        color: `light-dark(${textColor}, var(--ui-text))`,
         cursor: 'pointer',
         borderLeft: `1px solid ${taskBorderColor}`,
         borderRight: `1px solid ${taskBorderColor}`,

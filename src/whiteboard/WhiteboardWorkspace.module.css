@@ -6,8 +6,8 @@
   min-height: 0;
   height: 100%;
   overflow: hidden;
-  color: var(--text-primary, #202632);
-  background: var(--surface, #fff);
+  color: var(--text-primary, light-dark(#202632, var(--ui-text)));
+  background: var(--surface, var(--ui-surface));
 }
 
 .toolbar,
@@ -23,7 +23,7 @@
 
 .toolbar,
 .document {
-  border-bottom: 1px solid var(--border-color, #e2e5eb);
+  border-bottom: 1px solid var(--border-color, light-dark(#e2e5eb, var(--ui-border)));
 }
 
 .toolbar :is(button, select),
@@ -34,7 +34,7 @@
   min-height: 30px;
   max-width: 100%;
   padding: 3px 8px;
-  border: 1px solid var(--border-color, #d4d8e0);
+  border: 1px solid var(--border-color, light-dark(#d4d8e0, var(--ui-border)));
   border-radius: 6px;
   color: inherit;
   background: inherit;
@@ -52,9 +52,9 @@
 .workspace .libraryButton,
 .workspace .primaryButton,
 .libraryOverlay .primaryButton {
-  border-color: #d8d0ef;
-  color: #483879;
-  background: #f0ebfa;
+  border-color: light-dark(#d8d0ef, color-mix(in srgb, var(--ui-info) 48%, var(--ui-border)));
+  color: light-dark(#483879, var(--ui-info));
+  background: light-dark(#f0ebfa, var(--ui-surface-muted));
 }
 
 .toolbar button:enabled,
@@ -64,7 +64,7 @@
 }
 
 .syncStatus {
-  color: #55586b;
+  color: light-dark(#55586b, var(--ui-text-muted));
 }
 
 .toolbar select,
@@ -110,9 +110,9 @@
   max-height: calc(100% - 100px);
   overflow: auto;
   padding: 10px;
-  border: 1px solid #ded9e9;
+  border: 1px solid light-dark(#ded9e9, var(--ui-border));
   border-radius: 10px;
-  background: #fff;
+  background: var(--ui-surface);
   box-shadow: 0 6px 22px #21134720;
   font-size: 13px;
 }
@@ -124,7 +124,7 @@
   gap: 8px;
   min-width: 100px;
   padding: 5px 8px;
-  border: 1px solid #ded9e9;
+  border: 1px solid light-dark(#ded9e9, var(--ui-border));
   border-radius: 8px;
   background: white;
 }
@@ -151,14 +151,14 @@
   width: 32px;
   border: none;
   border-radius: 6px;
-  background: #f2eff7;
+  background: light-dark(#f2eff7, var(--ui-surface-muted));
   color: inherit;
 }
 
 .canvasSearch p,
 .historyCaption {
   margin: 0;
-  color: #55586b;
+  color: light-dark(#55586b, var(--ui-text-muted));
 }
 
 .searchResult {
@@ -166,7 +166,7 @@
   padding: 7px 8px;
   border: 0;
   border-radius: 5px;
-  background: #f5f2fa;
+  background: light-dark(#f5f2fa, var(--ui-surface-subtle));
   color: inherit;
   text-align: start;
   text-overflow: ellipsis;
@@ -179,7 +179,7 @@
 .libraryOverlay :global(.tl-dialog) {
   width: min(740px, calc(100vw - 24px));
   max-width: 740px;
-  background: #fff;
+  background: var(--ui-surface);
 }
 
 .libraryOverlay :global(.tl-dialog-footer .tl-dialog-btn--primary) { display: none; }
@@ -194,9 +194,9 @@
 
 .libraryTabs button[aria-pressed='true'],
 .versions button[aria-pressed='true'] {
-  color: #413373;
-  background: #efebfa;
-  border-color: #cbbfe9;
+  color: light-dark(#413373, var(--ui-info));
+  background: light-dark(#efebfa, var(--ui-surface-muted));
+  border-color: light-dark(#cbbfe9, color-mix(in srgb, var(--ui-info) 48%, var(--ui-border)));
 }
 
 .boardGrid {
@@ -208,9 +208,9 @@
 .boardCard {
   min-width: 0;
   overflow: hidden;
-  border: 1px solid #e2deec;
+  border: 1px solid light-dark(#e2deec, var(--ui-border));
   border-radius: 10px;
-  background: #fff;
+  background: var(--ui-surface);
 }
 
 .boardCard[data-current] { border-color: #9d8bcf; }
@@ -223,7 +223,7 @@
   padding: 8px;
   border: 0;
   background: transparent;
-  color: #292636;
+  color: light-dark(#292636, var(--ui-text));
   text-align: left;
   font: inherit;
 }
@@ -236,7 +236,7 @@
 }
 
 .boardOpen small,
-.versions small { color: #59576b; }
+.versions small { color: light-dark(#59576b, var(--ui-text-muted)); }
 
 .thumbnail {
   display: grid;
@@ -244,8 +244,8 @@
   overflow: hidden;
   aspect-ratio: 2 / 1;
   border-radius: 6px;
-  background: #f4f0fb;
-  color: #78649e;
+  background: light-dark(#f4f0fb, var(--ui-surface-muted));
+  color: light-dark(#78649e, var(--ui-info));
 }
 
 .thumbnail img {
@@ -266,7 +266,7 @@
 .empty,
 .emptyWorkspace {
   padding: 20px 8px;
-  color: #55586b;
+  color: light-dark(#55586b, var(--ui-text-muted));
   text-align: center;
 }
 
@@ -297,9 +297,9 @@
   width: 100%;
   gap: 3px;
   padding: 8px;
-  border: 1px solid #ded9e9;
+  border: 1px solid light-dark(#ded9e9, var(--ui-border));
   border-radius: 6px;
-  background: #fff;
+  background: var(--ui-surface);
   color: inherit;
   text-align: start;
 }
@@ -314,7 +314,7 @@
   min-width: 0;
   height: 244px;
   overflow: hidden;
-  border: 1px solid #e2deec;
+  border: 1px solid light-dark(#e2deec, var(--ui-border));
   border-radius: 8px;
 }
 
@@ -349,8 +349,8 @@
     justify-content: center;
     gap: 4px;
     padding: 4px 5px;
-    border-top: 1px solid #e2deec;
-    background: #fff;
+    border-top: 1px solid light-dark(#e2deec, var(--ui-border));
+    background: var(--ui-surface);
   }
 
   .quickTools button {
@@ -363,13 +363,13 @@
     border: 1px solid transparent;
     border-radius: 7px;
     background: transparent;
-    color: #4b4762;
+    color: light-dark(#4b4762, var(--ui-text));
     font: inherit;
     font-size: 10px;
     white-space: nowrap;
   }
 
-  .quickTools button[aria-pressed='true'] { background: #f0ebfa; color: #453574; }
+  .quickTools button[aria-pressed='true'] { background: light-dark(#f0ebfa, var(--ui-surface-muted)); color: light-dark(#453574, var(--ui-info)); }
   .quickTools button:disabled { opacity: .42; }
   .libraryOverlay .cardActions button { min-width: 40px; min-height: 40px; }
 }

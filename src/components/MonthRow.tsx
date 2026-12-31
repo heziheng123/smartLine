@@ -2,6 +2,7 @@
 // Smart Timeline - 月份行
 // ============================================================
 
+import { coloredSurface } from '@/appearance/colors';
 import React, { useMemo, useState, useCallback } from 'react';
 import dayjs from 'dayjs';
 import { ChevronDown, ChevronRight } from 'lucide-react';
@@ -183,7 +184,7 @@ const MonthRow: React.FC<{
                 left: `${((dragOverDay - 1) / daysInMonth) * 100}%`,
                 width: `${(1 / daysInMonth) * 100}%`,
                 zIndex: 4, // 放置在背景之下，任务之上
-                backgroundColor: 'rgba(59, 130, 246, 0.15)',
+                backgroundColor: 'color-mix(in srgb, var(--ui-primary-ink) 15%, transparent)',
                 borderLeft: '2px solid #3B82F6',
                 borderRight: '2px solid #3B82F6',
                 pointerEvents: 'none', // 不阻挡事件
@@ -305,9 +306,9 @@ const MonthRow: React.FC<{
                   width: `${widthPct}%`,
                   top: summary.row * metrics.rowHeight + (metrics.rowHeight - metrics.barHeight) / 2,
                   height: metrics.barHeight,
-                  backgroundColor: summary.taskColor,
+                  backgroundColor: coloredSurface(getTaskBorderColor(summary.taskColor), summary.taskColor),
                   borderColor: getTaskBorderColor(summary.taskColor),
-                  color: textColor,
+                  color: `light-dark(${textColor}, var(--ui-text))`,
                 }}
                 type="button"
                 onClick={() => onGroupClick?.(summary.groupId)}
