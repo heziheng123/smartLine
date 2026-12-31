@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef,
 import { createPortal } from 'react-dom';
 import { BookOpenCheck, CalendarClock, CalendarDays, ChevronRight, MapPin, NotebookPen } from 'lucide-react';
 import ScheduleEventDialog from '@/components/dailySchedule/ScheduleEventDialog';
+import CalendarImportDialog from '@/components/dailySchedule/CalendarImportDialog';
 import { durationMinutes } from '@/components/dailySchedule/conversion';
 import { useDailyScheduleStore } from '@/components/dailySchedule/store';
 import type { TimeBlock } from '@/components/dailySchedule/types';
@@ -74,13 +75,14 @@ export default function DailyAgenda({
   const [eventSelection, setEventSelection] = useState<{ date: string; id: string } | null>(null);
   const selectEventDetail = useCallback((id: string | null) => setEventSelection(id ? { date, id } : null), [date]);
   const [eventDraft, setEventDraft] = useState<{ date: string; block?: TimeBlock; times?: Pick<TimeBlock, 'startTime' | 'endTime'> } | null>(null);
+  const [importDate, setImportDate] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ date: string; taskId: string; blockId: string } | null>(null);
   const [plannerDate, setPlannerDate] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busyTask, setBusyTask] = useState<string | null>(null);
   const pendingAction = useRef(false);
   const handledNavigation = useRef<number | undefined>(undefined);
-  const drawerVisible = active && !eventRail && eventDrawerOpen && !eventDraft;
+  const drawerVisible = active && !eventRail && eventDrawerOpen && !eventDraft && !importDate;
   const progressTask = progress?.date === date ? agenda.tasks.find((row) => row.kind === 'project'
     && row.task.id === progress.taskId && row.block.id === progress.blockId) : undefined;
   const nextTime = next?.event && clock
@@ -133,6 +135,7 @@ export default function DailyAgenda({
     title={eventTitle} clock={clock} ready={dailyReady} active={active && (Boolean(eventRail) || drawerVisible)}
     focusId={navigation?.date === date ? navigation.eventId : undefined} requestId={navigation?.id}
     onAddEvent={(times) => setEventDraft({ date, times })} onEditEvent={(block) => setEventDraft({ date, block })}
+    onImport={() => setImportDate(date)}
     onEditMilestone={(milestone) => { closeEventDrawer(); onEditMilestone(milestone); }}
     onCollapse={eventRail ? onCollapseEvents : undefined}
     onClose={eventRail ? undefined : closeEventDrawer} />;
@@ -277,6 +280,7 @@ export default function DailyAgenda({
     {eventRail ? createPortal(events, eventRail) : <EventDrawer id={drawerId} title={eventTitle}
       open={drawerVisible} onClose={closeEventDrawer}>{events}</EventDrawer>}
     {eventDraft && <ScheduleEventDialog date={eventDraft.date} block={eventDraft.block} initialTimes={eventDraft.times} onClose={() => setEventDraft(null)} />}
+    {importDate && <CalendarImportDialog date={importDate} onClose={() => setImportDate(null)} />}
     {progress && progressTask?.kind === 'project' && <Suspense fallback={<p role="status">正在打开进度记录…</p>}>
       <QuantityProgressDialog taskId={progress.taskId} block={progressTask.block} date={progress.date} onClose={() => setProgress(null)} />
     </Suspense>}

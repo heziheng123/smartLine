@@ -13,6 +13,7 @@ import '@/styles/daily-planner.css';
 import { addDays, formatDate, getDayOfWeek } from '@/utils/dateSafe';
 import { projectTasksForDate, reviewTasksForDate } from '@/domain/dailyTaskProjection';
 import { groupScheduleEvents } from '@/domain/homeAgenda';
+import { calendarDay } from '@/domain/calendarEvents';
 import {
   DragDropContext,
   type DragUpdate,
@@ -48,7 +49,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { getReviewTopicKey, computeRounds } from '@/ebb/scheduler';
 import { getReviewRoundDuration } from '@/ebb/duration';
 import { buildRootNodeMap, getReviewCategoryColor, resolveReviewCategory } from '@/ebb/category';
-import { useDailyScheduleStore, EMPTY_DAY_SCHEDULE } from './store';
+import { useDailyScheduleStore } from './store';
 import { getProjectBlockSourceId, getReviewSourceId } from './sourceIds';
 import QuantityProgressDialog from './QuantityProgressDialog';
 import {
@@ -388,8 +389,8 @@ const DailyScheduleView: React.FC<DailyScheduleViewProps> = ({
     })),
   );
 
-  const scheduleForDate = useDailyScheduleStore((s) => s.schedules[selectedDate]);
-  const daySchedule = scheduleForDate ?? EMPTY_DAY_SCHEDULE;
+  const calendarSchedules = useDailyScheduleStore((s) => s.schedules);
+  const daySchedule = useMemo(() => calendarDay(calendarSchedules, selectedDate), [calendarSchedules, selectedDate]);
 
   // 时间段配置作为全局工作区设置保存在 ebbSettings 中，因此会随统一工作区跨设备同步。
   const slotConfigs = useMemo(

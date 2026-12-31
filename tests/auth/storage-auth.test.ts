@@ -12,6 +12,7 @@ import type { StorageEnv, SmartLineR2Bucket } from '../../functions/_lib/r2.ts';
 import { onRequestGet as getWhiteboard, onRequestPut as putWhiteboard } from '../../functions/api/whiteboards/[id].ts';
 import { writeWhiteboardObject, readWhiteboardObject } from '../../functions/_lib/whiteboards.ts';
 import { createWhiteboardD1 } from '../fixtures/whiteboard-d1.ts';
+import { onRequest as noteAttachment } from '../../functions/api/note-attachments/[id].ts';
 
 const sessionEnv = {
   SMARTLINE_SESSION_SECRET: 'test-session-secret-that-is-longer-than-32-characters',
@@ -21,6 +22,36 @@ async function cookie(): Promise<string> {
   const value = await createSessionCookie('12345', 'owner', sessionEnv);
   return value.match(new RegExp(`${SESSION_COOKIE}=([^;]+)`))?.[1] ?? '';
 }
+
+test('note attachments are scoped to the signed-in account and downloaded as opaque files', async () => {
+  const objects = new Map<string, ArrayBuffer>();
+  const env: StorageEnv = { ...sessionEnv, SMARTLINE_R2: {
+    async put(key, body) { if (body instanceof ArrayBuffer && !objects.has(key)) objects.set(key, body); },
+    async get(key) {
+      const body = objects.get(key);
+      return body ? { body: new Blob([body]).stream() } : null;
+    },
+    async delete(key) { objects.delete(key); },
+  } };
+  const id = '11111111-2222-3333-4444-555555555555';
+  const url = `https://smartline.example/api/note-attachments/${id}`;
+  const session = `${SESSION_COOKIE}=${await cookie()}`;
+  const invoke = (method: string, headers: HeadersInit) => noteAttachment({
+    env, params: { id }, request: new Request(url, { method, headers, body: method === 'PUT' ? 'attachment bytes' : undefined }),
+  });
+  const ownerHeaders = { Cookie: session, 'X-SmartLine-Account': 'gh_12345' };
+  assert.equal((await invoke('GET', {})).status, 401);
+  assert.equal((await invoke('PUT', { ...ownerHeaders, Origin: 'https://elsewhere.example' })).status, 403);
+  assert.equal((await invoke('PUT', { ...ownerHeaders, Origin: 'https://smartline.example' })).status, 200);
+  assert.deepEqual([...objects.keys()], [`users/12345/note-attachments/${id}`]);
+  const retrieved = await invoke('GET', ownerHeaders);
+  assert.equal(await retrieved.text(), 'attachment bytes');
+  assert.equal(retrieved.headers.get('Content-Type'), 'application/octet-stream');
+  assert.equal(retrieved.headers.get('Content-Disposition'), 'attachment');
+  const other = (await createSessionCookie('999', 'other', sessionEnv)).split(';')[0];
+  assert.equal((await invoke('GET', { Cookie: other, 'X-SmartLine-Account': 'gh_12345' })).status, 403);
+  assert.equal((await invoke('GET', { Cookie: other, 'X-SmartLine-Account': 'gh_999' })).status, 404);
+});
 
 test('whiteboard writes require the active account, same origin, and a compare-and-set revision', async () => {
   const { db, sqlite } = createWhiteboardD1();

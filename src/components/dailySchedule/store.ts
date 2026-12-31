@@ -11,6 +11,7 @@ import type { DaySchedule, ScheduledItem, TimeSlot, TimeBlock } from './types';
 import { createCoalescedPersistence, createScopedStorage, readJsonStorage, writeJsonStorage } from '@/utils/persistence';
 import { registerUndoExecutor } from '@/services/operationHistory';
 import { createWorkspaceTrackedSet } from '@/services/workspaceLocalWriteJournal';
+import { calendarDay, isEventTimeRange, normalizeEventMetadata } from '@/domain/calendarEvents';
 
 const STORAGE_KEY = 'daily-schedule-data';
 const STORAGE_MIRROR_KEY = `${STORAGE_KEY}:mirror`;
@@ -90,13 +91,15 @@ export function normalizeDailySchedules(
     });
     const blocks = (Array.isArray(day.blocks) ? day.blocks : []).flatMap((block) => {
       if (!block || typeof block.id !== 'string' || usedIds.has(block.id)) return [];
-      if (!isValidTimeRange(block.startTime, block.endTime)) return [];
+      const event = block.source === 'free' ? normalizeEventMetadata(block.event, date) : undefined;
+      if (!(event ? isEventTimeRange : isValidTimeRange)(block.startTime, block.endTime)) return [];
       usedIds.add(block.id);
-      const { event, ...timeBlock } = block;
-      const fixedEvent = block.source === 'free' && event && typeof event === 'object' && !Array.isArray(event);
+      const timeBlock = { ...block };
+      delete timeBlock.event;
+      delete timeBlock.occurrence;
       return [{
         ...timeBlock,
-        ...(fixedEvent ? { event: typeof event.location === 'string' ? { location: event.location } : {} } : {}),
+        ...(event ? { event } : {}),
         completedDate: block.source === 'free' && block.completedDate !== date
           ? undefined
           : block.completedDate,
@@ -311,7 +314,8 @@ export const useDailyScheduleStore = create<WithLiveblocks<DailyScheduleStore>>(
 
         getDaySchedule: (date: string) => {
           const state = get();
-          return state.schedules[date] ?? EMPTY_DAY_SCHEDULE;
+          const day = calendarDay(state.schedules, date);
+          return day.blocks.length || day.items.length || state.schedules[date] ? day : EMPTY_DAY_SCHEDULE;
         },
 
         addScheduledItem: (date, item) => {
@@ -408,7 +412,7 @@ export const useDailyScheduleStore = create<WithLiveblocks<DailyScheduleStore>>(
 
         addTimeBlock: (date, block) => {
           set((state) => {
-            if (!isValidTimeRange(block.startTime, block.endTime)) return state;
+            if (!(block.event ? isEventTimeRange : isValidTimeRange)(block.startTime, block.endTime)) return state;
             const schedules = { ...state.schedules };
             const day = schedules[date] ?? { date, items: [], blocks: [] };
             const newBlock: TimeBlock = { ...block, id: genScheduleId() };
@@ -424,7 +428,7 @@ export const useDailyScheduleStore = create<WithLiveblocks<DailyScheduleStore>>(
             const existing = day?.blocks.find((block) => block.id === blockId);
             if (!day || !existing) return state;
             const candidate = { ...existing, ...patch };
-            if (!isValidTimeRange(candidate.startTime, candidate.endTime)) return state;
+            if (!(candidate.event ? isEventTimeRange : isValidTimeRange)(candidate.startTime, candidate.endTime)) return state;
             const schedules = { ...state.schedules };
             if (targetDate === date) {
               schedules[date] = { ...day, blocks: day.blocks.map((block) => block.id === blockId ? candidate : block) };

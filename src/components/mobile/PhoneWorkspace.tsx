@@ -31,7 +31,7 @@ import { useDailyScheduleStore } from '@/components/dailySchedule/store';
 import type { ScheduledItem, TimeBlock, TimeSlot } from '@/components/dailySchedule/types';
 import { normalizeTimeSlotConfigs } from '@/components/dailySchedule/types';
 import { returnToWeek, type DailyNavigationRequest, type WeekMatrixContext } from '@/services/actionBridge';
-import { durationMinutes, parseSourceId } from '@/components/dailySchedule/conversion';
+import { parseSourceId, preciseMinutesInSlot } from '@/components/dailySchedule/conversion';
 import { useEbbStore } from '@/ebb/store';
 import { getReviewRoundDuration } from '@/ebb/duration';
 import { buildBalancedDailyReviewPlan } from '@/ebb/dailyReviewPlanning';
@@ -42,6 +42,7 @@ import { useGraphStore } from '@/graph/store';
 import { computeNodeActivationStates } from '@/graph/activation';
 import { collectBacklogTasks, isBacklogTaskHeader } from '@/domain/taskBacklog';
 import { groupScheduleEvents } from '@/domain/homeAgenda';
+import { calendarDay } from '@/domain/calendarEvents';
 import ScheduleEventRows from '@/components/home/ScheduleEventRows';
 import { getSmartTaskBlocks, getValidGraphNodeIds, isQuantityTask } from '@/utils/blocks';
 import { addDays, todayStr } from '@/utils/dateSafe';
@@ -85,6 +86,7 @@ const VIEW_LABEL: Record<AppModule, string> = {
   ebb: '复习',
   'knowledge-graph': '知识',
   'whiteboard': '白板',
+  'notes': '笔记',
 };
 
 const SLOT_LABEL: Record<TimeSlot, string> = {
@@ -238,7 +240,7 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({
   const dailyTimeSlots = useEbbStore((state) => state.ebbSettings.dailyTimeSlots);
   const slotConfigs = useMemo(() => normalizeTimeSlotConfigs(dailyTimeSlots), [dailyTimeSlots]);
   const allTasks = useMemo(() => tasks, [tasks]);
-  const day = schedules[selectedDate] ?? { date: selectedDate, items: [], blocks: [] };
+  const day = calendarDay(schedules, selectedDate);
   const slotEvents = groupScheduleEvents(day, slotConfigs);
   const selectScheduleEvent = (id: string) => onSelectDailyDate(selectedDate, id);
   const backlog = useMemo(() => collectBacklogTasks(allTasks, groups), [allTasks, groups]);
@@ -260,7 +262,7 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({
   ];
   const completed = entries.filter(isComplete).length;
   const plannedMinutes = day.items.reduce((sum, item) => sum + (item.duration ?? 30), 0)
-    + day.blocks.reduce((sum, block) => sum + Math.max(0, durationMinutes(block.startTime, block.endTime)), 0);
+    + preciseMinutesInSlot(day.blocks, { startHour: 0, endHour: 24 });
   const dueReviews = reviewTasks.filter((task) => !task.isArchived && !task.isCompleted && task.dueDate <= selectedDate).length;
 
   const toggleEntry = async (entry: PhoneScheduleEntry) => {
@@ -339,9 +341,14 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({
           const slotEntries = entries.filter((entry) => entry.kind === 'item'
             ? entry.value.timeSlot === slot.slot
             : Number(entry.value.startTime.slice(0, 2)) < slot.endHour && Number(entry.value.startTime.slice(0, 2)) >= slot.startHour);
+          const occupied = preciseMinutesInSlot(day.blocks, slot) + slotEntries.reduce((sum, entry) =>
+            sum + (entry.kind === 'item' ? entry.value.duration ?? 30 : 0), 0);
           return (
             <section key={slot.slot} className="phone-section-card">
-              <header><div><span>{SLOT_LABEL[slot.slot]}</span><small>{slotEntries.length} 项</small></div><em>{slot.availableMinutes} 分钟容量</em></header>
+              <header><div><span>{SLOT_LABEL[slot.slot]}</span><small>{slotEntries.length} 项</small></div>
+                <em>{occupied > slot.availableMinutes
+                  ? `已超出 ${occupied - slot.availableMinutes} 分钟`
+                  : `可再排 ${slot.availableMinutes - occupied} 分钟`}</em></header>
               <ScheduleEventRows events={slotEvents[slot.slot]} onSelect={selectScheduleEvent} />
               <div className="phone-task-list">
                 {slotEntries.map((entry) => {

@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'smartline-shell-';
 const META_CACHE = 'smartline-shell-meta-v1';
-const WORKER_VERSION = '2026-12-31-workspace-appearance';
+const WORKER_VERSION = '2026-12-31-calendar-reminders';
 const ACTIVE_CACHE_KEY = '/__smartline_active_cache__';
 const RELOAD_CLIENTS_KEY = '/__smartline_reload_clients__';
 const APP_SHELL_URL = '/';
@@ -117,9 +117,8 @@ async function cacheAssetGraph(cache, initialUrls) {
     const batch = [];
     while (queue.length > 0 && batch.length < 6) {
       const url = queue.shift();
-      // The whiteboard and its optional editors are fetched when users open it.
-      // Keep their dependency graph out of the offline shell's install budget.
-      if (url && !url.startsWith('/assets/WhiteboardEntry-') && !visited.has(url)) {
+      // These optional tools have large dependency graphs and cache on use.
+      if (url && !/^\/assets\/(?:WhiteboardEntry|NoteDiagram)-/.test(url) && !visited.has(url)) {
         visited.add(url);
         batch.push(url);
       }
@@ -268,6 +267,15 @@ self.addEventListener('message', (event) => {
       }),
     );
   }
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const [client] = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (client) await client.focus();
+    else await self.clients.openWindow(APP_SHELL_URL);
+  })());
 });
 
 self.addEventListener('fetch', (event) => {

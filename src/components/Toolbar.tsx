@@ -1,8 +1,8 @@
 import React, { type ReactNode } from 'react';
-import { BrainCircuit, CalendarClock, CalendarDays, LayoutGrid, Map, Network, PanelLeftClose, PanelLeftOpen, Settings2 } from 'lucide-react';
+import { BrainCircuit, CalendarClock, CalendarDays, LayoutGrid, Map, Network, NotebookPen, PanelLeftClose, PanelLeftOpen, Settings2 } from 'lucide-react';
 import '@/styles/workspace-navigation.css';
 
-export type AppModule = 'timeline' | 'ebb' | 'daily-schedule' | 'week-matrix' | 'knowledge-graph' | 'whiteboard';
+export type AppModule = 'timeline' | 'ebb' | 'daily-schedule' | 'week-matrix' | 'knowledge-graph' | 'whiteboard' | 'notes';
 
 interface ToolbarProps {
   currentView: AppModule;
@@ -16,6 +16,7 @@ const NAV_EXPANDED_KEY = 'smartline-workspace-navigation-expanded';
 const NAV_ITEMS: { module: AppModule; label: string; phoneLabel: string; icon: ReactNode }[] = [
   { module: 'daily-schedule', label: '日程', phoneLabel: '日程', icon: <CalendarClock size={18} /> },
   { module: 'whiteboard', label: '白板', phoneLabel: '白板', icon: <Map size={18} /> },
+  { module: 'notes', label: '笔记', phoneLabel: '笔记', icon: <NotebookPen size={18} /> },
   { module: 'timeline', label: '项目规划', phoneLabel: '项目', icon: <CalendarDays size={18} /> },
   { module: 'week-matrix', label: '周矩阵', phoneLabel: '本周', icon: <LayoutGrid size={18} /> },
   { module: 'ebb', label: '艾宾浩斯复习', phoneLabel: '复习', icon: <BrainCircuit size={18} /> },

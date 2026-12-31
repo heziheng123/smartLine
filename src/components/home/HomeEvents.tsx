@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { CalendarDays, ChevronDown, Clock3, Flag, List, PanelLeftClose, Plus, X } from 'lucide-react';
+import { CalendarDays, ChevronDown, Clock3, Flag, List, PanelLeftClose, Plus, Upload, X } from 'lucide-react';
 import { minutesToTime, snapToQuarter, timeToMinutes } from '@/components/dailySchedule/conversion';
 import type { TimeBlock } from '@/components/dailySchedule/types';
 import { buildHomeEventTimeline, getEventTimelineGaps } from '@/domain/homeEventTimeline';
@@ -31,6 +31,7 @@ interface HomeEventsProps {
   focusId?: string;
   requestId?: number;
   onAddEvent: (times?: Pick<TimeBlock, 'startTime' | 'endTime'>) => void;
+  onImport: () => void;
   onEditEvent: (event: TimeBlock) => void;
   onEditMilestone: (milestone: Milestone) => void;
   onClose?: () => void;
@@ -38,7 +39,7 @@ interface HomeEventsProps {
 }
 
 export default function HomeEvents({
-  events, blocks = events, selectedEventId, onSelectEvent, convertible, milestones, title, clock, ready, active, focusId, requestId, onAddEvent, onEditEvent, onEditMilestone, onClose, onCollapse,
+  events, blocks = events, selectedEventId, onSelectEvent, convertible, milestones, title, clock, ready, active, focusId, requestId, onAddEvent, onImport, onEditEvent, onEditMilestone, onClose, onCollapse,
 }: HomeEventsProps) {
   const titleId = useId();
   const detailsId = useId();
@@ -104,6 +105,13 @@ export default function HomeEvents({
     {mode === 'timeline' && <small>{selectedEvent.startTime}–{selectedEvent.endTime}{selectedEvent.event?.location ? ` · ${selectedEvent.event.location}` : ''}</small>}
     {mode === 'list' && selectedEvent.event?.location && <small className={styles.compactLocation}>{selectedEvent.event.location}</small>}
     {selectedEvent.detail && <p>{selectedEvent.detail}</p>}
+    {(selectedEvent.occurrence || selectedEvent.event?.reminderMinutes !== undefined) && <small>
+      {selectedEvent.occurrence && '重复事件'}
+      {selectedEvent.occurrence && selectedEvent.event?.reminderMinutes !== undefined && ' · '}
+      {selectedEvent.event?.reminderMinutes === 0 ? '开始时提醒'
+        : selectedEvent.event?.reminderMinutes === 1440 ? '提前 1 天提醒'
+          : selectedEvent.event?.reminderMinutes ? `提前 ${selectedEvent.event.reminderMinutes} 分钟提醒` : ''}
+    </small>}
     <button type="button" className={styles.textButton} onClick={() => onEditEvent(selectedEvent)}>编辑事件</button>
   </div>;
 
@@ -135,8 +143,12 @@ export default function HomeEvents({
           <button type="button" aria-pressed={mode === 'list'} onClick={() => changeMode('list')}><List size={14} aria-hidden="true" />列表</button>
           <button type="button" aria-pressed={mode === 'timeline'} onClick={() => changeMode('timeline')}><Clock3 size={14} aria-hidden="true" />时间线</button>
         </div>
-        <button type="button" className={`${styles.primary} ${styles.addEvent}`} onClick={() => onAddEvent()} disabled={!ready}
-          aria-label="新增事件" title="新增事件"><Plus size={15} aria-hidden="true" /><span>新增事件</span></button>
+        <div className={styles.eventCommands}>
+          <button type="button" className={styles.importCalendar} onClick={onImport} disabled={!ready}
+            aria-label="导入外部日历" title="导入外部日历"><Upload size={15} aria-hidden="true" /></button>
+          <button type="button" className={`${styles.primary} ${styles.addEvent}`} onClick={() => onAddEvent()} disabled={!ready}
+            aria-label="新增事件" title="新增事件"><Plus size={15} aria-hidden="true" /><span>新增事件</span></button>
+        </div>
       </div>
     </header>
     <div className={styles.eventScroll}>

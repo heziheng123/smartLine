@@ -18,6 +18,7 @@ import ProjectTaskBlockModal from '@/components/smartBlock/ProjectTaskBlockModal
 import ProjectTaskCreateDialog from '@/components/smartBlock/ProjectTaskCreateDialog';
 import ViewErrorBoundary from '@/components/ViewErrorBoundary';
 import ConfirmationDialogHost from '@/components/ConfirmationDialogHost';
+import CalendarReminders from '@/components/dailySchedule/CalendarReminders';
 import ChoiceDialogHost from '@/components/ChoiceDialogHost';
 import FinalReviewRoundDialogHost from '@/components/FinalReviewRoundDialogHost';
 import ProjectTaskCompletionDialogHost from '@/components/ProjectTaskCompletionDialogHost';
@@ -68,6 +69,7 @@ const loadProjectDocumentView = () => import('@/components/smartBlock/ProjectDoc
 const loadWeekMatrixView = () => import('@/components/smartBlock/WeekMatrixView');
 const loadKnowledgeGraphView = () => import('@/graph/components/KnowledgeGraphView').then((module) => ({ default: module.KnowledgeGraphView }));
 const loadWhiteboardWorkspace = () => import('@/whiteboard/WhiteboardEntry');
+const loadNotesWorkspace = () => import('@/notes/NotesWorkspace');
 const loadTaskDialog = () => import('@/components/TaskDialog');
 const loadGroupDialog = () => import('@/components/GroupDialog');
 const loadNoteDialog = () => import('@/components/NoteDialog');
@@ -101,6 +103,7 @@ const ProjectDocumentView = React.lazy(loadProjectDocumentView);
 const WeekMatrixView = React.lazy(loadWeekMatrixView);
 const KnowledgeGraphView = React.lazy(loadKnowledgeGraphView);
 const WhiteboardWorkspace = React.lazy(loadWhiteboardWorkspace);
+const NotesWorkspace = React.lazy(loadNotesWorkspace);
 const TaskDialog = React.lazy(loadTaskDialog);
 const GroupDialog = React.lazy(loadGroupDialog);
 const NoteDialog = React.lazy(loadNoteDialog);
@@ -153,6 +156,7 @@ const APP_VIEW_ORDER: AppModule[] = [
   'ebb',
   'knowledge-graph',
   'whiteboard',
+  'notes',
 ];
 
 interface ViewMotionContext {
@@ -887,6 +891,7 @@ const App: React.FC = () => {
     if (view === 'daily-schedule') { void loadDailyScheduleView(); return; }
     if (view === 'week-matrix') { void loadWeekMatrixView(); return; }
     if (view === 'knowledge-graph') { void loadKnowledgeGraphView(); return; }
+    if (view === 'notes') { void loadNotesWorkspace(); return; }
     if (view === 'whiteboard') void loadWhiteboardWorkspace();
   }, []);
 
@@ -899,7 +904,7 @@ const App: React.FC = () => {
   }
 
   return (
-    <div className={`tl-app ${isPhoneLayout ? 'tl-app--phone' : ''} ${(currentView === 'ebb' || currentView === 'daily-schedule' || currentView === 'week-matrix' || currentView === 'knowledge-graph' || currentView === 'whiteboard') ? 'tl-app--ebb' : ''} ${currentView === 'timeline' && drawerTask ? 'tl-app--project-split-open' : ''}`}>
+    <div className={`tl-app ${isPhoneLayout ? 'tl-app--phone' : ''} ${(currentView === 'ebb' || currentView === 'daily-schedule' || currentView === 'week-matrix' || currentView === 'knowledge-graph' || currentView === 'whiteboard' || currentView === 'notes') ? 'tl-app--ebb' : ''} ${currentView === 'timeline' && drawerTask ? 'tl-app--project-split-open' : ''}`}>
       <Toolbar
         currentView={currentView}
         onOpenAppearance={() => setDialogType('appearance')}
@@ -908,6 +913,7 @@ const App: React.FC = () => {
         desktop={!isPhoneLayout}
       />
 
+      <CalendarReminders />
       {syncNotice && (
         <div className="tl-sync-warning" role="alert">
           <span>{syncNotice}</span>
@@ -918,12 +924,20 @@ const App: React.FC = () => {
 
       {/* 提升并统一的 Suspense 边界，避免视图切换时频繁销毁重建导致闪烁 */}
       <ViewErrorBoundary
-        viewName={currentView === 'ebb' ? '艾宾浩斯复习' : currentView === 'daily-schedule' ? '日程' : currentView === 'knowledge-graph' ? '知识大盘' : currentView === 'whiteboard' ? '白板' : currentView === 'week-matrix' ? '周矩阵' : '项目规划'}
+        viewName={currentView === 'notes' ? '笔记' : currentView === 'ebb' ? '艾宾浩斯复习' : currentView === 'daily-schedule' ? '日程' : currentView === 'knowledge-graph' ? '知识大盘' : currentView === 'whiteboard' ? '白板' : currentView === 'week-matrix' ? '周矩阵' : '项目规划'}
         resetKey={currentView}
         safeModeKey={currentView === 'ebb' ? 'smart-line-ebb-safe-mode' : undefined}
         onExit={currentView === 'timeline' ? undefined : () => handleViewChange('timeline')}
       >
-      {isPhoneLayout && !phoneFullView && currentView !== 'whiteboard' ? (
+      {currentView === 'notes' ? (
+        <div id="view-notes" role="tabpanel" className="tl-app-split tl-app-split--ebb">
+          <div className="tl-app-main">
+            <Suspense fallback={<ViewFallback />}>
+              <NotesWorkspace />
+            </Suspense>
+          </div>
+        </div>
+      ) : isPhoneLayout && !phoneFullView && currentView !== 'whiteboard' ? (
         <PhoneWorkspace
           currentView={currentView}
           dailyDate={dailyDate}

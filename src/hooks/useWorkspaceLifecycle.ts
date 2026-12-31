@@ -44,6 +44,47 @@ export function useWorkspaceLifecycle({
   useEffect(() => startWhiteboardSync(syncOwner), [syncOwner]);
   useEffect(() => {
     if (!syncOwner) return;
+    const flush = () => {
+      if (document.visibilityState === 'hidden' || !navigator.onLine) return;
+      try { if (!localStorage.getItem(`smartline.notes.attachments.pending.${syncOwner}`)) return; } catch { return; }
+      void import('@/notes/attachments').then(({ syncAttachments }) => syncAttachments(syncOwner))
+        .catch(error => console.warn('[notes] 无法恢复附件同步。', error));
+    };
+    flush();
+    window.addEventListener('online', flush);
+    document.addEventListener('visibilitychange', flush);
+    return () => {
+      window.removeEventListener('online', flush);
+      document.removeEventListener('visibilitychange', flush);
+    };
+  }, [syncOwner]);
+  useEffect(() => {
+    if (!syncOwner) return;
+    let disposed = false;
+    let starting = false;
+    let release: (() => void) | undefined;
+    const resume = () => {
+      if (starting || release) return;
+      try {
+        if (!Object.keys(localStorage).some(key => key.startsWith(`smartline.notes.pending.${syncOwner}.`))) return;
+      } catch { return; }
+      starting = true;
+      void import('@/notes/noteStore').then(({ resumePendingNotes }) => {
+        if (!disposed) release = resumePendingNotes(syncOwner)?.release;
+      }).catch(error => console.warn('[notes] 无法恢复待同步笔记。', error)).finally(() => { starting = false; });
+    };
+    resume();
+    window.addEventListener('smartline:notes-pending', resume);
+    window.addEventListener('online', resume);
+    return () => {
+      disposed = true;
+      window.removeEventListener('smartline:notes-pending', resume);
+      window.removeEventListener('online', resume);
+      release?.();
+    };
+  }, [syncOwner]);
+  useEffect(() => {
+    if (!syncOwner) return;
     let disposed = false;
     let stop: (() => void) | undefined;
     void import('@/review/sync').then(({ startReviewBackgroundSync }) => {

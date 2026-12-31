@@ -131,6 +131,21 @@
   :global(.ds-planner) :global(.ds-event-rail) .addEvent { width: var(--ui-control-height); padding-inline: 0; }
 }
 .eventActions { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
+.eventCommands { display: flex; align-items: center; gap: 4px; }
+.importCalendar {
+  display: grid;
+  place-items: center;
+  width: var(--ui-control-height);
+  height: var(--ui-control-height);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-control-radius);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+}
+.importCalendar:hover { background: var(--ui-surface-muted); }
+@container event-rail (max-width: 235px) {
+  :global(.ds-planner) :global(.ds-event-rail) .eventActions { flex-wrap: wrap; }
+}
 .eventScroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-inline: 12px; }
 .eventDrawer {
   position: fixed;

@@ -42,7 +42,7 @@ export function fixedEventMinutesInSlot(blocks: TimeBlock[], slot: TimeSlotConfi
   return preciseMinutesInSlot(blocks.filter((block) => block.source === 'free' && block.event), slot);
 }
 
-export function preciseMinutesInSlot(blocks: TimeBlock[], slot: TimeSlotConfig): number {
+export function preciseMinutesInSlot(blocks: TimeBlock[], slot: Pick<TimeSlotConfig, 'startHour' | 'endHour'>): number {
   const intervals = blocks.map((block) => ({
     start: Math.max(timeToMinutes(block.startTime), slot.startHour * 60),
     end: Math.min(timeToMinutes(block.endTime), slot.endHour * 60),

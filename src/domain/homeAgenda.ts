@@ -9,6 +9,7 @@ import type { ReviewTask } from '@/ebb/types';
 import type { Milestone, SmartTaskBlock, Task } from '@/types';
 import { getQuantityDailyStatus, getSmartTaskBlocks, getValidGraphNodeIds, isQuantityTask } from '@/utils/blocks';
 import { addDays, diffDays, isValidCalendarDate } from '@/utils/dateSafe';
+import { calendarDay } from './calendarEvents';
 
 type ProjectRow = { kind: 'project'; task: Task; block: SmartTaskBlock };
 type ReviewRow = { kind: 'review'; review: ReviewTask };
@@ -68,7 +69,7 @@ function canonicalSourceKey(entry: ScheduledItem | TimeBlock): string {
 }
 
 export function buildHomeAgenda({ date, today = date, tasks, milestones, schedules, reviews, archivedNodeIds, slots }: HomeAgendaInput) {
-  const day = schedules[date];
+  const day = calendarDay(schedules, date);
   const slotLabels = new Map(slots.map((slot) => [slot.slot, slot.label]));
   const projectByKey = new Map<string, ProjectRow>();
   for (const task of tasks) {
@@ -179,7 +180,7 @@ export function buildHomeAgenda({ date, today = date, tasks, milestones, schedul
   }
   for (let offset = 1; offset <= 7; offset += 1) {
     const futureDate = addDays(today, offset);
-    listScheduleEvents(schedules[futureDate]).forEach((block) => upcoming.push({ kind: 'event', date: futureDate, block }));
+    listScheduleEvents(calendarDay(schedules, futureDate)).forEach((block) => upcoming.push({ kind: 'event', date: futureDate, block }));
   }
   upcoming.sort((a, b) => a.date.localeCompare(b.date)
     || (a.kind === 'event' ? a.block.startTime : '').localeCompare(b.kind === 'event' ? b.block.startTime : ''));
@@ -187,6 +188,7 @@ export function buildHomeAgenda({ date, today = date, tasks, milestones, schedul
     .filter((candidate) => candidate.dueDate <= today || placedTodayKeys.has(getReviewSourceId(candidate.taskId)));
   return {
     events: listScheduleEvents(day),
+    blocks: day.blocks,
     dayMilestones,
     upcoming: upcoming.slice(0, 3),
     tasks: [...rows.values()],

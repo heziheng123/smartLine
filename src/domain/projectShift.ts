@@ -2,6 +2,7 @@ import type { DaySchedule, ScheduledItem, TimeBlock, TimeSlot } from '../compone
 import { getProjectBlockSourceId } from '../components/dailySchedule/sourceIds.ts';
 import type { Block, SmartTaskBlock, Task } from '../types/index.ts';
 import { addDays, isValidCalendarDate } from '../utils/dateSafe.ts';
+import { calendarDay } from './calendarEvents';
 
 const getProjectTaskBlocks = (blocks: Block[]): SmartTaskBlock[] =>
   blocks.filter((block): block is SmartTaskBlock => block.type === 'smart-task');
@@ -195,7 +196,7 @@ export function planProjectDailyShift(
     const day = nextSchedules[targetDate] ?? { date: targetDate, items: [], blocks: [] };
     if (day.items.some((candidate) => candidate.sourceId === block.sourceId)
       || day.blocks.some((candidate) => candidate.sourceId === block.sourceId)) continue;
-    if (!overlaps(block, day.blocks)) {
+    if (!overlaps(block, calendarDay(nextSchedules, targetDate).blocks)) {
       nextSchedules[targetDate] = { ...day, blocks: [...day.blocks, block] };
       movedTimeBlocks += 1;
       continue;

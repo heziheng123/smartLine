@@ -54,6 +54,35 @@ export interface ScheduledItem {
   quantityState?: 'unrecorded' | 'in-progress' | 'achieved' | 'recorded';
 }
 
+export const EVENT_FREQUENCIES = ['daily', 'weekdays', 'weekly', 'monthly'] as const;
+export type EventFrequency = typeof EVENT_FREQUENCIES[number];
+export const EVENT_REMINDER_MINUTES = [0, 5, 10, 15, 30, 60, 1440] as const;
+
+export interface EventDetails {
+  location?: string;
+  reminderMinutes?: number;
+}
+
+export interface EventOverride extends EventDetails {
+  date: string;
+  name: string;
+  startTime: string;
+  endTime: string;
+  detail: string;
+}
+
+export interface EventRecurrence {
+  frequency: EventFrequency;
+  until?: string;
+  exceptions?: Record<string, EventOverride | null>;
+}
+
+export interface EventOccurrence {
+  seriesDate: string;
+  seriesId: string;
+  originalDate: string;
+}
+
 /** 时间块（精确到分钟的时间安排） */
 export interface TimeBlock {
   /** 唯一ID */
@@ -69,7 +98,9 @@ export interface TimeBlock {
   /** 结束时间（HH:mm 格式，如 "15:30"） */
   endTime: string;
   /** Fixed event metadata on a free time block. */
-  event?: { location?: string };
+  event?: EventDetails & { recurrence?: EventRecurrence };
+  /** Derived reference to the persisted series. */
+  occurrence?: EventOccurrence;
   /** @deprecated 状态现在是实时计算派生的，不需要持久化 */
   completed?: boolean;
   /** 生活安排的权威完成日期。 */

@@ -58,7 +58,7 @@ export function useHomeAgenda(date: string, today: string, active: boolean, cloc
   const agenda = useMemo(() => buildHomeAgenda({
     date, today, tasks: uniqueTasks, milestones, schedules, reviews: visibleReviews, archivedNodeIds, slots,
   }), [date, today, uniqueTasks, milestones, schedules, visibleReviews, archivedNodeIds, slots]);
-  const blocks = schedules[date]?.blocks;
+  const blocks = agenda.blocks;
   const convertible = useMemo(() => (blocks ?? [])
     .filter((block) => block.source === 'free' && !block.event), [blocks]);
   return { agenda, blocks, convertible,

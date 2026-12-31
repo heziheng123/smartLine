@@ -650,11 +650,11 @@ test('the desktop navigation stays available beside the weekly matrix while drag
   await page.mouse.move(cardBox!.x + cardBox!.width / 2 + 12, cardBox!.y + cardBox!.height / 2 + 12);
 
   await expect(page.locator('.wmv-container')).toHaveAttribute('data-dragging', 'true');
-  await expect(navigation.getByRole('tab')).toHaveCount(6);
+  await expect(navigation.getByRole('tab')).toHaveCount(7);
 
   await page.mouse.up();
   await expect(page.locator('.wmv-container')).not.toHaveAttribute('data-dragging', 'true');
-  await expect(page.locator('.tl-dock-btn:visible')).toHaveCount(6);
+  await expect(page.locator('.tl-dock-btn:visible')).toHaveCount(7);
 });
 
 test('daily task menu return remains committed after refresh without a persistent undo library', async ({ page }) => {

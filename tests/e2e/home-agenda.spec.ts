@@ -659,3 +659,84 @@ test('desktop planning columns can be resized, collapsed, searched and operated 
   await expect(eventHandle).toHaveAttribute('aria-valuenow', String(eventWidth + 16));
   await expect.poll(async () => Number(await poolHandle.getAttribute('aria-valuenow'))).toBeGreaterThan(poolWidth);
 });
+
+test('calendar series can move and skip one occurrence, and imported events occupy the schedule', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-10-13T00:25:00Z'));
+  await page.goto('/');
+  await openCompactEventPanel(page);
+  await page.getByRole('button', { name: '新增事件', exact: true }).click();
+  let dialog = page.getByRole('dialog', { name: '新增事件' });
+  await dialog.getByLabel('事件名称').fill('每周研讨课');
+  await dialog.getByRole('combobox', { name: '重复', exact: true }).selectOption('weekly');
+  await dialog.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await closeCompactEventPanel(page);
+
+  const goTo = async (date: string) => {
+    await page.getByLabel(/^选择日期，按/).fill(date);
+    await openCompactEventPanel(page);
+  };
+  const seriesRow = () => page.getByRole('region', { name: /^(今日|当日)事件$/ })
+    .getByRole('button', { name: /每周研讨课/ });
+  const editEvent = async () => {
+    if (await seriesRow().getAttribute('aria-expanded') !== 'true') await seriesRow().click();
+    await page.getByRole('button', { name: '编辑事件', exact: true }).click();
+    return page.getByRole('dialog', { name: '编辑事件' });
+  };
+
+  await goTo('2026-10-20');
+  await expect(page.locator('.ds-day-capacity')).toContainText('占用 1 小时');
+  dialog = await editEvent();
+  await expect(dialog.getByRole('combobox', { name: '编辑范围' })).toHaveValue('single');
+  await dialog.getByLabel('日期', { exact: true }).fill('2026-10-21');
+  await dialog.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(seriesRow()).toHaveCount(0);
+  await closeCompactEventPanel(page);
+  await goTo('2026-10-21');
+  dialog = await editEvent();
+  await dialog.getByRole('button', { name: '跳过本次', exact: true }).click();
+  await page.getByRole('button', { name: '跳过', exact: true }).click();
+  await expect(seriesRow()).toHaveCount(0);
+  await closeCompactEventPanel(page);
+  await goTo('2026-10-27');
+  await expect(seriesRow()).toBeVisible();
+
+  await page.getByRole('button', { name: '导入外部日历' }).click();
+  dialog = page.getByRole('dialog', { name: '导入外部日历' });
+  await dialog.getByLabel('日历文件').setInputFiles({
+    name: 'external.ics',
+    mimeType: 'text/calendar',
+    buffer: Buffer.from([
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:external-clinic',
+      'DTSTART:20261027T100000', 'DTEND:20261027T110000', 'SUMMARY:复诊',
+      'END:VEVENT', 'END:VCALENDAR',
+    ].join('\r\n')),
+  });
+  await dialog.getByRole('button', { name: '预览导入' }).click();
+  await expect(dialog.getByRole('status')).toContainText('找到 1 条固定安排');
+  await dialog.getByRole('button', { name: '导入事件' }).click();
+  await expect(dialog.getByRole('status')).toContainText('已导入 1 条固定安排');
+  await dialog.getByRole('button', { name: '完成', exact: true }).click();
+  await expect(page.locator('.ds-day-capacity')).toContainText('占用 2 小时');
+  await page.reload();
+  await goTo('2026-10-27');
+  await expect(seriesRow()).toBeVisible();
+  await expect(page.getByRole('region', { name: '当日事件', exact: true }).getByRole('button', { name: /复诊/ })).toBeVisible();
+});
+
+test('an event reminder fires in the app and opens the event', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-10-13T00:25:00Z'));
+  await page.goto('/');
+  await openCompactEventPanel(page);
+  await page.getByRole('button', { name: '新增事件', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '新增事件' });
+  await dialog.getByLabel('事件名称').fill('课前提醒测试');
+  await dialog.getByLabel('开始时间').fill('08:30');
+  await dialog.getByRole('combobox', { name: '提醒', exact: true }).selectOption('5');
+  await dialog.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await closeCompactEventPanel(page);
+  await expect(page.getByRole('status').filter({ hasText: '日程提醒' })).toContainText('课前提醒测试');
+  await page.getByRole('button', { name: '查看事件', exact: true }).click();
+  await expect(page.getByRole('region', { name: '课前提醒测试详情' })).toBeVisible();
+});

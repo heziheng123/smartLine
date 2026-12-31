@@ -144,11 +144,12 @@ test('project details use a landscape split and a portrait right-side drawer', a
   expect(portrait.bottom).toBeLessThanOrEqual(1099);
 });
 
-test('all six main workspaces remain reachable through the real interface', async ({ page }) => {
+test('all main workspaces remain reachable through the real interface', async ({ page }) => {
   await expect(page.getByRole('button', { name: '打开专注面板' })).toHaveCount(0);
   const workspaces = [
     ['日程', 'view-daily-schedule'],
     ['白板', 'view-whiteboard'],
+    ['笔记', 'view-notes'],
     ['周矩阵', 'view-week-matrix'],
     ['艾宾浩斯复习', 'view-ebb'],
     ['知识大盘', 'view-knowledge-graph'],

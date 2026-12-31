@@ -12,6 +12,9 @@ export default defineConfig({
   resolve: {
     dedupe: ['react', 'react-dom']
   },
+  optimizeDeps: {
+    include: ['ical.js']
+  },
   build: {
     sourcemap: process.env.UPLOAD_PRIVATE_SOURCEMAPS === 'true' ? 'hidden' : false,
     rollupOptions: {
@@ -29,7 +32,7 @@ export default defineConfig({
             || normalized.includes('/node_modules/motion-utils/')
           ) return 'vendor-motion';
           if (normalized.includes('/node_modules/zustand/')) return 'vendor-state';
-          if (normalized.includes('/node_modules/@liveblocks/')) return 'vendor-liveblocks';
+          if (normalized.includes('/node_modules/@liveblocks/') && !normalized.includes('/@liveblocks/yjs/')) return 'vendor-liveblocks';
           if (normalized.includes('/node_modules/d3-')) return 'vendor-d3';
           if (normalized.includes('/node_modules/dayjs/')) return 'vendor-date';
           if (normalized.includes('/node_modules/dompurify/')) return 'vendor-sanitize';

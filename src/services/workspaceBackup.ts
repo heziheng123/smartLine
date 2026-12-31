@@ -1,12 +1,13 @@
 import type { LifeStage, TimelineData } from '@/types';
 import type { EbbData } from '@/ebb/types';
 import type { GraphData } from '@/graph/types';
-import type { DaySchedule } from '@/components/dailySchedule/types';
+import { EVENT_FREQUENCIES, EVENT_REMINDER_MINUTES, type DaySchedule } from '@/components/dailySchedule/types';
 import { persistTimelineData, useTimelineStore } from '@/store';
 import { useEbbStore } from '@/ebb/store';
 import { persistEbbData } from '@/ebb/persistence';
 import { persistGraphData, useGraphStore } from '@/graph/store';
 import { isValidTimeRange, persistDailySchedules, useDailyScheduleStore } from '@/components/dailySchedule/store';
+import { isEventTimeRange } from '@/domain/calendarEvents';
 import { parseSourceId } from '@/components/dailySchedule/conversion';
 import { getReviewTopicKey } from '@/ebb/scheduler';
 import { createScopedStorage } from '@/utils/persistence';
@@ -181,8 +182,25 @@ function isDate(value: unknown): value is string {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
+function validEventDetails(value: Record<string, unknown>): boolean {
+  return (value.location === undefined || typeof value.location === 'string')
+    && (value.reminderMinutes === undefined || EVENT_REMINDER_MINUTES.some((minutes) => minutes === value.reminderMinutes));
+}
+
+function validEventMetadata(value: unknown, date: string): boolean {
+  if (!isRecord(value) || !validEventDetails(value)) return false;
+  const { recurrence } = value;
+  if (recurrence === undefined) return true;
+  if (!isRecord(recurrence) || !EVENT_FREQUENCIES.some((frequency) => frequency === recurrence.frequency)
+    || (recurrence.until !== undefined && (!isDate(recurrence.until) || recurrence.until < date))) return false;
+  return recurrence.exceptions === undefined || (isRecord(recurrence.exceptions)
+    && Object.entries(recurrence.exceptions).every(([originalDate, entry]) => isDate(originalDate) && (entry === null
+      || (isRecord(entry) && isDate(entry.date) && typeof entry.name === 'string' && typeof entry.detail === 'string'
+        && isEventTimeRange(entry.startTime, entry.endTime) && validEventDetails(entry)))));
+}
+
 function dailyPlacementErrors(date: string, schedule: WorkspaceBackup['daily']['schedules'][string]): string[] {
-  const errors = schedule.blocks.flatMap((block) => isValidTimeRange(block.startTime, block.endTime)
+  const errors = schedule.blocks.flatMap((block) => (block.event ? isEventTimeRange : isValidTimeRange)(block.startTime, block.endTime)
     ? []
     : [`每日安排 ${date} 的“${block.name}”时间无效，请使用 HH:mm，且结束时间须晚于开始时间。`]);
   const ids = [...schedule.items, ...schedule.blocks].map((entry) => entry.id);
@@ -332,8 +350,7 @@ export function validateWorkspaceBackup(value: unknown): {
       || !schedule.blocks.every((block) => isRecord(block)
         && typeof block.id === 'string' && typeof block.sourceId === 'string'
         && typeof block.name === 'string'
-        && (block.event === undefined || (block.source === 'free' && isRecord(block.event)
-          && (block.event.location === undefined || typeof block.event.location === 'string')))
+        && (block.event === undefined || (block.source === 'free' && validEventMetadata(block.event, date)))
         && (block.completedDate === undefined
           || (isDate(block.completedDate) && (block.source !== 'free' || block.completedDate === date))))) {
       errors.push(`每日安排 ${date} 包含无效数据。`);
