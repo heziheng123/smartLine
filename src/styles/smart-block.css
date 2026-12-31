@@ -50,7 +50,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 16px;
+  padding: 10px var(--ui-panel-padding);
   border-bottom: 1px solid light-dark(#f3f4f6, var(--ui-border));
   flex-shrink: 0;
 }
@@ -60,8 +60,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: var(--ui-control-height);
+  height: var(--ui-control-height);
   border-radius: 6px;
   border: none;
   background: transparent;
@@ -142,8 +142,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: var(--ui-control-height);
+  height: var(--ui-control-height);
   flex-shrink: 0;
   border-radius: 6px;
   border: none;
@@ -608,15 +608,15 @@
 }
 
 .pdv-date-label {
-  font-size: 13px;
+  font-size: var(--ui-text-lg);
   font-weight: 600;
   color: light-dark(#374151, var(--ui-text));
   white-space: nowrap;
 }
 
 .pdv-date-sublabel {
-  font-size: 11px;
-  color: light-dark(#9ca3af, var(--ui-text-tertiary));
+  font-size: var(--ui-text-meta);
+  color: var(--ui-text-muted);
   white-space: nowrap;
 }
 
@@ -634,8 +634,8 @@
 }
 
 .pdv-date-summary {
-  font-size: 11px;
-  color: light-dark(#9ca3af, var(--ui-text-tertiary));
+  font-size: var(--ui-text-meta);
+  color: var(--ui-text-muted);
   margin-left: auto;
   white-space: nowrap;
 }
@@ -643,7 +643,7 @@
 .pdv-date-tasks {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--ui-row-gap);
   padding: 8px 0 4px 14px;
   border-left: 2px solid light-dark(#e5e7eb, var(--ui-border));
   margin-left: 7px;
@@ -972,7 +972,7 @@
 /* ── 第一层：标题（textarea 自适应高度，允许折行） ── */
 .stb-title {
   display: block;
-  font-size: 14px;
+  font-size: var(--ui-text-md);
   font-weight: 500;
   color: light-dark(#111827, var(--ui-text));
   border: none;
@@ -1012,8 +1012,8 @@
   align-items: center;
   gap: 4px 6px;
   margin-top: 4px;
-  font-size: 11px;
-  color: light-dark(#9ca3af, var(--ui-text-tertiary));
+  font-size: var(--ui-text-meta);
+  color: var(--ui-text-muted);
   padding-left: 2px;
   width: 100%; /* 确保容器能感知宽度限制 */
   min-width: 0; /* 允许 flex 子元素收缩 */
@@ -2026,8 +2026,9 @@
    ============================================================ */
 
 .wmv-container {
-  padding: 12px 16px;
+  padding: 0 var(--ui-workspace-gutter) var(--ui-workspace-gutter);
   height: 100%;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2131,9 +2132,9 @@
 }
 
 .wmv-group-select select {
-  height: 30px;
-  border: 1px solid light-dark(#e5e7eb, var(--ui-border));
-  border-radius: 8px;
+  height: var(--ui-control-height);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-control-radius);
   background-color: var(--ui-surface);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%236b7280' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
@@ -2149,8 +2150,8 @@
 }
 .wmv-group-select select:focus {
   outline: none;
-  border-color: var(--ui-primary-ink);
-  box-shadow: 0 0 0 3px rgba(88, 101, 223, .14);
+  border-color: var(--ui-primary);
+  box-shadow: var(--ui-focus-ring);
 }
 
 /* ── 矩阵表格 ── */
@@ -2278,7 +2279,7 @@
   contain-intrinsic-block-size: auto 156px;
 }
 .wmv-row--header {
-  border-bottom: 2px solid light-dark(#e5e7eb, var(--ui-border));
+  border-bottom: 1px solid var(--ui-border);
   position: sticky;
   top: 0;
   background: var(--ui-surface);
@@ -2333,8 +2334,8 @@
 }
 
 .wmv-cell {
-  padding: 6px;
-  border-right: 1px solid light-dark(#f9fafb, var(--ui-border));
+  padding: var(--ui-row-gap);
+  border-right: 1px solid var(--ui-border);
   vertical-align: top;
   position: relative;
 }
@@ -2559,7 +2560,7 @@
   border-radius: 6px;
   border-left: 3px solid;
   padding: 6px 8px;
-  margin-bottom: 4px;
+  margin-bottom: var(--ui-row-gap);
   cursor: grab;
   /* Custom pointer dragging must win over the browser's touch panning on tablets. */
   touch-action: none;
@@ -2633,7 +2634,7 @@
   gap: 3px;
   min-inline-size: 0;
   flex: 1;
-  font-size: 12px;
+  font-size: var(--ui-text-md);
   font-weight: 500;
   color: light-dark(#374151, var(--ui-text));
 }
@@ -2650,8 +2651,8 @@
 }
 
 .wmv-block-meta {
-  font-size: 10px;
-  color: light-dark(#9ca3af, var(--ui-text-tertiary));
+  font-size: var(--ui-text-meta);
+  color: var(--ui-text-muted);
   margin-bottom: 2px;
 }
 
@@ -2996,7 +2997,7 @@
 .wmv-container,
 .week-matrix-workspace {
   color: var(--ui-text);
-  background: var(--ui-surface-subtle);
+  background: var(--ui-canvas);
 }
 
 .pdv-container {

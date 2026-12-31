@@ -22,7 +22,8 @@ html, body, #root {
   padding-top: 0; /* Remove top padding since toolbar is now floating */
   padding-left: 0;
   box-sizing: border-box;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', sans-serif;
+  font-family: var(--ui-font);
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
   color: light-dark(#1f2937, var(--ui-text));
   background: var(--ui-canvas);
@@ -153,36 +154,6 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
   gap: 10px;
 }
 
-.tl-workspace-heading-icon {
-  width: 34px;
-  height: 34px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  border-radius: 10px;
-  color: var(--ui-primary-ink);
-  background: var(--ui-primary-soft);
-}
-
-.tl-workspace-heading h1,
-.tl-workspace-heading p {
-  margin: 0;
-}
-
-.tl-workspace-heading h1 {
-  color: light-dark(#111827, var(--ui-text));
-  font-size: 16px;
-  font-weight: 750;
-  line-height: 1.3;
-}
-
-.tl-workspace-heading p {
-  margin-top: 2px;
-  color: light-dark(#94a3b8, var(--ui-text-tertiary));
-  font-size: 11px;
-}
-
 .tl-workspace-actions {
   justify-content: flex-end;
   gap: 8px;
@@ -259,7 +230,7 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
 
 .tl-workspace-icon-btn:hover,
 .tl-workspace-icon-btn--active {
-  border-color: light-dark(#c7d2fe, color-mix(in srgb, var(--ui-primary-ink) 45%, var(--ui-border)));
+  border-color: color-mix(in srgb, var(--ui-primary) 35%, var(--ui-border));
   color: var(--ui-primary-ink);
   background: var(--ui-primary-soft);
 }
@@ -3207,7 +3178,6 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
     padding: 8px 12px;
   }
 
-  .tl-workspace-heading p,
   .tl-workspace-button-label,
   .tl-workspace-primary-btn span {
     display: none;
@@ -3241,14 +3211,6 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
     inset: 0 0 76px 0;
     width: 100vw;
     border-radius: 0;
-  }
-
-  .tl-workspace-heading-icon {
-    display: none;
-  }
-
-  .tl-workspace-heading h1 {
-    font-size: 14px;
   }
 
   .tl-workspace-year {
@@ -5276,13 +5238,12 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
 /* Calm Intelligence surface pass: visual values only. */
 .tl-app {
   color: var(--ui-text);
-  background: var(--ui-surface-subtle);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
+  background: var(--ui-canvas);
 }
 
-.tl-year-stack {
-  padding: 20px;
-  background: var(--ui-surface-subtle);
+.tl-app .tl-year-stack {
+  padding: 0 var(--ui-workspace-gutter) var(--ui-workspace-gutter);
+  background: var(--ui-canvas);
 }
 
 .tl-timeline-controls {
@@ -5302,7 +5263,7 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
 
 .tl-month-row,
 .tl-day-tick {
-  border-color: rgba(29, 29, 31, 0.07);
+  border-color: var(--ui-border);
 }
 
 .tl-month-label,
@@ -5318,9 +5279,22 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
 .tl-timeline-search,
 .tl-view-search,
 .tl-project-drawer-search {
+  min-height: var(--ui-control-height);
   border-color: var(--ui-border);
   border-radius: var(--ui-control-radius);
-  background: light-dark(rgba(255, 255, 255, 0.92), rgba(34, 38, 48, 0.92));
+  background: var(--ui-surface);
+}
+
+.tl-view-search:focus-within,
+.tl-project-drawer-search:focus-within {
+  border-color: var(--ui-primary);
+  box-shadow: var(--ui-focus-ring);
+}
+
+:is(.tl-view-search, .tl-project-drawer-search) > svg {
+  width: var(--ui-icon-size);
+  height: var(--ui-icon-size);
+  stroke-width: var(--ui-icon-stroke);
 }
 
 .tl-seg,
@@ -5370,37 +5344,20 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
   background: var(--ui-primary);
 }
 
-/* ── 项目规划首行：与年度时间轴合并为一张轻量工作卡 ───────────────────── */
+/* Project planning toolbar */
 .tl-year-stack {
   gap: 0;
 }
 
 .tl-workspace-bar {
-  min-height: 50px;
-  padding: 7px 12px;
-  gap: 12px;
-  border: 1px solid var(--ui-border);
-  border-bottom: 0;
-  border-radius: 16px 16px 0 0;
-  background: light-dark(rgba(255, 255, 255, 0.96), rgba(34, 38, 48, 0.96));
+  display: flex;
+  flex-wrap: wrap;
   box-shadow: none;
 }
 
 .tl-workspace-heading {
   gap: 7px;
   color: var(--ui-primary-ink);
-}
-
-.tl-workspace-heading h1 {
-  color: light-dark(#1f2937, var(--ui-text));
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-.tl-workspace-heading p,
-.tl-workspace-heading-icon {
-  display: none;
 }
 
 .tl-workspace-actions {
@@ -5428,9 +5385,9 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
 
 .tl-workspace-primary-btn,
 .tl-workspace-icon-btn {
-  height: 32px;
-  border-radius: 8px;
-  font-size: 11px;
+  height: var(--ui-control-height);
+  border-radius: var(--ui-control-radius);
+  font-size: var(--ui-text-sm);
 }
 
 .tl-workspace-primary-btn {
@@ -5440,7 +5397,7 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
 }
 
 .tl-workspace-icon-btn {
-  width: 32px;
+  width: var(--ui-control-height);
   padding: 0;
 }
 
@@ -5451,9 +5408,9 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
   z-index: 1200;
   box-sizing: border-box;
   padding: 7px;
-  border: 1px solid rgba(209, 213, 219, 0.92);
-  border-radius: 10px;
-  background: light-dark(rgba(255, 255, 255, 0.99), rgba(34, 38, 48, 0.99));
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-card-radius);
+  background: var(--ui-surface);
   box-shadow: 0 16px 38px rgba(15, 23, 42, 0.18);
   backdrop-filter: blur(18px);
   animation: tl-workspace-menu-in 140ms ease-out;
@@ -5472,19 +5429,9 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
   width: min(292px, calc(100vw - 32px));
 }
 
-.tl-workspace-bar + .tl-year-card,
-.tl-workspace-bar ~ .tl-year-card {
-  border-radius: 0 0 16px 16px;
-}
-
 @media (max-width: 1100px) {
-  .tl-workspace-bar {
-    min-height: 48px;
-    padding: 7px 10px;
-  }
-
   .tl-workspace-primary-btn {
-    width: 32px;
+    width: var(--ui-control-height);
     padding: 0;
   }
 
@@ -5496,10 +5443,6 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
 @media (max-width: 640px) {
   .tl-workspace-bar {
     gap: 6px;
-  }
-
-  .tl-workspace-heading h1 {
-    font-size: 13px;
   }
 
   .tl-workspace-actions {

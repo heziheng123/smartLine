@@ -1,24 +1,25 @@
 .ds-page.ds-planner {
-  --ds-border: light-dark(#e2e1ea, var(--ui-border));
+  --ds-border: var(--ui-border);
   --ds-surface: var(--ui-surface);
   --ds-surface-muted: light-dark(#f3f3f7, var(--ui-surface-muted));
   --ds-text: light-dark(#282936, var(--ui-text));
   --ds-text-muted: light-dark(#626576, var(--ui-text-muted));
-  --plan-page: light-dark(#f3f3f8, var(--ui-canvas));
-  --plan-side: light-dark(#f8f8fb, var(--ui-surface-subtle));
+  --plan-page: var(--ui-canvas);
+  --plan-side: var(--ui-surface);
   --plan-side-edge: var(--ui-border);
   --plan-rule: var(--ui-border);
   --plan-accent: var(--ui-primary);
   --plan-accent-ink: var(--ui-nav-accent-ink);
+  --plan-accent-hover: var(--ui-primary-ink);
   --plan-accent-soft: var(--ui-nav-accent-soft);
   --plan-accent-wash: color-mix(in srgb, var(--ui-primary-soft) 45%, var(--ui-surface));
   --plan-accent-line: color-mix(in srgb, var(--ui-primary-ink) 45%, var(--ui-border));
   --plan-complete: light-dark(#5b9a83, var(--ui-success));
   --plan-success: light-dark(#327862, var(--ui-success));
   --plan-overdue: light-dark(#a15757, var(--ui-danger));
-  --plan-control: 34px;
-  --plan-radius: 7px;
-  --plan-panel-radius: 12px;
+  --plan-control: var(--ui-control-height);
+  --plan-radius: var(--ui-control-radius);
+  --plan-panel-radius: var(--ui-card-radius);
   color: var(--ds-text);
   background: var(--plan-page);
   container: planning-workspace / inline-size;
@@ -29,13 +30,9 @@
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   width: auto;
-  min-block-size: 76px;
+  min-block-size: var(--ui-planning-header-height);
   margin: 0;
-  padding: 14px 24px 10px;
-  gap: 16px;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
+  padding: 10px var(--ui-workspace-gutter);
   background: var(--plan-page);
 }
 
@@ -44,10 +41,6 @@
   flex: none;
   margin: 0 8px 0 0;
   color: var(--ds-text);
-  font-size: 26px;
-  font-weight: 660;
-  line-height: 1.2;
-  letter-spacing: -.025em;
 }
 
 .ds-date-cluster {
@@ -96,14 +89,14 @@
   box-sizing: border-box;
 }
 
-.ds-date-weekday { padding-inline-start: 7px; margin-inline-start: 3px; border-inline-start: 1px solid var(--ds-border); color: var(--ds-text-muted); font-size: 11px; white-space: nowrap; }
+.ds-date-weekday { padding-inline-start: 7px; margin-inline-start: 3px; border-inline-start: 1px solid var(--ds-border); color: var(--ds-text-muted); font-size: var(--ui-text-meta); white-space: nowrap; }
 .ds-planner .ui-workspace-header .ds-day-overview {
   display: flex;
   gap: 13px;
   align-items: center;
   margin: 0;
   color: var(--ds-text-muted);
-  font-size: 11px;
+  font-size: var(--ui-text-meta);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -140,9 +133,10 @@
   box-shadow: none;
 }
 .ds-planner .ui-workspace-header .ds-header-btn { padding: 0 9px; white-space: nowrap; }
+.ds-planner .ui-workspace-header :is(.ds-header-btn, .ds-header-menu > summary) { font-size: var(--ui-text-sm); }
 .ds-planner .ui-workspace-header .ds-header-btn--primary {
   padding-inline: 11px;
-  border-color: var(--plan-accent-ink);
+  border-color: var(--plan-accent);
   background: var(--plan-accent);
   color: #fff;
 }
@@ -164,7 +158,7 @@
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
-  margin: 0 16px 12px;
+  margin: 0 var(--ui-workspace-gutter) 12px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -174,6 +168,7 @@
   border: 1px solid var(--plan-side-edge);
   border-radius: var(--plan-panel-radius);
   background: var(--plan-side);
+  box-shadow: var(--ui-shadow-subtle);
   overflow: hidden;
 }
 .ds-planner .ds-event-rail-collapsed {
@@ -228,7 +223,7 @@
   flex: 1 1 0;
   min-inline-size: 0;
   display: block;
-  padding: 0 6px 14px;
+  padding: 0 8px 14px;
   overflow: auto;
   background: transparent;
   container: planning-column / inline-size;
@@ -243,29 +238,29 @@
   padding: 8px 3px 11px;
   gap: 4px 12px;
   color: var(--ds-text-muted);
-  font-size: 11px;
+  font-size: var(--ui-text-meta);
 }
-.ds-board-heading h2 { margin: 0; color: var(--ds-text); font-size: 16px; font-weight: 640; }
+.ds-board-heading h2 { margin: 0; color: var(--ds-text); font-size: var(--ui-text-lg); font-weight: 650; }
 
 .ds-planner .ds-slot-section, .ds-planner .ds-slot-section:hover {
-  margin: 0 0 12px;
+  margin: 0 0 var(--ui-section-gap);
   border: 1px solid var(--ds-border);
   border-radius: var(--plan-panel-radius);
-  box-shadow: 0 1px 2px rgb(37 39 53 / 4%);
+  box-shadow: var(--ui-shadow-subtle);
   overflow: visible;
   background: var(--ds-surface);
 }
-.ds-planner .ds-slot-section[data-current] { border-color: light-dark(#d9d1ee, color-mix(in srgb, var(--ui-info) 48%, var(--ui-border))); }
+.ds-planner .ds-slot-section[data-current] { border-color: var(--plan-accent-line); }
 .ds-planner .ds-slot-header {
   display: flex;
   justify-content: space-between;
   gap: 7px 12px;
   min-height: 62px;
   box-sizing: border-box;
-  padding: 9px 12px;
+  padding: 10px var(--ui-panel-padding);
   border-bottom: 1px solid var(--plan-rule);
-  border-radius: 11px 11px 0 0;
-  background: light-dark(#fdfdfe, var(--ui-surface-subtle));
+  border-radius: calc(var(--plan-panel-radius) - 1px) calc(var(--plan-panel-radius) - 1px) 0 0;
+  background: var(--ds-surface);
 }
 .ds-planner .ds-slot-section[data-current] .ds-slot-header {
   position: relative;
@@ -282,8 +277,8 @@
 }
 .ds-planner .ds-slot-title { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .ds-slot-name { display: grid; gap: 2px; }
-.ds-planner .ds-slot-title h3 { margin: 0; font-size: 15px; font-weight: 640; }
-.ds-slot-current { padding-inline-start: 3px; color: var(--plan-accent-ink); font-size: 11px; }
+.ds-planner .ds-slot-title h3 { margin: 0; font-size: var(--ui-text-lg); font-weight: 650; }
+.ds-slot-current { padding-inline-start: 3px; color: var(--plan-accent-ink); font-size: var(--ui-text-meta); }
 .ds-planner .ds-slot-title .ds-slot-icon {
   width: 32px;
   height: 32px;
@@ -291,10 +286,10 @@
   border-radius: 8px;
 }
 .ds-planner .ds-slot-title .ds-slot-icon--morning { color: light-dark(#926539, var(--ui-warning)); background: light-dark(#f4ecdf, var(--ui-surface-muted)); }
-.ds-planner .ds-slot-title .ds-slot-icon--afternoon { color: #717045; background: light-dark(#efefdf, var(--ui-surface-muted)); }
+.ds-planner .ds-slot-title .ds-slot-icon--afternoon { color: light-dark(#717045, var(--ui-warning)); background: light-dark(#efefdf, var(--ui-surface-muted)); }
 .ds-planner .ds-slot-title .ds-slot-icon--evening { color: light-dark(#695a9c, var(--ui-info)); background: light-dark(#eee9f8, var(--ui-surface-muted)); }
 .ds-planner .ds-slot-title .ds-slot-icon svg { width: 15px; height: 15px; stroke-width: 1.7; }
-.ds-planner .ds-slot-time { font-size: 11px; color: var(--ds-text-muted); font-variant-numeric: tabular-nums; }
+.ds-planner .ds-slot-time { font-size: var(--ui-text-meta); color: var(--ds-text-muted); font-variant-numeric: tabular-nums; }
 .ds-planner .ds-slot-capacity {
   display: flex;
   flex-direction: column;
@@ -307,15 +302,15 @@
   max-inline-size: 100%;
   gap: 4px;
   color: var(--ds-text-muted);
-  font-size: 11px;
+  font-size: var(--ui-text-meta);
   font-variant-numeric: tabular-nums;
 }
 .ds-planner .ds-slot-capacity-copy { width: 100%; justify-content: space-between; gap: 3px 7px; flex-wrap: wrap; }
-.ds-planner .ds-slot-capacity-count { color: var(--ds-text); font-size: 11px; font-weight: 610; }
+.ds-planner .ds-slot-capacity-count { color: var(--ds-text); font-size: var(--ui-text-meta); font-weight: 610; }
 .ds-planner .ds-slot-capacity-track { width: 100%; height: 4px; background: light-dark(#ecebf3, var(--ui-surface-muted)); }
 .ds-planner .ds-slot-capacity-fill { background: var(--plan-accent); }
 .ds-planner .ds-slot-capacity-fill--overload { background: #c76a68; }
-.ds-planner .ds-slot-load-badge { padding: 0; border-radius: 0; background: transparent; color: var(--ds-text-muted); font-size: 11px; font-weight: 500; }
+.ds-planner .ds-slot-load-badge { padding: 0; border-radius: 0; background: transparent; color: var(--ds-text-muted); font-size: var(--ui-text-meta); font-weight: 500; }
 .ds-planner .ds-slot-load-badge--overload { color: var(--plan-overdue); }
 .ds-planner .ds-slot-load-badge:empty { display: none; }
 
@@ -323,17 +318,17 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 0;
+  gap: var(--ui-row-gap);
   min-block-size: 44px;
   margin: 0;
-  padding: 3px 8px 5px;
+  padding: var(--ui-row-gap) calc(var(--ui-panel-padding) - 4px);
   border: 0;
   border-radius: 5px;
   background: transparent;
 }
 .ds-planner .ds-slot-dropzone--active { background: var(--plan-accent-wash); box-shadow: inset 0 0 0 1px var(--plan-accent-line); }
 .ds-slot-drop-hint { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; padding: 8px 9px 3px; color: var(--ds-text-muted); font-size: 12px; }
-.ds-slot-drop-hint small { font-size: 11px; }
+.ds-slot-drop-hint small { font-size: var(--ui-text-meta); }
 .ds-slot-dropzone--active .ds-slot-drop-hint { color: var(--plan-accent-ink); }
 .ds-slot-add-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 3px 2px 1px; }
 .ds-planner .ds-slot-add-actions button {
@@ -348,7 +343,7 @@
   background: transparent;
   color: var(--ds-text-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--ui-text-meta);
   border-radius: var(--plan-radius);
 }
 .ds-planner .ds-slot-add-actions button:hover { background: var(--plan-accent-soft); color: var(--plan-accent-ink); }
@@ -368,7 +363,7 @@
   color: var(--ds-text);
   background: transparent;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--ui-text-md);
   font-weight: 560;
   line-height: 1.35;
   text-align: start;
@@ -387,7 +382,7 @@
   gap: 1px 6px;
   margin-top: 2px;
   color: var(--ds-text-muted);
-  font-size: 11px;
+  font-size: var(--ui-text-meta);
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
 }
@@ -472,7 +467,7 @@
 }
 .ds-item-quantity-symbol { display: grid; width: 19px; height: 19px; place-items: center; color: light-dark(#5f6473, var(--ui-text-muted)); }
 .ds-planner .ds-item--quantity { grid-template-columns: 12px 20px minmax(0, 1fr) auto auto; }
-.ds-planner .ds-item-quantity-inline { flex-wrap: wrap; gap: 4px 6px; font-size: 11px; color: var(--ds-text-muted); }
+.ds-planner .ds-item-quantity-inline { flex-wrap: wrap; gap: 4px 6px; font-size: var(--ui-text-meta); color: var(--ds-text-muted); }
 .ds-planner .ds-item-quantity-metric { min-width: 0; max-width: 100%; white-space: normal; }
 .ds-planner .ds-item-quantity-metric--total { display: inline-flex; }
 .ds-planner .ds-item-quantity-metric strong { min-width: 0; color: var(--ds-text); overflow-wrap: anywhere; }
@@ -501,15 +496,16 @@
   background: var(--plan-side);
   border: 1px solid var(--plan-side-edge);
   border-radius: var(--plan-panel-radius);
+  box-shadow: var(--ui-shadow-subtle);
   transition: background-color 120ms ease;
   box-sizing: border-box;
 }
 .ds-planner .ds-right--drop-target { background: var(--plan-accent-soft); box-shadow: inset 0 0 0 1px var(--plan-accent-line); }
 .ds-planner .ds-pool-content { padding: 0; box-sizing: border-box; }
-.ds-planner .ds-pool-header { min-height: 47px; padding: 8px 12px; margin: 0; }
+.ds-planner .ds-pool-header { min-height: 52px; padding: 8px var(--ui-panel-padding); margin: 0; }
 .ds-planner .ds-pool-heading { min-width: 0; gap: 7px; }
 .ds-planner .ds-pool-heading svg { color: light-dark(#666b7c, var(--ui-text-muted)); width: 15px; height: 15px; flex: none; }
-.ds-planner .ds-pool-title { font-size: 16px; font-weight: 640; white-space: nowrap; }
+.ds-planner .ds-pool-title { font-size: var(--ui-text-lg); font-weight: 650; white-space: nowrap; }
 .ds-planner .ds-pool-total { display: none; }
 .ds-planner .ds-pool-collapse-btn { width: 27px; height: 27px; border: 0; border-radius: var(--plan-radius); background: transparent; }
 .ds-planner .ds-pool-collapse-btn:hover { background: var(--plan-accent-soft); color: var(--plan-accent-ink); }
@@ -518,7 +514,7 @@
   justify-content: flex-start;
   gap: 3px;
   min-height: 34px;
-  margin: 0 11px;
+  margin: 0 var(--ui-panel-padding);
   padding: 3px;
   border: 0;
   border-radius: 7px;
@@ -537,8 +533,7 @@
   font-weight: 550;
 }
 .ds-planner .ds-pool-tabs button.is-active {
-  background: var(--ds-surface);
-  box-shadow: 0 1px 2px rgb(37 39 53 / 7%);
+  background: var(--plan-accent-soft);
   color: var(--plan-accent-ink);
   font-weight: 650;
 }
@@ -548,24 +543,24 @@
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: 11px;
+  font-size: var(--ui-text-meta);
   font-variant-numeric: tabular-nums;
 }
-.ds-pool-tools { display: grid; flex: none; gap: 5px; padding: 8px 11px 4px; }
+.ds-pool-tools { display: grid; flex: none; gap: var(--ui-row-gap); padding: var(--ui-row-gap) var(--ui-panel-padding); }
 .ds-pool-search {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 31px;
+  min-height: var(--plan-control);
   padding-inline: 8px;
   border: 1px solid var(--ds-border);
   border-radius: var(--plan-radius);
-  background: var(--ui-surface);
+  background: var(--ui-surface-inset);
   color: var(--ds-text-muted);
   box-sizing: border-box;
 }
-.ds-pool-search:focus-within { border-color: var(--plan-accent-ink); outline: 1px solid var(--plan-accent); }
-.ds-pool-search svg { flex: none; }
+.ds-pool-search:focus-within { border-color: var(--plan-accent); box-shadow: var(--ui-focus-ring); }
+.ds-pool-search > svg { flex: none; width: var(--ui-icon-size); height: var(--ui-icon-size); stroke-width: var(--ui-icon-stroke); }
 .ds-pool-search input {
   flex: 1;
   min-width: 0;
@@ -588,13 +583,13 @@
   border-radius: 4px;
   background: transparent;
   color: var(--ds-text-muted);
-  font-size: 11px;
+  font-size: var(--ui-text-meta);
 }
 .ds-planner .ds-filter-btn:hover { background: var(--ds-surface-muted); color: var(--ds-text); }
 .ds-planner .ds-filter-btn--active, .ds-planner .ds-filter-btn--active:hover { background: var(--plan-accent-soft); color: var(--plan-accent-ink); }
-.ds-pool-filter-count { margin-inline-start: auto; color: var(--ds-text-muted); font-size: 10px; }
+.ds-pool-filter-count { margin-inline-start: auto; color: var(--ds-text-muted); font-size: var(--ui-text-meta); }
 .ds-planner .ds-pool-scroll {
-  padding: 0 8px 12px;
+  padding: 0 var(--ui-panel-padding) var(--ui-panel-padding);
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -616,7 +611,7 @@
 .ds-planner .ds-pool-group-header:hover { background: light-dark(#e9e8ef, var(--ui-surface-muted)); color: var(--ds-text); }
 .ds-pool-group-chevron { flex: none; transition: transform 120ms ease; }
 .ds-pool-group-header[aria-expanded='false'] .ds-pool-group-chevron { transform: rotate(-90deg); }
-.ds-planner .ds-pool-group-label { font-size: 11px; color: var(--ds-text-muted); }
+.ds-planner .ds-pool-group-label { font-size: var(--ui-text-meta); color: var(--ds-text-muted); }
 .ds-planner .ds-pool-group-count { color: var(--ds-text-muted); background: transparent; padding: 0; font-variant-numeric: tabular-nums; }
 .ds-planner .ds-pool-group-dot { width: 5px; height: 5px; }
 .ds-pool-group-dot--quantity { background: #6e9f89; }
@@ -644,12 +639,12 @@
   align-items: start;
   gap: 8px;
   min-height: 48px;
-  margin: 7px 1px 0;
-  padding: 8px 9px 8px 8px;
-  border: 1px solid light-dark(#dadbe5, var(--ui-border));
+  margin: var(--ui-row-gap) 0 0;
+  padding: 4px 8px;
+  border: 1px solid var(--ds-border);
   border-radius: 8px;
   box-shadow: 0 1px 2px rgb(31 30 62 / 5%);
-  background: var(--ds-surface);
+  background: var(--ui-surface-inset);
   transform: none;
   transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
@@ -676,10 +671,10 @@
   -webkit-line-clamp: 2;
   overflow-wrap: anywhere;
   white-space: normal;
-  font-size: 13px;
-  font-weight: 650;
+  font-size: var(--ui-text-md);
+  font-weight: 600;
 }
-.ds-planner .ds-pool-item .ds-task-meta { margin-top: 4px; gap: 4px; font-size: 11px; }
+.ds-planner .ds-pool-item .ds-task-meta { margin-top: 3px; gap: 4px; font-size: var(--ui-text-meta); }
 .ds-pool-card-footer {
   display: flex;
   flex: 1 1 100%;
@@ -699,7 +694,7 @@
   flex-basis: 100%;
   color: var(--ds-text-muted);
 }
-.ds-planner .ds-pool-timing { padding: 2px 6px; font-size: 10px; line-height: 1.3; }
+.ds-planner .ds-pool-timing { padding: 1px 5px; font-size: var(--ui-text-meta); line-height: 1.25; }
 .ds-planner .ds-pool-timing--overdue::before { display: none; }
 .ds-planner .ds-pool-completed-toggle { min-height: 33px; padding-inline: 8px; }
 .ds-planner .ds-pool-completed-toggle > span:last-child { font-size: 10px; }
@@ -795,12 +790,12 @@
   .ds-planner .ds-item-actions, .ds-planner .ds-day-progress i, .ds-planner .ds-body[data-pool-layout] > .ds-right, .ds-pool-group-chevron { transition: none; }
 }
 @container planning-workspace (max-width: 930px) {
-  .ds-planner > .ui-workspace-header.ds-header { gap: 10px; padding-inline: 15px; }
-  .ds-planner .ds-header-left h1 { margin-right: 3px; font-size: 19px; }
+  .ds-planner > .ui-workspace-header.ds-header { gap: 8px 10px; }
+  .ds-planner .ds-header-left h1 { margin-right: 3px; }
   .ds-planner .ui-workspace-header.ds-header ~ .ds-body .ds-left { padding-inline: 4px; }
 }
 @container planning-workspace (max-width: 710px) {
-  .ds-planner > .ui-workspace-header.ds-header { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; padding-block: 7px; }
+  .ds-planner > .ui-workspace-header.ds-header { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; }
   .ds-planner .ds-header .ds-header-left { grid-column: 1 / -1; }
   .ds-planner .ui-workspace-header .ds-day-overview { flex-wrap: wrap; gap: 5px 8px; white-space: normal; }
   .ds-day-capacity { padding-inline-start: 8px; }

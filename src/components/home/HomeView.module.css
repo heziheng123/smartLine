@@ -5,9 +5,9 @@
   color: var(--ui-text);
 }
 .agendaBar { display: grid; gap: 6px; min-width: 0; }
-:global(.ds-planner) > .agenda {
+:global(.ds-page.ds-planner) > .agenda {
   margin: 0;
-  padding: 0 24px 10px;
+  padding: 0 var(--ui-workspace-gutter) var(--ui-section-gap);
   gap: 6px;
   color: var(--ds-text);
 }
@@ -22,23 +22,29 @@
 :global(.ds-planner) .agendaBar .shortcuts { gap: 0 4px; }
 :global(.ds-planner) .agendaBar .shortcuts button {
   position: relative;
-  min-height: 30px;
+  min-height: var(--ui-control-height);
   padding: 4px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--ui-control-radius);
   background: transparent;
   color: var(--ds-text-muted);
   font-weight: 530;
 }
 :global(.ds-planner) .agendaBar .agendaActions button { background: var(--plan-side); border: 1px solid var(--plan-side-edge); }
+:global(.ds-planner) .agendaBar .shortcuts button > svg,
+.addEvent > svg {
+  flex: none;
+  width: var(--ui-icon-size);
+  height: var(--ui-icon-size);
+  stroke-width: var(--ui-icon-stroke);
+}
 :global(.ds-planner) .agendaBar .shortcuts button:hover,
 :global(.ds-planner) .agendaBar .shortcuts button[aria-expanded='true'] {
   background: var(--plan-accent-soft);
   color: var(--plan-accent-hover);
 }
 :global(.ds-planner) .agendaBar .shortcuts b { color: var(--plan-accent-hover); font-variant-numeric: tabular-nums; }
-:global(.ds-planner) .agendaBar .shortcuts .eventPreview { font-size: 11px; background: var(--plan-accent-wash); }
-:global(.ds-planner) > .agenda .summaryPanel { margin-bottom: 7px; border-radius: 6px; }
+:global(.ds-planner) .agendaBar .shortcuts .eventPreview { font-size: var(--ui-text-meta); background: var(--plan-accent-wash); }
 :global(.ds-page) > .agenda {
   flex: 0 0 auto;
   max-block-size: min(38dvh, 305px);
@@ -61,15 +67,15 @@
 .feature { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 5px 12px; border: 1px solid var(--ui-border); border-radius: 8px; color: inherit; text-align: start; background: var(--ui-surface); cursor: pointer; }
 .feature:hover .featureBody strong { text-decoration: underline; }
 .feature:focus-visible { outline: 2px solid var(--ui-primary); outline-offset: 2px; }
-.featureIcon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 6px; background: var(--plan-accent-soft); color: var(--plan-accent); }
+.featureIcon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 6px; background: var(--ui-primary-soft); color: var(--ui-primary-ink); }
 .featureBody { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; gap: 2px 12px; overflow-wrap: anywhere; }
-.featureBody strong { font-size: 13px; font-weight: 670; }
+.featureBody strong { font-size: var(--ui-text-md); font-weight: 650; }
 .featureBody time { color: var(--ds-text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.featureStatus { color: var(--ui-primary-hover); font-size: 12px; font-weight: 650; }
+.featureStatus { color: var(--ui-primary-ink); font-size: var(--ui-text-meta); font-weight: 650; }
 .featureLocation { display: inline-flex; align-items: center; gap: 5px; color: var(--ui-text-muted); font-size: 12px; }
 .eventHighlight { min-width: 0; }
 .scheduleEvents { display: grid; gap: 2px; margin: 0; padding: 5px 10px; border-block-end: 1px solid var(--ui-border); list-style: none; }
-.scheduleEvents button { display: flex; width: 100%; min-height: 38px; align-items: center; gap: 9px; padding: 5px 8px; border: 0; border-radius: 6px; color: var(--ui-primary-hover); background: var(--ui-primary-soft); text-align: start; cursor: pointer; }
+.scheduleEvents button { display: flex; width: 100%; min-height: 38px; align-items: center; gap: 9px; padding: 5px 8px; border: 0; border-radius: 6px; color: var(--ui-primary-ink); background: var(--ui-primary-soft); text-align: start; cursor: pointer; }
 .scheduleEvents button:hover { background: var(--ui-surface-muted); }
 .scheduleEvents button:focus-visible { outline: 2px solid var(--ui-primary); outline-offset: 1px; }
 .scheduleEvents button > svg { flex: none; }
@@ -79,11 +85,11 @@
 .deadlineGuidance { margin-block: 8px; padding-block-start: 8px; border-block-start: 1px solid var(--ui-border); }
 .deadlineGuidance h3 { margin: 0; font-size: 13px; }
 .deadlineGuidance p { margin: 2px 0 4px; color: var(--ui-text-muted); font-size: 12px; }
-.summaryPanel { min-width: 0; padding: 7px 12px; border: 1px solid var(--ui-border); border-radius: var(--ui-card-radius); background: var(--ui-surface); }
+.summaryPanel { min-width: 0; padding: var(--ui-panel-padding); border: 1px solid var(--ui-border); border-radius: var(--ui-card-radius); background: var(--ui-surface); }
 .panel { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; background: var(--ui-surface); }
 .panelHeader { padding-bottom: 6px; border-bottom: 1px solid var(--ui-border); }
-.panelHeader h2 { margin: 0; font-size: 16px; font-weight: 710; }
-.eventsHeader { display: grid; flex: none; gap: 8px; padding: 12px; border-bottom: 1px solid var(--ui-border); }
+.panelHeader h2 { margin: 0; font-size: var(--ui-text-lg); font-weight: 650; }
+.eventsHeader { display: grid; flex: none; gap: var(--ui-row-gap); padding: var(--ui-panel-padding); border-bottom: 1px solid var(--ui-border); }
 .eventsHeader .panelHeader { padding: 0; border: 0; }
 :global(.ds-planner) :global(.ds-event-rail) .panel {
   background: transparent;
@@ -91,28 +97,26 @@
   container: event-rail / inline-size;
 }
 :global(.ds-planner) :global(.ds-event-rail) .eventsHeader {
-  padding: 12px 11px 9px;
-  gap: 7px;
+  padding: var(--ui-panel-padding);
+  gap: var(--ui-row-gap);
   border-color: var(--plan-side-edge);
 }
-:global(.ds-planner) :global(.ds-event-rail) .panelHeader h2 { font-size: 16px; font-weight: 640; }
-:global(.ds-planner) :global(.ds-event-rail) .panelHeader small { margin-top: 2px; color: var(--ds-text-muted); font-size: 11px; }
+:global(.ds-planner) :global(.ds-event-rail) .panelHeader small { margin-top: 2px; color: var(--ds-text-muted); font-size: var(--ui-text-meta); }
 :global(.ds-planner) :global(.ds-event-rail) .eventActions { flex-wrap: nowrap; gap: 5px; }
 :global(.ds-planner) :global(.ds-event-rail) .eventModes { gap: 2px; padding: 2px; border-color: var(--plan-side-edge); border-radius: 7px; background: light-dark(#efeff4, var(--ui-surface-muted)); }
-:global(.ds-planner) :global(.ds-event-rail) .eventModes button { min-height: 25px; padding: 3px 5px; gap: 4px; border-radius: 4px; font-size: 11px; }
-:global(.ds-planner) :global(.ds-event-rail) .eventModes button[aria-pressed='true'] { color: var(--plan-accent-hover); box-shadow: none; }
+:global(.ds-planner) :global(.ds-event-rail) .eventModes button { min-height: 30px; padding: 3px 6px; gap: 4px; border-radius: var(--ui-radius-sm); font-size: var(--ui-text-meta); }
+:global(.ds-planner) :global(.ds-event-rail) .eventModes button[aria-pressed='true'] { background: var(--plan-accent-soft); color: var(--plan-accent-ink); box-shadow: none; }
 :global(.ds-planner) :global(.ds-event-rail) .addEvent {
-  min-height: 29px;
-  padding: 0 6px;
+  min-height: var(--ui-control-height);
+  padding: 0 8px;
   gap: 3px;
-  border-radius: 5px;
-  background: var(--ds-surface);
-  box-shadow: inset 0 0 0 1px var(--ds-border);
-  color: var(--plan-accent-hover);
-  font-size: 11px;
+  border-radius: var(--ui-control-radius);
+  background: var(--ui-primary);
+  color: #fff;
+  font-size: var(--ui-text-meta);
 }
-:global(.ds-planner) :global(.ds-event-rail) .addEvent:hover { background: var(--plan-accent-soft); }
-:global(.ds-planner) :global(.ds-event-rail) .eventScroll { padding-inline: 11px; }
+:global(.ds-planner) :global(.ds-event-rail) .addEvent:hover { background: var(--ui-primary-hover); }
+:global(.ds-planner) :global(.ds-event-rail) .eventScroll { padding-inline: var(--ui-panel-padding); }
 :global(.ds-planner) :global(.ds-event-rail) :is(.eventRow, .milestone) { grid-template-columns: 36px 6px minmax(0, 1fr) 12px; gap: 5px; min-height: 45px; }
 :global(.ds-planner) :global(.ds-event-rail) .milestone { grid-template-columns: 36px 10px minmax(0, 1fr); }
 :global(.ds-planner) :global(.ds-event-rail) .eventRow:hover { color: var(--plan-accent-hover); background: var(--ds-surface-muted); border-radius: 6px; }
@@ -124,10 +128,7 @@
 :global(.ds-planner) :global(.ds-event-rail) .eventDetails { padding-left: 48px; }
 @container event-rail (max-width: 204px) {
   :global(.ds-planner) :global(.ds-event-rail) .addEvent span { display: none; }
-  :global(.ds-planner) :global(.ds-event-rail) .addEvent { width: 26px; padding-inline: 0; }
-}
-@container planning-workspace (max-width: 930px) {
-  :global(.ds-planner) > .agenda { padding-inline: 14px; }
+  :global(.ds-planner) :global(.ds-event-rail) .addEvent { width: var(--ui-control-height); padding-inline: 0; }
 }
 .eventActions { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
 .eventScroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-inline: 12px; }
@@ -190,11 +191,11 @@
   font-size: 12px;
   white-space: nowrap;
 }
-.eventModes button[aria-pressed="true"] { color: var(--ui-primary-hover); background: var(--ui-surface); box-shadow: var(--ui-shadow-subtle); font-weight: 700; }
+.eventModes button[aria-pressed="true"] { color: var(--ui-primary-ink); background: var(--ui-primary-soft); font-weight: 700; }
 .eventModes button:focus-visible, .eventRow:focus-visible, .timelineEvent:focus-visible { outline: 2px solid var(--ui-primary); outline-offset: 2px; }
 .event, .milestone, .task { border-bottom: 1px solid var(--ui-border); }
 .event:last-child, .milestone:last-child { border-bottom: 0; }
-.eventRow, .milestone { display: grid; align-items: center; grid-template-columns: 45px 15px minmax(0, 1fr) 16px; gap: 8px; min-height: 42px; font-size: 13px; padding: 4px 0; }
+.eventRow, .milestone { display: grid; align-items: center; grid-template-columns: 45px 15px minmax(0, 1fr) 16px; gap: var(--ui-row-gap); min-height: 42px; font-size: var(--ui-text-md); padding: 4px 0; }
 .eventRow { width: 100%; text-align: left; }
 .milestone { grid-template-columns: 45px 15px minmax(0, 1fr); }
 .milestone > span, .eventTime { font-size: 12px; font-variant-numeric: tabular-nums; font-weight: 650; }
@@ -256,7 +257,7 @@
   padding: 2px 3px;
   box-sizing: border-box;
   border-radius: 4px;
-  background: var(--timeline-accent-ink);
+  background: var(--ui-primary);
   color: #fff;
   font-size: 9px;
   font-weight: 570;
@@ -285,8 +286,8 @@
   line-height: 1.12;
 }
 .timelineEvent > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.timelineEvent time { color: var(--timeline-accent-ink); font-size: 10px; font-weight: 590; font-variant-numeric: tabular-nums; }
-.timelineEvent strong { font-size: 12px; font-weight: 600; }
+.timelineEvent time { color: var(--timeline-accent-ink); font-size: var(--ui-text-meta); font-weight: 590; font-variant-numeric: tabular-nums; }
+.timelineEvent strong { font-size: var(--ui-text-md); font-weight: 600; }
 .timelineEvent[data-short] { gap: 0; }
 .timelineEvent[data-short] time { font-size: 9px; }
 .timelineEvent[data-short] strong { font-size: 11px; }
@@ -324,9 +325,9 @@
 .upcoming small svg { color: var(--ui-primary-ink); }
 .shortcuts { display: flex; flex-wrap: wrap; gap: 6px; }
 .shortcuts button { display: inline-flex; align-items: center; gap: 5px; min-height: 31px; padding: 3px 9px; border: 1px solid var(--ui-border); border-radius: var(--ui-control-radius); background: var(--ui-surface); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
-.shortcuts button[aria-expanded="true"] { border-color: var(--ui-primary); color: var(--ui-primary-hover); }
+.shortcuts button[aria-expanded="true"] { border-color: var(--ui-primary); color: var(--ui-primary-ink); }
 .shortcuts button:disabled { opacity: .55; cursor: default; }
-.shortcuts b { color: var(--ui-primary-hover); font-variant-numeric: tabular-nums; }
+.shortcuts b { color: var(--ui-primary-ink); font-variant-numeric: tabular-nums; }
 .shortcuts .eventPreview { max-inline-size: 100%; min-inline-size: 0; white-space: nowrap; }
 .eventPreview svg, .eventPreview time, .eventPreview b, .previewStatus { flex: none; }
 .previewName { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 650; }
@@ -352,7 +353,7 @@
 :global(.ds-body[data-event-layout="compact"]) .eventDetails { padding-inline-start: 0; }
 :global(.ds-body[data-event-layout="compact"]) .eventTimeline { margin-inline-start: 35px; }
 :global(.ds-planner) :global(.ds-body[data-event-layout='compact']) .eventsHeader .panelHeader { padding-inline-end: 0; }
-:global(.ds-planner) :global(.ds-body[data-event-layout='compact']) .addEvent { position: static; width: 26px; min-height: 28px; }
+:global(.ds-planner) :global(.ds-body[data-event-layout='compact']) .addEvent { position: static; width: var(--ui-control-height); min-height: var(--ui-control-height); }
 @media (max-width: 1100px) {
   :global(.ds-page) > .agenda { margin-inline: 12px; }
 }

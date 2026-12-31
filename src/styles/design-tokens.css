@@ -1,5 +1,17 @@
+/* Inter Latin, distributed under the SIL Open Font License in public/licenses. */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../assets/fonts/inter-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
 :root {
   color-scheme: light;
+  --ui-font: 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif;
+  font-family: var(--ui-font);
   --ui-canvas: #f5f5f7;
   --ui-surface-inset: #f9fafb;
   --ui-hover: #eceef3;
@@ -29,6 +41,8 @@
   --ui-danger-soft: light-dark(#fef2f2, #442b35);
   --ui-control-height: 36px;
   --ui-control-radius: 10px;
+  --ui-icon-size: 16px;
+  --ui-icon-stroke: 1.75;
   --ui-card-radius: 14px;
   --ui-dialog-radius: 18px;
   --ui-overlay: rgba(20, 20, 24, 0.30);
@@ -59,6 +73,7 @@
   --ui-spacing-5: 24px;
   --ui-spacing-6: 32px;
   --ui-text-xs: 11px;
+  --ui-text-meta: 12px;
   --ui-text-sm: 13px;
   --ui-text-md: 14px;
   --ui-text-lg: 16px;
@@ -68,6 +83,29 @@
   --ui-shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.06);
   --ui-shadow-dialog: 0 24px 70px -18px rgba(0, 0, 0, 0.18);
   --ui-focus-ring: 0 0 0 3px color-mix(in srgb, var(--ui-primary-ink) 40%, transparent);
+  --ui-workspace-gutter: 24px;
+  --ui-section-gap: 24px;
+  --ui-panel-padding: var(--ui-spacing-4);
+  --ui-row-gap: var(--ui-spacing-2);
+  --ui-planning-header-height: 64px;
+}
+
+:where(button, input, select, textarea, summary) {
+  font-family: inherit;
+}
+
+@media (max-width: 1100px) {
+  :root {
+    --ui-workspace-gutter: 16px;
+    --ui-section-gap: 16px;
+  }
+}
+
+@media (max-width: 599px) {
+  :root {
+    --ui-workspace-gutter: 12px;
+    --ui-section-gap: 12px;
+  }
 }
 
 @keyframes ui-popover-in {

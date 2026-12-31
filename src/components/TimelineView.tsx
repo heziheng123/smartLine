@@ -6,7 +6,6 @@ import React, { useMemo, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import {
   BookmarkPlus,
-  CalendarDays,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -496,11 +495,7 @@ const TimelineView: React.FC<TimelineViewProps> = ({
   const workspaceHeader = (
     <WorkspaceHeader className="tl-workspace-bar" aria-label="项目规划工作区">
       <div className="tl-workspace-heading ui-workspace-header__identity">
-        <span className="ui-workspace-header__identity-icon"><CalendarDays size={17} aria-hidden="true" /></span>
-        <div className="ui-workspace-header__identity-copy">
-          <h1>项目规划</h1>
-          <p>年度项目时间线</p>
-        </div>
+        <h1>项目规划</h1>
       </div>
 
       <div className="tl-workspace-actions ui-workspace-header__actions">

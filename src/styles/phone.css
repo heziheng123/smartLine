@@ -122,9 +122,9 @@
     margin: 0;
     overflow: hidden;
     color: light-dark(#20283a, var(--ui-text));
-    font-size: 18px;
-    font-weight: 800;
-    letter-spacing: -.025em;
+    font-size: var(--ui-text-2xl);
+    font-weight: 650;
+    letter-spacing: -.02em;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -133,7 +133,7 @@
     margin: 2px 0 0;
     overflow: hidden;
     color: light-dark(#778196, var(--ui-text-muted));
-    font-size: 10px;
+    font-size: var(--ui-text-meta);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -153,17 +153,20 @@
     place-items: center;
     padding: 0;
     border: 1px solid light-dark(#e3e7ee, var(--ui-border));
-    border-radius: 13px;
+    border-radius: var(--ui-control-radius);
     color: light-dark(#667085, var(--ui-text-muted));
     background: light-dark(rgba(255,255,255,.9), rgba(34, 38, 48, 0.9));
     cursor: pointer;
   }
 
   .phone-icon-button--primary {
-    border-color: light-dark(#d8d9ff, color-mix(in srgb, var(--ui-info) 48%, var(--ui-border)));
+    border-color: var(--ui-primary);
     color: #fff;
-    background: #5b5ce2;
+    background: var(--ui-primary);
   }
+
+  .phone-icon-button:hover { background: var(--ui-hover); }
+  .phone-icon-button--primary:hover { background: var(--ui-primary-hover); }
 
   .tl-app--phone .workspace-sync-status__badge {
     top: -3px;
@@ -194,15 +197,14 @@
 
   .phone-segmented button.is-active {
     color: var(--ui-primary-ink);
-    background: var(--ui-surface);
-    box-shadow: 0 3px 12px rgba(51,65,85,.08);
+    background: var(--ui-primary-soft);
   }
 
   .phone-card-list,
   .phone-schedule {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--ui-row-gap);
   }
 
   .phone-card,
@@ -210,10 +212,10 @@
   .phone-empty-card,
   .phone-workload-card,
   .phone-backlog-card {
-    border: 1px solid light-dark(#e4e8ef, var(--ui-border));
-    border-radius: 16px;
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-card-radius);
     background: var(--ui-surface);
-    box-shadow: 0 5px 18px rgba(15, 23, 42, .045);
+    box-shadow: var(--ui-shadow-subtle);
   }
 
   .phone-card.is-warning,
@@ -264,7 +266,7 @@
   }
 
   .phone-card__title-row em {
-    color: light-dark(#5b5ce2, var(--ui-info));
+    color: var(--ui-primary-ink);
     font-size: 11px;
     font-style: normal;
     font-weight: 750;
@@ -351,7 +353,7 @@
 
   .phone-card__footer--actions button.is-primary {
     color: #fff;
-    background: #5b5ce2;
+    background: var(--ui-primary);
   }
 
   .phone-empty-card {
@@ -483,7 +485,7 @@
     border: 0;
     border-radius: 10px;
     color: #fff;
-    background: #5b5ce2;
+    background: var(--ui-primary);
     font-size: 10px;
     font-weight: 700;
   }
@@ -505,9 +507,9 @@
   }
 
   .phone-section-card > header > div { display: flex; align-items: baseline; gap: 7px; }
-  .phone-section-card > header span { color: light-dark(#344054, var(--ui-text)); font-size: 12px; font-weight: 780; }
+  .phone-section-card > header span { color: var(--ui-text); font-size: var(--ui-text-lg); font-weight: 650; }
   .phone-section-card > header small,
-  .phone-section-card > header em { color: light-dark(#98a1b1, var(--ui-text-tertiary)); font-size: 9px; font-style: normal; }
+  .phone-section-card > header em { color: var(--ui-text-muted); font-size: var(--ui-text-meta); font-style: normal; }
 
   .phone-task-list > article,
   .phone-week-task {
@@ -551,8 +553,8 @@
     background: transparent;
   }
 
-  .phone-task-main strong { width: 100%; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-  .phone-task-main span { width: 100%; overflow: hidden; color: light-dark(#8a93a4, var(--ui-text-tertiary)); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+  .phone-task-main strong { width: 100%; overflow: hidden; font-size: var(--ui-text-md); text-overflow: ellipsis; white-space: nowrap; }
+  .phone-task-main span { width: 100%; overflow: hidden; color: var(--ui-text-muted); font-size: var(--ui-text-meta); text-overflow: ellipsis; white-space: nowrap; }
   .phone-task-main:disabled { opacity: 1; }
   .phone-list-empty { margin: 0; padding: 22px 12px; color: light-dark(#a0a8b6, var(--ui-text-tertiary)); font-size: 10px; text-align: center; }
 
@@ -583,8 +585,8 @@
   .phone-week-strip button > strong { color: light-dark(#475467, var(--ui-text)); font-size: 14px; }
   .phone-week-strip button > small { font-size: 8px; }
   .phone-week-strip button > i { width: 3px; max-height: 46px; position: absolute; right: 2px; bottom: 3px; border-radius: 999px; background: light-dark(#a5b4fc, var(--ui-info-soft)); }
-  .phone-week-strip button.is-active { border-color: light-dark(#bfc2ff, color-mix(in srgb, var(--ui-info) 48%, var(--ui-border))); color: light-dark(#5b5ce2, var(--ui-info)); background: light-dark(#f2f2ff, var(--ui-surface-subtle)); }
-  .phone-week-strip button.is-today > strong { color: light-dark(#5b5ce2, var(--ui-info)); }
+  .phone-week-strip button.is-active { border-color: var(--ui-primary); color: var(--ui-primary-ink); background: var(--ui-primary-soft); }
+  .phone-week-strip button.is-today > strong { color: var(--ui-primary-ink); }
 
   .phone-inline-summary {
     min-height: 46px;
@@ -687,7 +689,7 @@
 
   .phone-node-row__expand:disabled { opacity: .25; }
   .phone-node-row__expand svg { transition: transform .16s ease; }
-  .phone-node-activate.is-active { color: #fff; background: #6467df; }
+  .phone-node-activate.is-active { color: #fff; background: var(--ui-primary); }
   .phone-node-add { color: var(--ui-primary-ink); background: var(--ui-primary-soft); }
 
   .phone-node-row__main {
@@ -731,7 +733,7 @@
   .phone-sheet input { width: 100%; min-height: 48px; padding: 0 12px; border: 1px solid light-dark(#dfe3ea, var(--ui-border)); border-radius: 12px; box-sizing: border-box; font: inherit; font-size: 14px; }
   .phone-sheet > div:last-child { display: flex; justify-content: flex-end; gap: 8px; }
   .phone-sheet > div:last-child button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 12px; color: light-dark(#667085, var(--ui-text-muted)); background: light-dark(#f2f4f7, var(--ui-surface-muted)); font-weight: 700; }
-  .phone-sheet > div:last-child button.is-primary { color: #fff; background: #5b5ce2; }
+  .phone-sheet > div:last-child button.is-primary { color: #fff; background: var(--ui-primary); }
 
   .phone-full-view-return {
     min-height: 44px;

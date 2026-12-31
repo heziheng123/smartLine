@@ -41,6 +41,31 @@ test('timeline fills the workspace when opened from home', async ({ page }) => {
   expect(layout.width).toBeGreaterThanOrEqual(layout.parentWidth - 2);
 });
 
+test('planning pages share the same title size and origin on desktop', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+
+  const titlePositions = [];
+  for (const [tab, title] of [
+    ['日程', '今日计划'],
+    ['周矩阵', '周矩阵'],
+    ['项目规划', '项目规划'],
+  ]) {
+    await page.getByRole('tab', { name: tab, exact: true }).click();
+    const heading = page.getByRole('heading', { name: title, level: 1, exact: true });
+    await expect(heading).toHaveCSS('font-size', '24px');
+    await expect(heading).toHaveCSS('font-variant-numeric', 'tabular-nums');
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const { x, y } = (await heading.boundingBox())!;
+    titlePositions.push({ x, y });
+  }
+
+  for (const position of titlePositions.slice(1)) {
+    expect(position.x).toBeCloseTo(titlePositions[0].x, 0);
+    expect(position.y).toBeCloseTo(titlePositions[0].y, 0);
+  }
+});
+
 test('planning toolbars keep primary controls visible with the navigation rail expanded', async ({ page }) => {
   await page.setViewportSize({ width: 650, height: 850 });
   await page.getByRole('button', { name: '展开导航', exact: true }).click();

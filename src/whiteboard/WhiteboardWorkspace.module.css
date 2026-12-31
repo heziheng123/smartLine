@@ -31,11 +31,11 @@
 .notice button,
 .workspace .primaryButton,
 .libraryOverlay :is(.libraryBar button, .libraryTabs button, .cardActions button, .versionPreview > button) {
-  min-height: 30px;
+  min-height: var(--ui-control-height);
   max-width: 100%;
   padding: 3px 8px;
   border: 1px solid var(--border-color, light-dark(#d4d8e0, var(--ui-border)));
-  border-radius: 6px;
+  border-radius: var(--ui-control-radius);
   color: inherit;
   background: inherit;
   font: inherit;
@@ -49,12 +49,28 @@
   gap: 6px;
 }
 
-.workspace .libraryButton,
+.workspace .libraryButton {
+  border-color: var(--ui-border);
+  color: var(--ui-primary-ink);
+  background: var(--ui-primary-soft);
+}
+
 .workspace .primaryButton,
-.libraryOverlay .primaryButton {
-  border-color: light-dark(#d8d0ef, color-mix(in srgb, var(--ui-info) 48%, var(--ui-border)));
-  color: light-dark(#483879, var(--ui-info));
-  background: light-dark(#f0ebfa, var(--ui-surface-muted));
+.libraryOverlay button.primaryButton {
+  border-color: var(--ui-primary);
+  color: #fff;
+  background: var(--ui-primary);
+}
+
+.workspace .libraryButton:enabled:hover { background: var(--ui-hover); }
+:is(.workspace, .libraryOverlay) .primaryButton:enabled:hover { background: var(--ui-primary-hover); }
+
+/* App-owned controls around the editor. */
+:is(.toolbar, .document, .libraryBar) button > :global(svg.lucide) {
+  flex: none;
+  width: var(--ui-icon-size);
+  height: var(--ui-icon-size);
+  stroke-width: var(--ui-icon-stroke);
 }
 
 .toolbar button:enabled,
@@ -194,9 +210,9 @@
 
 .libraryTabs button[aria-pressed='true'],
 .versions button[aria-pressed='true'] {
-  color: light-dark(#413373, var(--ui-info));
-  background: light-dark(#efebfa, var(--ui-surface-muted));
-  border-color: light-dark(#cbbfe9, color-mix(in srgb, var(--ui-info) 48%, var(--ui-border)));
+  color: var(--ui-primary-ink);
+  background: var(--ui-primary-soft);
+  border-color: color-mix(in srgb, var(--ui-primary) 35%, var(--ui-border));
 }
 
 .boardGrid {

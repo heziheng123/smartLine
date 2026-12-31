@@ -654,6 +654,9 @@ const WeekMatrixView: React.FC<WeekMatrixViewProps> = ({ tasks, groups, mileston
       data-notes-expanded={notesExpanded ? 'true' : 'false'}
     >
       <WorkspaceHeader className="wmv-nav" aria-label="周矩阵工作区">
+        <div className="ui-workspace-header__identity">
+          <h1>周矩阵</h1>
+        </div>
         <div className="wmv-date-navigation ui-workspace-header__context">
           <button
             type="button"
