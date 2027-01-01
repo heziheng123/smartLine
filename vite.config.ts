@@ -7,6 +7,12 @@ import { fileURLToPath } from 'node:url';
 
 const excalidrawFonts = new URL('./node_modules/@excalidraw/excalidraw/dist/prod/fonts/', import.meta.url);
 
+// Playwright（`npm run test:e2e`）通过此开关启动专用开发服务器：
+// 关闭 HMR 与文件监听，彻底杜绝测试产物、并发编辑等任何文件变化把
+// 正在运行的用例整页刷新（表现为 Execution context was destroyed、
+// 右键菜单消失等随机失败）。
+const e2eMode = process.env.SMARTLINE_E2E === '1';
+
 // https://vite.dev/config/
 export default defineConfig({
   resolve: {
@@ -19,7 +25,9 @@ export default defineConfig({
     include: ['ical.js']
   },
   server: {
-    watch: {
+    // E2E 模式下关闭 HMR 与监听：测试运行期间不再有任何整页刷新。
+    hmr: !e2eMode,
+    watch: e2eMode ? null : {
       // Playwright 的 trace/视频产物写在项目根目录内，Vite 监听会反复触发整页刷新，
       // 既拖慢测试启动也会打断正在运行的用例。
       ignored: [
@@ -28,6 +36,7 @@ export default defineConfig({
         '**/playwright-report/**',
         '**/dist/**',
         '**/dist-*/**',
+        '**/.dbg/**',
       ],
     },
     // 开发服务器启动后立即预转换主入口及其依赖，避免首次打开页面时等待逐模块编译。
