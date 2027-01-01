@@ -157,6 +157,7 @@ test('deleting a chapter removes its five sections and preserves other chapters'
 test('deleting a leaf removes only that section', async ({ page }) => {
   await page.goto('/');
   await page.getByTitle('知识大盘').click();
+  await expect(page.getByLabel('知识大盘视图')).toBeVisible();
   const imported = await importMath(page);
   const leaf = imported.find((node) => node.name === '§1 函数极限概念')!;
   await page.evaluate(async (id) => (
