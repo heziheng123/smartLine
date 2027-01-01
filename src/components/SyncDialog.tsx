@@ -198,11 +198,15 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
     const focusable = () => [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), summary, a[href], [tabindex]:not([tabindex="-1"])')]
       .filter((element) => element.getClientRects().length > 0);
     (focusable()[0] ?? dialog).focus();
+    // Esc 挂在 document 上：嵌套确认框关闭后焦点可能落回 body，只挂在对话框上会失效。
+    // 若当前有确认框（恢复预览、删除确认等）在前，让确认框自己处理 Esc。
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (document.querySelector('.app-confirm-overlay')) return;
         event.preventDefault();
         onCloseRef.current();
       } else if (event.key === 'Tab') {
+        if (!dialog.contains(document.activeElement)) return;
         const items = focusable();
         if (items.length === 0) {
           event.preventDefault();
@@ -220,9 +224,9 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
         }
       }
     };
-    dialog.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown);
     return () => {
-      dialog.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown);
       opener?.focus();
     };
   }, []);
