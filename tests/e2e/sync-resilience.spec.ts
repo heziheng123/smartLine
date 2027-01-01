@@ -299,7 +299,12 @@ test('ordinary UI reports active conflicts and archives resolved recovery copies
   await expect(dialog.getByRole('region', { name: '当前同步冲突' })).toHaveCount(0);
   await expect(dialog.getByRole('region', { name: '历史恢复副本' })).toHaveCount(0);
   await dialog.getByRole('button', { name: '查看处理' }).click();
-  await expect(dialog.getByRole('region', { name: '当前同步冲突' })).toBeVisible();
+  const activeConflict = dialog.getByRole('region', { name: '当前同步冲突' });
+  await expect(activeConflict).toBeVisible();
+  await activeConflict.getByRole('button', { name: '从旧副本找回数据' }).click();
+  await expect(dialog.getByRole('region', { name: '选择恢复数据' }).getByRole('checkbox')).toHaveCount(1);
+  await dialog.getByRole('region', { name: '选择恢复数据' }).getByRole('button', { name: '取消' }).click();
+  await expect(dialog.getByRole('region', { name: '选择恢复数据' })).toHaveCount(0);
 
   await page.evaluate(async () => {
     const queue = await import('/src/services/workspaceSyncQueueCore.ts');
@@ -308,19 +313,17 @@ test('ordinary UI reports active conflicts and archives resolved recovery copies
     await queue.markWorkspaceConflictResolved(active.id, 'current');
     window.dispatchEvent(new CustomEvent(queue.WORKSPACE_QUEUE_EVENT));
   });
-  await expect(dialog.getByText(/历史恢复副本（1）/)).toBeVisible();
-  const recovery = dialog.getByRole('region', { name: '历史恢复副本归档' });
+  await expect(dialog.getByText(/历史副本归档（1）/)).toBeVisible();
+  const recovery = dialog.getByRole('region', { name: '历史副本归档' });
   await expect(recovery).toBeVisible();
   await recovery.locator('summary').click();
-  await expect(recovery).toContainText('不代表当前仍有同步故障');
+  await expect(recovery).toContainText('不能代替完整恢复点');
   await expect(recovery.getByRole('checkbox')).toHaveCount(0);
-  await expect(recovery.getByRole('button', { name: '查看可恢复数据' })).toBeVisible();
+  await expect(recovery.getByRole('button', { name: '查看可恢复数据' })).toHaveCount(0);
   await expect(recovery.getByRole('button', { name: '删除此副本' })).toBeVisible();
   await expect(recovery.getByRole('button', { name: '导出全部副本' })).toBeVisible();
   await expect(recovery.getByRole('button', { name: '清理全部历史副本' })).toBeVisible();
-  await recovery.getByRole('button', { name: '查看可恢复数据' }).click();
-  await expect(dialog.getByRole('region', { name: '选择恢复数据' }).getByRole('checkbox')).toHaveCount(1);
-  await dialog.getByRole('region', { name: '选择恢复数据' }).getByRole('button', { name: '取消' }).click();
+  await expect(dialog.getByRole('region', { name: '时间点恢复' })).toBeVisible();
   await expect(page.locator('.workspace-sync-status')).toHaveAttribute('data-sync-state', 'pending');
 
   const after = await page.evaluate(async () => {
@@ -372,6 +375,40 @@ test('recovering an old field creates a complete snapshot before replacing curre
 
   expect(result.reason).toContain('恢复冲突副本前');
   expect(result.restoredCurrentTasks).toBe(result.expectedCurrentTasks);
+});
+
+test('time-point restore puts the whole workspace back to an earlier point', async ({ page }) => {
+  await waitForApp(page);
+
+  await page.evaluate(async () => {
+    const stores = await import('/src/testing/workspaceStoreAccess.ts');
+    const backup = await import('/src/services/workspaceBackup.ts');
+    const note = { id: 'timepoint-note', name: '时间点之前的内容', date: '2026-09-27', type: 'pin' as const, color: '#111111' };
+    stores.useTimelineStore.setState({ isHydrated: true });
+    stores.useEbbStore.setState({ isHydrated: true });
+    stores.useDailyScheduleStore.setState({ isHydrated: true });
+    stores.useGraphStore.setState({ isHydrated: true });
+    stores.useLifeMapStore.setState({ isHydrated: true });
+    stores.useTimelineStore.setState({ notes: [note] });
+    await backup.createLocalSnapshot('手动恢复点');
+    stores.useTimelineStore.setState({ notes: [] });
+  });
+
+  await page.getByRole('button', { name: /打开同步与备份/ }).click();
+  const dialog = page.getByRole('dialog', { name: '云同步与完整备份' });
+  await expect(dialog).toBeVisible({ timeout: 30_000 });
+  const points = dialog.getByRole('region', { name: '时间点恢复' });
+  await expect(points).toContainText('手动保存');
+  await points.getByRole('button', { name: '恢复到此时间点' }).first().click();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toContainText('恢复预览');
+  await confirm.getByRole('button', { name: '确认恢复' }).click();
+  await expect(dialog.getByRole('status')).toContainText('已恢复');
+  const notes = await page.evaluate(async () => {
+    const stores = await import('/src/testing/workspaceStoreAccess.ts');
+    return stores.useTimelineStore.getState().notes.map((item) => item.name);
+  });
+  expect(notes).toContain('时间点之前的内容');
 });
 
 test('a locally applied timeline repair remains uploadable after reload', async ({ page }) => {

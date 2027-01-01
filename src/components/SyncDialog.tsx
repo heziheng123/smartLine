@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Check, Cloud, Download, RefreshCw, Upload } from 'lucide-react';
+import { Check, Cloud, Download, Upload } from 'lucide-react';
 import { useTimelineStore } from '@/store';
 import { useEbbStore } from '@/ebb/store';
 import { useDailyScheduleStore } from '@/components/dailySchedule/store';
@@ -12,10 +12,11 @@ import { loadDailyReviews, loadReviewSyncStates, REVIEW_SYNC_CHANGED } from '@/r
 import { moduleSyncStatus, summarizeReviewSync, workspaceSyncModuleFields, type ModuleSyncStatus } from '@/services/moduleSyncStatus';
 import { backupCoverageLabels, backupLocalOnly, previewWorkspaceRestore } from '@/services/workspaceRestorePreview';
 import {
-  createWorkspaceBackupWithMindMap, downloadWorkspaceBackup, listLocalSnapshots, materializeWorkspaceSnapshot,
+  createLocalSnapshot, createWorkspaceBackupWithMindMap, downloadWorkspaceBackup, listLocalSnapshots, materializeWorkspaceSnapshot,
   restoreWorkspaceBackup, validateWorkspaceBackup,
   type WorkspaceBackup, type WorkspaceSnapshot,
 } from '@/services/workspaceBackup';
+import WorkspaceTimePoints from '@/components/WorkspaceTimePoints';
 import {
   readWorkspaceSyncSettings, reconnectConfiguredWorkspace, disconnectWorkspace,
   readWorkspaceSyncRuntimeState, WORKSPACE_SYNC_RUNTIME_EVENT,
@@ -518,6 +519,16 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
     }
   };
 
+  const handleCreateSnapshot = async () => {
+    try {
+      await createLocalSnapshot('手动恢复点');
+      setSnapshots(await listLocalSnapshots());
+      setMessage('已保存当前状态为一个新的恢复点。');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '保存恢复点失败。');
+    }
+  };
+
   const handleFile = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -558,36 +569,56 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
         </section>}
 
         {activeConflicts.length > 0 && <p style={{ margin: '0 20px 12px' }}>冲突待处理 {activeConflicts.length}</p>}
-        {showIssues && activeConflicts.map((conflict) => <section key={conflict.id} role="region" aria-label="当前同步冲突" style={{ margin: '0 20px 14px' }}>
-          <strong>当前同步冲突</strong><p>检测于 {new Date(conflict.detectedAt).toLocaleString('zh-CN')}，请确认要保留的数据。</p>
-          <button type="button" onClick={() => openRecoveryPicker(conflict)}>从旧副本找回数据</button>
-          <button type="button" onClick={() => void discardWorkspaceConflict(conflict.id).then(() => listWorkspaceConflicts().then(setConflicts)).catch((error: Error) => setMessage(error.message))}>保留当前数据</button>
+        {showIssues && activeConflicts.map((conflict) => <section key={conflict.id} role="region" aria-label="当前同步冲突" className="tl-sync-conflict-card">
+          <strong className="tl-sync-conflict-card-title">当前同步冲突</strong>
+          <p className="tl-sync-conflict-card-desc">检测于 {new Date(conflict.detectedAt).toLocaleString('zh-CN')}（{conflictModuleLabels(conflict)}），请确认要保留的数据。</p>
+          <div className="tl-sync-btn-row">
+            <button type="button" className="tl-dialog-btn tl-dialog-btn--secondary" onClick={() => openRecoveryPicker(conflict)}>从旧副本找回数据</button>
+            <button type="button" className="tl-dialog-btn tl-dialog-btn--primary" onClick={() => void discardWorkspaceConflict(conflict.id).then(() => listWorkspaceConflicts().then(setConflicts)).catch((error: Error) => setMessage(error.message))}>保留当前数据</button>
+          </div>
         </section>)}
-        {historicalConflicts.length > 0 && <details style={{ margin: '0 20px 14px', border: '1px solid var(--ui-border)', borderRadius: 10, padding: '8px 12px', fontSize: 13 }} role="region" aria-label="历史恢复副本归档">
-          <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
-            历史恢复副本（{historicalConflicts.length}）· 最近 {formatConflictTime(latestHistorical?.resolvedAt ?? latestHistorical?.detectedAt)}
+        <WorkspaceTimePoints
+          snapshots={snapshots}
+          restoring={restoring}
+          onCreate={handleCreateSnapshot}
+          onRestore={(snapshot) => previewAndRestore(() => materializeWorkspaceSnapshot(snapshot))}
+        />
+        {recoveryId && <section role="region" aria-label="选择恢复数据" className="tl-recovery-picker">
+          <strong>选择要恢复的数据</strong>
+          <p className="tl-recovery-picker-desc">恢复时按实体合并：副本中丢失或不同的内容会被找回，当前其他内容不会被删除。恢复前会自动保存本地快照。</p>
+          <div className="tl-recovery-picker-fields">
+            {Object.keys(conflicts.find((item) => item.id === recoveryId)?.pending.fields ?? {}).map((field) => <label key={field}>
+              <input type="checkbox" checked={recoveryFields.includes(field)} onChange={(event) => setRecoveryFields((fields) => event.target.checked ? [...fields, field] : fields.filter((item) => item !== field))} />
+              <span>{FIELD_LABELS[field as WorkspaceStorageField] ?? field}{recoveryDiffs?.[field] === true ? ' · 与当前数据一致' : ' · 与当前数据不同'}</span>
+            </label>)}
+          </div>
+          <div className="tl-sync-btn-row">
+            <button type="button" className="tl-dialog-btn tl-dialog-btn--primary" disabled={recoveryFields.length === 0} onClick={() => void handleRecovery(recoveryId)}>恢复所选数据</button>
+            <button type="button" className="tl-dialog-btn tl-dialog-btn--cancel" onClick={() => { setRecoveryId(null); setRecoveryDiffs(null); }}>取消</button>
+          </div>
+        </section>}
+        {historicalConflicts.length > 0 && <details className="tl-conflict-archive" role="region" aria-label="历史副本归档">
+          <summary>
+            <span className="tl-conflict-archive-title">历史副本归档（{historicalConflicts.length}）</span>
+            <span className="tl-conflict-archive-hint">最近 {formatConflictTime(latestHistorical?.resolvedAt ?? latestHistorical?.detectedAt)}</span>
           </summary>
-          <p style={{ color: 'var(--ui-text-muted)' }}>已解决冲突时留存的恢复副本，不代表当前仍有同步故障。</p>
-          {staleHistoricalCount > 0 && <p>其中 {staleHistoricalCount} 条已超过 {RESOLVED_CONFLICT_RETENTION_DAYS} 天，建议先导出再清理。</p>}
-          {historicalConflicts.map((conflict) => <section key={conflict.id} style={{ borderTop: '1px solid var(--ui-border)', marginTop: 6, paddingTop: 8 }}>
-            <strong>{conflictModuleLabels(conflict)}</strong>
-            <p style={{ margin: '4px 0' }}>检测于 {formatConflictTime(conflict.detectedAt)} · 解决于 {formatConflictTime(conflict.resolvedAt ?? conflict.detectedAt)} · {conflictResolutionLabel(conflict)} · 约 {conflictCopySizeKb(conflict)} KB</p>
-            <p style={{ margin: '4px 0', color: 'var(--ui-text-muted)' }}>包含字段：{conflictFieldLabels(conflict)}</p>
-            <button type="button" disabled={Object.keys(conflict.pending.fields).length === 0} onClick={() => openRecoveryPicker(conflict)}>查看可恢复数据</button>
-            <button type="button" onClick={() => void handleDeleteHistoricalConflict(conflict)}>删除此副本</button>
-          </section>)}
-          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-            <button type="button" className="tl-sync-backup-btn" onClick={() => void handleExportConflictCopies()}>导出全部副本</button>
-            <button type="button" className="tl-sync-backup-btn" onClick={() => void handleClearHistoricalConflicts()}>清理全部历史副本</button>
+          <p className="tl-conflict-archive-desc">这些是冲突处理时留下的局部数据，只包含当时受影响的模块，不能代替完整恢复点。要整体回到过去，请用上面的「时间点恢复」。</p>
+          {staleHistoricalCount > 0 && <p className="tl-conflict-archive-warn">其中 {staleHistoricalCount} 条已超过 {RESOLVED_CONFLICT_RETENTION_DAYS} 天，建议先导出再清理。</p>}
+          <ul className="tl-conflict-copies">
+            {historicalConflicts.map((conflict) => <li key={conflict.id} className="tl-conflict-copy">
+              <div className="tl-conflict-copy-body">
+                <strong>{conflictModuleLabels(conflict)}</strong>
+                <span className="tl-conflict-copy-meta">检测于 {formatConflictTime(conflict.detectedAt)} · 解决于 {formatConflictTime(conflict.resolvedAt ?? conflict.detectedAt)} · {conflictResolutionLabel(conflict)} · 约 {conflictCopySizeKb(conflict)} KB</span>
+                <span className="tl-conflict-copy-meta">包含字段：{conflictFieldLabels(conflict)}</span>
+              </div>
+              <button type="button" className="tl-chip-btn tl-chip-btn--danger" onClick={() => void handleDeleteHistoricalConflict(conflict)}>删除此副本</button>
+            </li>)}
+          </ul>
+          <div className="tl-conflict-archive-actions">
+            <button type="button" className="tl-chip-btn" onClick={() => void handleExportConflictCopies()}>导出全部副本</button>
+            <button type="button" className="tl-chip-btn" onClick={() => void handleClearHistoricalConflicts()}>清理全部历史副本</button>
           </div>
         </details>}
-        {recoveryId && <section role="region" aria-label="选择恢复数据" style={{ margin: '0 20px 14px' }}>
-          <strong>选择要恢复的数据</strong>
-          <p style={{ margin: '4px 0', color: 'var(--ui-text-muted)', fontSize: 12 }}>恢复时按实体合并：副本中丢失或不同的内容会被找回，当前其他内容不会被删除。恢复前会自动保存本地快照。</p>
-          {Object.keys(conflicts.find((item) => item.id === recoveryId)?.pending.fields ?? {}).map((field) => <label key={field} style={{ display: 'block' }}><input type="checkbox" checked={recoveryFields.includes(field)} onChange={(event) => setRecoveryFields((fields) => event.target.checked ? [...fields, field] : fields.filter((item) => item !== field))} />{FIELD_LABELS[field as WorkspaceStorageField] ?? field}{recoveryDiffs?.[field] === true ? ' · 与当前数据一致' : ' · 与当前数据不同'}</label>)}
-          <button type="button" disabled={recoveryFields.length === 0} onClick={() => void handleRecovery(recoveryId)}>恢复所选数据</button>
-          <button type="button" onClick={() => { setRecoveryId(null); setRecoveryDiffs(null); }}>取消</button>
-        </section>}
 
         <section style={{ margin: '0 20px 14px', border: '1px solid var(--ui-border)', borderRadius: 10 }}>
           <div style={{ padding: '10px 14px', fontSize: 13, fontWeight: 600 }}>数据分布</div>
@@ -602,16 +633,14 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
           })}
         </section>
 
-        <section style={{ margin: '0 20px 14px', border: '1px solid var(--ui-border)', borderRadius: 10 }}>
-          <div style={{ padding: '10px 14px', fontSize: 13, fontWeight: 600 }}>备份与恢复</div>
-          <div style={{ display: 'flex', gap: 8, padding: '0 14px 12px' }}>
-            <button type="button" className="tl-sync-backup-btn tl-sync-backup-btn--export" onClick={() => void handleExport()}><Download size={14} />导出</button>
-            <button type="button" className="tl-sync-backup-btn tl-sync-backup-btn--import" disabled={restoring} onClick={() => fileInputRef.current?.click()}><Upload size={14} />恢复</button>
-            {snapshots.slice(0, 1).map((s) => (
-              <button key={s.id} type="button" className="tl-sync-backup-btn" disabled={restoring} onClick={() => void previewAndRestore(() => materializeWorkspaceSnapshot(s))}><RefreshCw size={14} />历史快照</button>
-            ))}
+        <section className="tl-sync-export-card">
+          <div className="tl-sync-export-title">备份文件</div>
+          <p className="tl-sync-export-desc">导出完整备份文件用于留存或换电脑；也可以从备份文件恢复。想回到过去某个时间点，请用上方的「时间点恢复」。</p>
+          <div className="tl-sync-backup-actions">
+            <button type="button" className="tl-sync-backup-btn tl-sync-backup-btn--export" onClick={() => void handleExport()}><Download size={14} />导出备份</button>
+            <button type="button" className="tl-sync-backup-btn tl-sync-backup-btn--import" disabled={restoring} onClick={() => fileInputRef.current?.click()}><Upload size={14} />从文件恢复</button>
           </div>
-          <details style={{ padding: '0 14px 12px', fontSize: 13 }}>
+          <details style={{ fontSize: 13 }}>
             <summary>备份包含哪些内容</summary>
             <p>{backupCoverageLabels.join('、')}。</p>
             <p>本机专属数据包括{backupLocalOnly}。</p>

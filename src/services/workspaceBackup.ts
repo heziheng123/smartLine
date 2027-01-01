@@ -659,23 +659,35 @@ async function storeSnapshotChunks(backup: WorkspaceBackup): Promise<{ chunks: P
 function retainSnapshots(snapshots: WorkspaceSnapshot[]): WorkspaceSnapshot[] {
   const sorted = [...snapshots].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const keep = new Map<string, WorkspaceSnapshot>();
+  // The three newest recovery points are always kept as checkpoints.
   sorted.slice(0, 3).forEach((snapshot) => keep.set(snapshot.id, { ...snapshot, isCheckpoint: true }));
   const now = Date.now();
+  const recentHours = new Set<string>();
   const daily = new Set<string>();
   const monthly = new Set<string>();
   for (const snapshot of sorted.slice(3)) {
-    const ageDays = (now - new Date(snapshot.createdAt).getTime()) / 86_400_000;
-    const day = snapshot.createdAt.slice(0, 10);
-    const month = snapshot.createdAt.slice(0, 7);
-    if (ageDays <= 7 && !daily.has(day)) {
+    const ageHours = (now - new Date(snapshot.createdAt).getTime()) / 3_600_000;
+    const ageDays = ageHours / 24;
+    if (ageHours <= 48) {
+      const hour = snapshot.createdAt.slice(0, 13);
+      if (recentHours.has(hour)) continue;
+      recentHours.add(hour);
+      keep.set(snapshot.id, { ...snapshot, isCheckpoint: false });
+      continue;
+    }
+    if (ageDays <= 30) {
+      const day = snapshot.createdAt.slice(0, 10);
+      if (daily.has(day)) continue;
       daily.add(day);
       keep.set(snapshot.id, { ...snapshot, isCheckpoint: false });
-    } else if (!monthly.has(month)) {
-      monthly.add(month);
-      keep.set(snapshot.id, { ...snapshot, isCheckpoint: false });
+      continue;
     }
+    const month = snapshot.createdAt.slice(0, 7);
+    if (monthly.has(month)) continue;
+    monthly.add(month);
+    keep.set(snapshot.id, { ...snapshot, isCheckpoint: false });
   }
-  return [...keep.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 24);
+  return [...keep.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 48);
 }
 
 async function cleanupSnapshotChunks(snapshots: WorkspaceSnapshot[]): Promise<void> {

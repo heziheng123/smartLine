@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import dayjs from 'dayjs';
 import { useTimelineStore } from '@/store';
 import { useEbbStore } from '@/ebb/store';
 import { useGraphStore } from '@/graph/store';
@@ -194,23 +193,37 @@ export function useWorkspaceLifecycle({
 
   useEffect(() => {
     if (!ready) return;
-    const stores = [
-      useTimelineStore.getState(),
-      useEbbStore.getState(),
-      useDailyScheduleStore.getState(),
-      useGraphStore.getState(),
-      useLifeMapStore.getState(),
-    ];
-    const syncEnabled = stores.some((state) => state.syncEnabled);
-    const allConnected = [timelineLiveStatus, ebbLiveStatus, dailyLiveStatus, graphLiveStatus, lifeMapLiveStatus]
-      .every((status) => status === 'connected');
-    if (syncEnabled && !allConnected) return;
-    const today = dayjs().format('YYYY-MM-DD');
-    const key = 'smart-line-last-auto-snapshot-date';
-    if (localStorage.getItem(key) === today) return;
-    createLocalSnapshot('每日自动快照')
-      .then(() => localStorage.setItem(key, today))
-      .catch((error) => console.warn('[workspace] 自动快照失败：', error));
+    const AUTO_SNAPSHOT_INTERVAL_MS = 6 * 60 * 60 * 1000;
+    const LAST_AUTO_SNAPSHOT_KEY = 'smart-line-last-auto-snapshot-at';
+    let disposed = false;
+    let inFlight = false;
+    const maybeSaveRecoveryPoint = () => {
+      if (disposed || inFlight) return;
+      const stores = [
+        useTimelineStore.getState(),
+        useEbbStore.getState(),
+        useDailyScheduleStore.getState(),
+        useGraphStore.getState(),
+        useLifeMapStore.getState(),
+      ];
+      const syncEnabled = stores.some((state) => state.syncEnabled);
+      const allConnected = [timelineLiveStatus, ebbLiveStatus, dailyLiveStatus, graphLiveStatus, lifeMapLiveStatus]
+        .every((status) => status === 'connected');
+      if (syncEnabled && !allConnected) return;
+      const last = Number(localStorage.getItem(LAST_AUTO_SNAPSHOT_KEY) ?? 0);
+      if (Number.isFinite(last) && Date.now() - last < AUTO_SNAPSHOT_INTERVAL_MS) return;
+      inFlight = true;
+      createLocalSnapshot('自动恢复点')
+        .then(() => localStorage.setItem(LAST_AUTO_SNAPSHOT_KEY, String(Date.now())))
+        .catch((error) => console.warn('[workspace] 自动快照失败：', error))
+        .finally(() => { inFlight = false; });
+    };
+    maybeSaveRecoveryPoint();
+    const timer = window.setInterval(maybeSaveRecoveryPoint, 15 * 60 * 1000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
   }, [ready, timelineLiveStatus, ebbLiveStatus, dailyLiveStatus, graphLiveStatus, lifeMapLiveStatus]);
 
 }
