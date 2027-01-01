@@ -29,6 +29,7 @@ import {
   getPendingWorkspaceSyncToken,
   listWorkspaceConflicts,
   markWorkspaceConflictResolved,
+  slimResolvedWorkspaceConflict,
   readPendingWorkspaceSync,
   setWorkspaceConnectionMutationCapture,
   setWorkspaceQueueSuppressed,
@@ -2116,6 +2117,15 @@ async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflic
       'remote-hydration',
     );
     await markWorkspaceConflictResolved(conflict.id, 'current');
+    // The resolved copy is recovery data only: drop fields that already match
+    // the confirmed cloud values so the copy keeps just recoverable content.
+    // This is best-effort cleanup and must never abort the flush after the
+    // conflict is already resolved and confirmed in the cloud.
+    try {
+      await slimResolvedWorkspaceConflict(conflict.id, confirmedFields);
+    } catch (error) {
+      console.warn('[workspace-sync] 已解决冲突副本瘦身失败（不影响同步）：', error);
+    }
     recoveredApplied += conflictKeys.length;
   }
   const unresolvedActiveConflict = (await listWorkspaceConflicts())

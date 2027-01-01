@@ -17,13 +17,17 @@ import {
   runWorkspaceMutationWithOrigin,
   type WorkspaceMutationOrigin,
 } from './workspaceMutationOrigin';
+import { workspaceValuesEqual } from './workspaceSyncCore';
 import {
   broadcastWorkspaceFields,
+  clearResolvedWorkspaceConflicts,
+  deleteResolvedWorkspaceConflict,
   isWorkspaceConnectionMutationCaptureActive,
   isWorkspaceQueueSuppressed,
   isWorkspaceSystemMutationSuppressed,
   listWorkspaceConflicts,
   markWorkspaceConflictResolved,
+  mergeConflictCopyIntoCurrent,
   queueWorkspaceFields,
   readPendingWorkspaceSync,
   replaceWorkspaceConflictPending,
@@ -51,6 +55,52 @@ export {
   type WorkspaceStorageField,
 } from './workspaceSyncQueueCore';
 export { acknowledgeAppliedWorkspaceSync } from './workspaceSyncQueueCore';
+
+/** Reads the current in-memory workspace values for the requested fields. */
+export function readCurrentWorkspaceFields(
+  fields: WorkspaceStorageField[],
+): Partial<Record<WorkspaceStorageField, unknown>> {
+  const timeline = useTimelineStore.getState();
+  const ebb = useEbbStore.getState();
+  const daily = useDailyScheduleStore.getState();
+  const graph = useGraphStore.getState();
+  const lifeMap = useLifeMapStore.getState();
+  const source: Partial<Record<WorkspaceStorageField, unknown>> = {
+    tasks: timeline.tasks,
+    groups: timeline.groups,
+    notes: timeline.notes,
+    milestones: timeline.milestones,
+    lifeStages: timeline.lifeStages,
+    ...Object.fromEntries(LIFE_MAP_FIELDS.map((key) => [key, lifeMap[key]])),
+    reviewTasks: ebb.reviewTasks,
+    inboxItems: ebb.inboxItems,
+    outlineNodes: ebb.outlineNodes,
+    ebbSettings: ebb.ebbSettings,
+    schedules: daily.schedules,
+    nodes: graph.nodes,
+  };
+  return Object.fromEntries(
+    fields.filter((field) => Object.prototype.hasOwnProperty.call(source, field))
+      .map((field) => [field, source[field]]),
+  );
+}
+
+/** Compares copy fields against the current workspace values.
+ * `fieldDiffs[field]` is true when the copy equals the current value. */
+export function compareConflictCopyWithCurrent(
+  picked: Partial<Record<WorkspaceStorageField, unknown>>,
+): { fieldDiffs: Record<string, boolean>; hasDifference: boolean } {
+  const current = readCurrentWorkspaceFields(Object.keys(picked) as WorkspaceStorageField[]);
+  const fieldDiffs: Record<string, boolean> = {};
+  let hasDifference = false;
+  for (const [fieldKey, value] of Object.entries(picked)) {
+    const field = fieldKey as WorkspaceStorageField;
+    const same = workspaceValuesEqual(value, current[field]);
+    fieldDiffs[field] = same;
+    if (!same) hasDifference = true;
+  }
+  return { fieldDiffs, hasDifference };
+}
 
 export async function applyWorkspaceFields(
   fields: Partial<Record<WorkspaceStorageField, unknown>>,
@@ -217,17 +267,22 @@ export async function restoreWorkspaceConflictFields(
   if (!conflict) throw new Error('冲突副本不存在。');
   const pickedFields = Object.fromEntries(Object.entries(conflict.pending.fields).filter(([key]) => selectedSet.has(key as WorkspaceStorageField))) as Partial<Record<WorkspaceStorageField, unknown>>;
   if (Object.keys(pickedFields).length === 0) throw new Error('所选字段已不在冲突副本中。');
+  // Entity-level restore: merge the copy into the current workspace instead of
+  // blindly overwriting whole fields, so recovering lost entities never deletes
+  // newer local work.
+  const currentFields = readCurrentWorkspaceFields(Object.keys(pickedFields) as WorkspaceStorageField[]);
+  const mergedFields = mergeConflictCopyIntoCurrent(pickedFields, currentFields);
   // A conflict record is an old recovery snapshot, not the current local
   // workspace. Preserve the current complete workspace before replacing any
   // field so an accidental recovery can always be undone locally.
   await createLocalSnapshot(`恢复冲突副本前 · ${conflict.detectedAt}`);
   setWorkspaceQueueSuppressed(true);
   try {
-    await applyWorkspaceFields(pickedFields, 'restore');
+    await applyWorkspaceFields(mergedFields, 'restore');
   } finally {
     setWorkspaceQueueSuppressed(false);
   }
-  await queueWorkspaceFields(pickedFields, {}, {
+  await queueWorkspaceFields(mergedFields, {}, {
     bypassSuppression: true,
     forceFields: [...selectedSet],
     origin: 'restore',
@@ -255,6 +310,27 @@ export async function discardWorkspaceConflict(id: string): Promise<void> {
   if (conflict.status === 'active') await markWorkspaceConflictResolved(id, 'current');
   else return;
   window.dispatchEvent(new CustomEvent(WORKSPACE_QUEUE_EVENT));
+}
+
+/** Deletes one resolved recovery copy. Active conflicts must be handled in the
+ * sync dialog first and are never deleted here. */
+export async function discardResolvedWorkspaceConflict(id: string): Promise<void> {
+  const conflicts = await listWorkspaceConflicts();
+  const conflict = conflicts.find((item) => item.id === id);
+  if (!conflict) return;
+  if (conflict.status === 'active') {
+    throw new Error('这是待处理冲突，请先在同步面板中确认保留哪一端，再清理副本。');
+  }
+  const removed = await deleteResolvedWorkspaceConflict(id);
+  if (removed) window.dispatchEvent(new CustomEvent(WORKSPACE_QUEUE_EVENT));
+}
+
+/** Deletes all resolved recovery copies. Active conflicts are preserved.
+ * Returns how many copies were removed. */
+export async function discardAllResolvedWorkspaceConflicts(): Promise<number> {
+  const removed = await clearResolvedWorkspaceConflicts();
+  if (removed > 0) window.dispatchEvent(new CustomEvent(WORKSPACE_QUEUE_EVENT));
+  return removed;
 }
 
 function readUnifiedWorkspaceRoomId(): string | null {

@@ -1,5 +1,10 @@
 import { createScopedStorage } from '@/utils/persistence';
-import { hashWorkspaceValue, isWorkspaceRevisionSuperseded, mergeWorkspaceFieldChanges } from './workspaceSyncCore';
+import {
+  hashWorkspaceValue,
+  isWorkspaceRevisionSuperseded,
+  mergeWorkspaceFieldChanges,
+  workspaceValuesEqual,
+} from './workspaceSyncCore';
 import {
   canWorkspaceMutationEnqueue,
   type WorkspaceMutationOrigin,
@@ -55,14 +60,146 @@ function normalizedConflict(record: WorkspaceConflictRecord): WorkspaceConflictR
   };
 }
 
-function retainWorkspaceConflictRecords(records: WorkspaceConflictRecord[]): WorkspaceConflictRecord[] {
+/** Resolved recovery copies retained per workspace queue (newest first). */
+export const MAX_RESOLVED_WORKSPACE_CONFLICTS = 20;
+/** Resolved copies older than this many days are flagged for cleanup in the UI. */
+export const RESOLVED_CONFLICT_RETENTION_DAYS = 30;
+
+/** Canonical JSON serialization: key order independent and deterministic, so
+ * equal field content always produces the same fingerprint. */
+function canonicalWorkspaceJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalWorkspaceJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, item]) => item !== undefined)
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalWorkspaceJson(item)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+function conflictContentFingerprint(record: WorkspaceConflictRecord): string {
+  return canonicalWorkspaceJson(record.pending?.fields ?? {});
+}
+
+/**
+ * Generation-side dedupe for conflict copies: identical content never creates a
+ * second record. An existing active record with the same content is refreshed
+ * (newest pending snapshot, current timestamp); identical content that was
+ * already resolved stays resolved and no new record is created.
+ */
+export function upsertWorkspaceConflictRecord(
+  records: WorkspaceConflictRecord[],
+  incoming: WorkspaceConflictRecord,
+): { records: WorkspaceConflictRecord[]; deduped: boolean } {
+  const fingerprint = conflictContentFingerprint(incoming);
+  const match = records.find((record) => conflictContentFingerprint(record) === fingerprint);
+  if (!match) {
+    return { records: retainWorkspaceConflictRecords([incoming, ...records]), deduped: false };
+  }
+  if (normalizedConflict(match).status !== 'active') {
+    return { records, deduped: true };
+  }
+  return {
+    records: retainWorkspaceConflictRecords(records.map((record) => (
+      record.id === match.id
+        ? { ...record, detectedAt: incoming.detectedAt, remoteUpdatedAt: incoming.remoteUpdatedAt, pending: incoming.pending }
+        : record
+    ))),
+    deduped: true,
+  };
+}
+
+export function retainWorkspaceConflictRecords(records: WorkspaceConflictRecord[]): WorkspaceConflictRecord[] {
   const normalized = records.map(normalizedConflict);
   const active = normalized.filter((record) => record.status === 'active');
   const history = normalized
     .filter((record) => record.status !== 'active')
-    .sort((left, right) => (right.resolvedAt ?? right.detectedAt).localeCompare(left.resolvedAt ?? left.detectedAt))
-    .slice(0, 200);
-  return [...active, ...history];
+    .sort((left, right) => (right.resolvedAt ?? right.detectedAt).localeCompare(left.resolvedAt ?? left.detectedAt));
+  // Resolved copies are recovery data: dedupe identical content (keep newest)
+  // and keep only the newest slice under the retention cap. Active records are
+  // never deduped or capped here.
+  const seen = new Set<string>();
+  const deduped = history.filter((record) => {
+    const fingerprint = conflictContentFingerprint(record);
+    if (seen.has(fingerprint)) return false;
+    seen.add(fingerprint);
+    return true;
+  });
+  return [...active, ...deduped.slice(0, MAX_RESOLVED_WORKSPACE_CONFLICTS)];
+}
+
+/** Drops resolved-record fields that are identical to the confirmed current
+ * values, so a resolved copy only stores what is actually recoverable. */
+export function slimResolvedWorkspaceConflictRecord(
+  record: WorkspaceConflictRecord,
+  currentFields: Partial<Record<WorkspaceStorageField, unknown>>,
+): WorkspaceConflictRecord {
+  const keptKeys = new Set(Object.entries(record.pending.fields)
+    .filter(([key, value]) => (
+      !Object.prototype.hasOwnProperty.call(currentFields, key)
+      || !workspaceValuesEqual(value, currentFields[key as WorkspaceStorageField])
+    ))
+    .map(([key]) => key));
+  const fields = Object.fromEntries(Object.entries(record.pending.fields).filter(([key]) => keptKeys.has(key)));
+  const baseFields = Object.fromEntries(Object.entries(record.pending.baseFields ?? {}).filter(([key]) => keptKeys.has(key)));
+  const baseHashes = Object.fromEntries(Object.entries(record.pending.baseHashes ?? {}).filter(([key]) => keptKeys.has(key)));
+  return {
+    ...record,
+    pending: {
+      ...record.pending,
+      fields,
+      baseFields,
+      baseHashes,
+      forceFields: record.pending.forceFields?.filter((field) => keptKeys.has(field)),
+    },
+  };
+}
+
+function isPlainObjectRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function mergeEntityArrays(current: unknown[], copy: unknown[]): unknown[] {
+  const copyHasIds = copy.every((entity) => isPlainObjectRecord(entity) && typeof entity.id === 'string');
+  if (!copyHasIds) return copy;
+  const currentHasIds = current.some((entity) => isPlainObjectRecord(entity) && typeof entity.id === 'string');
+  if (!currentHasIds) return copy;
+  const copyById = new Map(copy.map((entity) => [(entity as Record<string, unknown>).id as string, entity]));
+  const currentIds = new Set<string>();
+  const mergedCurrent = current.map((entity) => {
+    const id = isPlainObjectRecord(entity) && typeof entity.id === 'string' ? entity.id : null;
+    if (id) currentIds.add(id);
+    return id && copyById.has(id) ? copyById.get(id) : entity;
+  });
+  const appended = copy.filter((entity) => !currentIds.has((entity as Record<string, unknown>).id as string));
+  return [...mergedCurrent, ...appended];
+}
+
+/**
+ * Entity-level merge between a conflict copy and the current workspace:
+ * entity arrays merge by `id` (copy entities override same-id ones, missing
+ * ones are appended back), schedule days merge per date, everything else
+ * (settings objects etc.) replaces wholesale. Current entities absent from the
+ * copy are never deleted.
+ */
+export function mergeConflictCopyIntoCurrent(
+  picked: Partial<Record<WorkspaceStorageField, unknown>>,
+  current: Partial<Record<WorkspaceStorageField, unknown>>,
+): Partial<Record<WorkspaceStorageField, unknown>> {
+  const merged: Partial<Record<WorkspaceStorageField, unknown>> = {};
+  for (const [fieldKey, copyValue] of Object.entries(picked)) {
+    const field = fieldKey as WorkspaceStorageField;
+    const currentValue = current[field];
+    if (Array.isArray(copyValue) && Array.isArray(currentValue)) {
+      merged[field] = mergeEntityArrays(currentValue, copyValue);
+    } else if (field === 'schedules' && isPlainObjectRecord(copyValue) && isPlainObjectRecord(currentValue)) {
+      merged[field] = { ...currentValue, ...copyValue };
+    } else {
+      merged[field] = copyValue;
+    }
+  }
+  return merged;
 }
 
 export interface QueueWorkspaceFieldOptions {
@@ -379,7 +516,7 @@ export function queueWorkspaceFields(
     recordWorkspaceLocalSaved(Date.now() - localSaveStartedAt);
     if (existing && conflictingFields.length > 0) {
       const conflicts = await queueStorage.getItem<WorkspaceConflictRecord[]>(CONFLICTS_KEY) ?? [];
-      await queueStorage.setItem(CONFLICTS_KEY, retainWorkspaceConflictRecords([{
+      const upsert = upsertWorkspaceConflictRecord(conflicts, {
         id: crypto.randomUUID(),
         detectedAt: now,
         remoteUpdatedAt: existing.updatedAt,
@@ -387,8 +524,9 @@ export function queueWorkspaceFields(
         pending: incoming,
         remoteFields: Object.fromEntries(conflictingFields.map((field) => [field, existing.fields[field]])),
         conflictingFields,
-      }, ...conflicts]));
-      window.dispatchEvent(new CustomEvent(WORKSPACE_QUEUE_ERROR_EVENT, {
+      });
+      await queueStorage.setItem(CONFLICTS_KEY, upsert.records);
+      if (!upsert.deduped) window.dispatchEvent(new CustomEvent(WORKSPACE_QUEUE_ERROR_EVENT, {
         detail: {
           kind: 'flush_failed',
           message: '检测到两个标签页同时修改同一内容；两个版本均已保留，请在同步设置中处理。',
@@ -541,7 +679,7 @@ export async function preserveWorkspaceConflict(
 ): Promise<void> {
   await withQueueStorageLock(async () => {
     const conflicts = await queueStorage.getItem<WorkspaceConflictRecord[]>(CONFLICTS_KEY) ?? [];
-    const record: WorkspaceConflictRecord = {
+    const upsert = upsertWorkspaceConflictRecord(conflicts, {
       id: crypto.randomUUID(),
       detectedAt: new Date().toISOString(),
       remoteUpdatedAt,
@@ -549,10 +687,10 @@ export async function preserveWorkspaceConflict(
       pending,
       remoteFields,
       conflictingFields,
-    };
+    });
     // Conflict records are recovery data. Keep active and resolved entries;
-    // retention cleanup requires a later, explicitly accepted policy stage.
-    await queueStorage.setItem(CONFLICTS_KEY, retainWorkspaceConflictRecords([record, ...conflicts]));
+    // identical content is deduped by upsertWorkspaceConflictRecord.
+    await queueStorage.setItem(CONFLICTS_KEY, upsert.records);
   });
 }
 
@@ -773,5 +911,47 @@ export async function replaceWorkspaceConflictPending(
           ? { ...item, pending }
           : { ...item, status: 'resolved', resolvedAt, resolution: 'manual' }),
     ));
+  });
+}
+
+/** Deletes one resolved recovery copy. Active conflict records are protected
+ * and must be resolved through the normal UI flow first. */
+export async function deleteResolvedWorkspaceConflict(id: string): Promise<boolean> {
+  return withQueueStorageLock(async () => {
+    const conflicts = await queueStorage.getItem<WorkspaceConflictRecord[]>(CONFLICTS_KEY) ?? [];
+    const target = conflicts.find((item) => item.id === id);
+    if (!target || normalizedConflict(target).status === 'active') return false;
+    await queueStorage.setItem(CONFLICTS_KEY, retainWorkspaceConflictRecords(
+      conflicts.filter((item) => item.id !== id),
+    ));
+    return true;
+  });
+}
+
+/** Deletes every resolved recovery copy. Active conflict records are kept.
+ * Returns how many copies were removed. */
+export async function clearResolvedWorkspaceConflicts(): Promise<number> {
+  return withQueueStorageLock(async () => {
+    const conflicts = await queueStorage.getItem<WorkspaceConflictRecord[]>(CONFLICTS_KEY) ?? [];
+    const remaining = conflicts.filter((item) => normalizedConflict(item).status === 'active');
+    const removed = conflicts.length - remaining.length;
+    if (removed > 0) await queueStorage.setItem(CONFLICTS_KEY, retainWorkspaceConflictRecords(remaining));
+    return removed;
+  });
+}
+
+/** After an automatic resolution, strip resolved-copy fields that are identical
+ * to the confirmed current values so only recoverable differences remain. */
+export async function slimResolvedWorkspaceConflict(
+  id: string,
+  currentFields: Partial<Record<WorkspaceStorageField, unknown>>,
+): Promise<void> {
+  await withQueueStorageLock(async () => {
+    const conflicts = await queueStorage.getItem<WorkspaceConflictRecord[]>(CONFLICTS_KEY) ?? [];
+    await queueStorage.setItem(CONFLICTS_KEY, retainWorkspaceConflictRecords(conflicts.map((item) => (
+      item.id === id && normalizedConflict(item).status !== 'active'
+        ? slimResolvedWorkspaceConflictRecord(item, currentFields)
+        : item
+    ))));
   });
 }

@@ -249,7 +249,7 @@ test('restoring an old conflict marks only selected fields for one-way cloud rep
   });
 });
 
-test('ordinary UI reports active conflicts and keeps resolved recovery copies read-only', async ({ page }) => {
+test('ordinary UI reports active conflicts and archives resolved recovery copies', async ({ page }) => {
   await waitForApp(page);
 
   const before = await page.evaluate(async () => {
@@ -308,13 +308,17 @@ test('ordinary UI reports active conflicts and keeps resolved recovery copies re
     await queue.markWorkspaceConflictResolved(active.id, 'current');
     window.dispatchEvent(new CustomEvent(queue.WORKSPACE_QUEUE_EVENT));
   });
-  await expect(dialog.getByText(/历史副本 1/)).toBeVisible();
-  const recovery = dialog.getByRole('region', { name: '历史恢复副本' });
+  await expect(dialog.getByText(/历史恢复副本（1）/)).toBeVisible();
+  const recovery = dialog.getByRole('region', { name: '历史恢复副本归档' });
+  await expect(recovery).toBeVisible();
+  await recovery.locator('summary').click();
   await expect(recovery).toContainText('不代表当前仍有同步故障');
   await expect(recovery.getByRole('checkbox')).toHaveCount(0);
-  await expect(recovery.getByRole('button', { name: '需要从旧副本找回数据' })).toBeVisible();
-  await expect(recovery.getByRole('button', { name: /删除/ })).toHaveCount(0);
-  await recovery.getByRole('button', { name: '需要从旧副本找回数据' }).click();
+  await expect(recovery.getByRole('button', { name: '查看可恢复数据' })).toBeVisible();
+  await expect(recovery.getByRole('button', { name: '删除此副本' })).toBeVisible();
+  await expect(recovery.getByRole('button', { name: '导出全部副本' })).toBeVisible();
+  await expect(recovery.getByRole('button', { name: '清理全部历史副本' })).toBeVisible();
+  await recovery.getByRole('button', { name: '查看可恢复数据' }).click();
   await expect(dialog.getByRole('region', { name: '选择恢复数据' }).getByRole('checkbox')).toHaveCount(1);
   await dialog.getByRole('region', { name: '选择恢复数据' }).getByRole('button', { name: '取消' }).click();
   await expect(page.locator('.workspace-sync-status')).toHaveAttribute('data-sync-state', 'pending');

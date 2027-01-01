@@ -27,8 +27,8 @@ import { requestConfirmation } from '@/services/confirmation';
 import { isCurrentTabSyncLeader, readWorkspaceTabLeadershipEpoch } from '@/services/workspaceTabCoordinator';
 import { createCurrentWorkspaceAuditReport, downloadCurrentWorkspaceAuditReport } from '@/services/workspaceAudit';
 import type { WorkspaceAuditReport } from '@/services/workspaceAuditCore';
-import { discardWorkspaceConflict, listWorkspaceConflicts, readPendingWorkspaceSync, restoreWorkspaceConflictFields, type WorkspaceConflictRecord } from '@/services/workspaceOfflineQueue';
-import { WORKSPACE_QUEUE_EVENT, type WorkspaceStorageField } from '@/services/workspaceSyncQueueCore';
+import { compareConflictCopyWithCurrent, discardAllResolvedWorkspaceConflicts, discardResolvedWorkspaceConflict, discardWorkspaceConflict, listWorkspaceConflicts, readPendingWorkspaceSync, restoreWorkspaceConflictFields, type WorkspaceConflictRecord } from '@/services/workspaceOfflineQueue';
+import { readWorkspaceQueueSafetySnapshot, RESOLVED_CONFLICT_RETENTION_DAYS, WORKSPACE_QUEUE_EVENT, type WorkspaceStorageField } from '@/services/workspaceSyncQueueCore';
 import { useShallow } from 'zustand/react/shallow';
 
 interface SyncDialogProps { onClose: () => void }
@@ -47,6 +47,54 @@ function describeExport(): string {
   if (d <= 0) return '今天已经导出过';
   if (d === 1) return '昨天导出过';
   return `${d} 天前导出过${d >= 7 ? '，建议重新导出' : ''}`;
+}
+
+const FIELD_LABELS: Partial<Record<WorkspaceStorageField, string>> = {
+  tasks: '项目任务', groups: '项目分组', notes: '便签', milestones: '里程碑', lifeStages: '人生阶段',
+  lifeMapAreas: '人生地图 · 领域', lifeMapPlanGroups: '人生地图 · 计划分组', lifeMapStages: '人生地图 · 时期',
+  lifeMapThemes: '人生地图 · 主题', lifeMapGoals: '人生地图 · 目标', lifeMapSystems: '人生地图 · 系统',
+  lifeMapSystemCheckIns: '人生地图 · 打卡', lifeMapEvents: '人生地图 · 事件', lifeMapFocuses: '人生地图 · 专注',
+  lifeMapNotes: '人生地图 · 笔记', lifeMapReviews: '人生地图 · 复盘',
+  reviewTasks: '复习任务', inboxItems: '复习收件箱', outlineNodes: '复习大纲', ebbSettings: '复习设置',
+  schedules: '每日安排', nodes: '知识节点',
+};
+
+const MODULE_LABELS: Record<string, string> = {
+  timeline: '项目规划', lifeMap: '人生地图', ebb: '艾宾浩斯复习', daily: '每日安排', graph: '知识大盘',
+};
+
+function conflictFieldLabels(conflict: WorkspaceConflictRecord): string {
+  const fields = Object.keys(conflict.pending.fields) as WorkspaceStorageField[];
+  const labels = fields.map((field) => FIELD_LABELS[field] ?? field);
+  return labels.length > 0 ? labels.join('、') : '无数据字段';
+}
+
+function conflictModuleLabels(conflict: WorkspaceConflictRecord): string {
+  const fields = Object.keys(conflict.pending.fields) as WorkspaceStorageField[];
+  const covered = new Set<WorkspaceStorageField>(Object.values(workspaceSyncModuleFields).flat());
+  const modules: string[] = [];
+  for (const [module, moduleFields] of Object.entries(workspaceSyncModuleFields)) {
+    if (fields.some((field) => (moduleFields as WorkspaceStorageField[]).includes(field))) {
+      modules.push(MODULE_LABELS[module] ?? module);
+    }
+  }
+  if (fields.some((field) => !covered.has(field))) modules.push('其他');
+  return modules.length > 0 ? modules.join('、') : '未知模块';
+}
+
+function conflictCopySizeKb(conflict: WorkspaceConflictRecord): string {
+  try { return (JSON.stringify(conflict.pending.fields).length / 1024).toFixed(1); } catch { return '?'; }
+}
+
+function conflictResolutionLabel(conflict: WorkspaceConflictRecord): string {
+  if (conflict.status === 'discarded') return '已确认保留当前数据';
+  return conflict.resolution === 'manual' ? '曾被手动恢复过' : '自动裁决，保留了当前数据';
+}
+
+function formatConflictTime(value: string | undefined): string {
+  if (!value) return '未知时间';
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString('zh-CN');
 }
 
 const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
@@ -77,6 +125,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const [showIssues, setShowIssues] = useState(false);
   const [recoveryId, setRecoveryId] = useState<string | null>(null);
   const [recoveryFields, setRecoveryFields] = useState<string[]>([]);
+  const [recoveryDiffs, setRecoveryDiffs] = useState<Record<string, boolean> | null>(null);
   const [report, setReport] = useState<WorkspaceAuditReport | null>(null);
   const [snapshots, setSnapshots] = useState<WorkspaceSnapshot[]>([]);
   const [arch, setArch] = useState(readWorkspaceSyncSettings);
@@ -190,6 +239,10 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const activeConflicts = conflicts.filter((c) => c.status !== 'resolved');
   const pendingCount = pendingFields?.length ?? 0;
   const historicalConflicts = conflicts.filter((c) => c.status === 'resolved');
+  const staleRetentionCutoff = Date.now() - RESOLVED_CONFLICT_RETENTION_DAYS * 86400000;
+  const staleHistoricalCount = historicalConflicts
+    .filter((c) => new Date(c.resolvedAt ?? c.detectedAt).getTime() < staleRetentionCutoff).length;
+  const latestHistorical = historicalConflicts[0];
   const blockers = report?.integrity.blockerCount ?? 0;
   const warnings = report?.integrity.warningCount ?? 0;
   const needAttention = activeConflicts.length + pendingCount + blockers + Number(Boolean(activationConflict));
@@ -360,15 +413,87 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
     } catch (e) { setMessage(e instanceof Error ? e.message : '导出失败。'); }
   }, []);
 
+  const openRecoveryPicker = (conflict: WorkspaceConflictRecord) => {
+    const { fieldDiffs, hasDifference } = compareConflictCopyWithCurrent(conflict.pending.fields);
+    if (!hasDifference) {
+      setMessage('该副本的数据与当前工作区完全一致，无需恢复。');
+      return;
+    }
+    setRecoveryDiffs(fieldDiffs);
+    setRecoveryId(conflict.id);
+    setRecoveryFields(Object.keys(conflict.pending.fields).filter((field) => fieldDiffs[field] === false));
+    setMessage('已默认勾选与当前数据不同的字段；恢复按实体合并，不会删除副本中没有的内容。');
+  };
+
   const handleRecovery = async (id: string) => {
     try {
       await restoreWorkspaceConflictFields(id, recoveryFields as Parameters<typeof restoreWorkspaceConflictFields>[1]);
       setRecoveryId(null);
       setRecoveryFields([]);
+      setRecoveryDiffs(null);
       setConflicts(await listWorkspaceConflicts());
       setMessage('已恢复所选数据，恢复前内容已保存为本地快照。');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '恢复失败。');
+    }
+  };
+
+  const handleDeleteHistoricalConflict = async (conflict: WorkspaceConflictRecord) => {
+    if (!await requestConfirmation({
+      title: '删除历史副本',
+      message: `将删除 ${formatConflictTime(conflict.resolvedAt ?? conflict.detectedAt)} 留下的恢复副本（${conflictModuleLabels(conflict)}），删除后无法恢复。建议先导出全部副本。`,
+      confirmLabel: '确认删除',
+      tone: 'warning',
+    })) return;
+    try {
+      await discardResolvedWorkspaceConflict(conflict.id);
+      setConflicts(await listWorkspaceConflicts());
+      if (recoveryId === conflict.id) { setRecoveryId(null); setRecoveryFields([]); setRecoveryDiffs(null); }
+      setMessage('已删除该历史副本。');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '删除失败。');
+    }
+  };
+
+  const handleClearHistoricalConflicts = async () => {
+    if (historicalConflicts.length === 0) return;
+    if (!await requestConfirmation({
+      title: '清理历史副本',
+      message: `将删除全部 ${historicalConflicts.length} 条历史恢复副本，不影响当前数据和待处理冲突。建议先导出全部副本留存。`,
+      confirmLabel: '确认清理',
+      tone: 'warning',
+    })) return;
+    try {
+      const removed = await discardAllResolvedWorkspaceConflicts();
+      setConflicts(await listWorkspaceConflicts());
+      setRecoveryId(null);
+      setRecoveryFields([]);
+      setRecoveryDiffs(null);
+      setMessage(`已清理 ${removed} 条历史副本。`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '清理失败。');
+    }
+  };
+
+  const handleExportConflictCopies = async () => {
+    try {
+      const snapshot = await readWorkspaceQueueSafetySnapshot();
+      const copies = snapshot.conflicts.filter((c) => (c.status ?? 'active') !== 'active');
+      if (copies.length === 0) { setMessage('当前没有可导出的历史副本。'); return; }
+      const blob = new Blob([JSON.stringify({
+        kind: 'smart-line-conflict-copies',
+        exportedAt: new Date().toISOString(),
+        copies,
+      }, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `smart-line-conflict-copies-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      setMessage(`已导出 ${copies.length} 条历史副本，可放心清理。`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '导出失败。');
     }
   };
 
@@ -433,21 +558,35 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
         </section>}
 
         {activeConflicts.length > 0 && <p style={{ margin: '0 20px 12px' }}>冲突待处理 {activeConflicts.length}</p>}
-        {historicalConflicts.length > 0 && <p style={{ margin: '0 20px 12px' }}>历史副本 {historicalConflicts.length}</p>}
         {showIssues && activeConflicts.map((conflict) => <section key={conflict.id} role="region" aria-label="当前同步冲突" style={{ margin: '0 20px 14px' }}>
           <strong>当前同步冲突</strong><p>检测于 {new Date(conflict.detectedAt).toLocaleString('zh-CN')}，请确认要保留的数据。</p>
-          <button type="button" onClick={() => { setRecoveryId(conflict.id); setRecoveryFields(Object.keys(conflict.pending.fields)); }}>从旧副本找回数据</button>
+          <button type="button" onClick={() => openRecoveryPicker(conflict)}>从旧副本找回数据</button>
           <button type="button" onClick={() => void discardWorkspaceConflict(conflict.id).then(() => listWorkspaceConflicts().then(setConflicts)).catch((error: Error) => setMessage(error.message))}>保留当前数据</button>
         </section>)}
-        {historicalConflicts.map((conflict) => <section key={conflict.id} role="region" aria-label="历史恢复副本" style={{ margin: '0 20px 14px' }}>
-          <strong>历史恢复副本</strong><p>这是已解决冲突时留下的副本，不代表当前仍有同步故障。</p>
-          <button type="button" onClick={() => { setRecoveryId(conflict.id); setRecoveryFields(Object.keys(conflict.pending.fields)); }}>需要从旧副本找回数据</button>
-        </section>)}
+        {historicalConflicts.length > 0 && <details style={{ margin: '0 20px 14px', border: '1px solid var(--ui-border)', borderRadius: 10, padding: '8px 12px', fontSize: 13 }} role="region" aria-label="历史恢复副本归档">
+          <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+            历史恢复副本（{historicalConflicts.length}）· 最近 {formatConflictTime(latestHistorical?.resolvedAt ?? latestHistorical?.detectedAt)}
+          </summary>
+          <p style={{ color: 'var(--ui-text-muted)' }}>已解决冲突时留存的恢复副本，不代表当前仍有同步故障。</p>
+          {staleHistoricalCount > 0 && <p>其中 {staleHistoricalCount} 条已超过 {RESOLVED_CONFLICT_RETENTION_DAYS} 天，建议先导出再清理。</p>}
+          {historicalConflicts.map((conflict) => <section key={conflict.id} style={{ borderTop: '1px solid var(--ui-border)', marginTop: 6, paddingTop: 8 }}>
+            <strong>{conflictModuleLabels(conflict)}</strong>
+            <p style={{ margin: '4px 0' }}>检测于 {formatConflictTime(conflict.detectedAt)} · 解决于 {formatConflictTime(conflict.resolvedAt ?? conflict.detectedAt)} · {conflictResolutionLabel(conflict)} · 约 {conflictCopySizeKb(conflict)} KB</p>
+            <p style={{ margin: '4px 0', color: 'var(--ui-text-muted)' }}>包含字段：{conflictFieldLabels(conflict)}</p>
+            <button type="button" disabled={Object.keys(conflict.pending.fields).length === 0} onClick={() => openRecoveryPicker(conflict)}>查看可恢复数据</button>
+            <button type="button" onClick={() => void handleDeleteHistoricalConflict(conflict)}>删除此副本</button>
+          </section>)}
+          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+            <button type="button" className="tl-sync-backup-btn" onClick={() => void handleExportConflictCopies()}>导出全部副本</button>
+            <button type="button" className="tl-sync-backup-btn" onClick={() => void handleClearHistoricalConflicts()}>清理全部历史副本</button>
+          </div>
+        </details>}
         {recoveryId && <section role="region" aria-label="选择恢复数据" style={{ margin: '0 20px 14px' }}>
           <strong>选择要恢复的数据</strong>
-          {Object.keys(conflicts.find((item) => item.id === recoveryId)?.pending.fields ?? {}).map((field) => <label key={field} style={{ display: 'block' }}><input type="checkbox" checked={recoveryFields.includes(field)} onChange={(event) => setRecoveryFields((fields) => event.target.checked ? [...fields, field] : fields.filter((item) => item !== field))} />{field}</label>)}
+          <p style={{ margin: '4px 0', color: 'var(--ui-text-muted)', fontSize: 12 }}>恢复时按实体合并：副本中丢失或不同的内容会被找回，当前其他内容不会被删除。恢复前会自动保存本地快照。</p>
+          {Object.keys(conflicts.find((item) => item.id === recoveryId)?.pending.fields ?? {}).map((field) => <label key={field} style={{ display: 'block' }}><input type="checkbox" checked={recoveryFields.includes(field)} onChange={(event) => setRecoveryFields((fields) => event.target.checked ? [...fields, field] : fields.filter((item) => item !== field))} />{FIELD_LABELS[field as WorkspaceStorageField] ?? field}{recoveryDiffs?.[field] === true ? ' · 与当前数据一致' : ' · 与当前数据不同'}</label>)}
           <button type="button" disabled={recoveryFields.length === 0} onClick={() => void handleRecovery(recoveryId)}>恢复所选数据</button>
-          <button type="button" onClick={() => setRecoveryId(null)}>取消</button>
+          <button type="button" onClick={() => { setRecoveryId(null); setRecoveryDiffs(null); }}>取消</button>
         </section>}
 
         <section style={{ margin: '0 20px 14px', border: '1px solid var(--ui-border)', borderRadius: 10 }}>
