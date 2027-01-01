@@ -28,7 +28,10 @@ const ContextMenu: FC<ContextMenuProps> = ({ x, y, items, onClose }) => {
     };
 
     // P3 D-6：mouseup 作为兜底，避免某些浏览器 mousedown 与 dragstart 事件交错时不触发关闭
+    // 只处理主键（左键）：Linux 上右键的顺序是 contextmenu → mouseup，若把同一次右键的
+    // mouseup 当作"菜单外松开"，菜单会刚打开就被关掉。
     const handleMouseUp = (e: MouseEvent) => {
+      if (e.button !== 0) return;
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         onClose();
       }

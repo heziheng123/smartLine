@@ -141,6 +141,37 @@ test('permanent task deletion requires confirmation and leaves no recycle entry'
   await expect(page.locator('.ds-item').filter({ hasText: 'E2E完成撤销任务' })).toHaveCount(0);
 });
 
+test('context menu stays open when contextmenu fires before mouseup (Linux order)', async ({ page }) => {
+  await page.getByRole('tab', { name: '项目规划' }).click();
+  const project = page.locator('.tl-seg').filter({ hasText: 'E2E项目' }).first();
+  await expect(project).toBeVisible();
+  // Linux Chromium 右键按下时先触发 contextmenu 再触发 mouseup，
+  // Windows 则是 mouseup 之后才触发 contextmenu。菜单不能把同一次右键的
+  // mouseup 当成"菜单外松开"而立刻关闭。
+  await project.evaluate(async (element) => {
+    const rect = element.getBoundingClientRect();
+    const init = {
+      bubbles: true,
+      cancelable: true,
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top + rect.height / 2,
+      button: 2,
+      buttons: 2,
+    };
+    element.dispatchEvent(new PointerEvent('pointerdown', init));
+    element.dispatchEvent(new MouseEvent('mousedown', init));
+    element.dispatchEvent(new MouseEvent('contextmenu', init));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    element.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }));
+    element.dispatchEvent(new MouseEvent('mouseup', { ...init, buttons: 0 }));
+  });
+
+  const deleteItem = page.locator('.tl-context-menu').getByRole('menuitem', { name: '删除', exact: true });
+  await expect(deleteItem).toBeVisible();
+  await deleteItem.click();
+  await expect(page.getByRole('alertdialog', { name: '永久删除任务' })).toBeVisible();
+});
+
 test('project document edits the original task block', async ({ page }) => {
   const card = await openProjectTaskCard(page);
   await expect(card.getByRole('textbox')).toHaveValue('E2E完成撤销任务');
