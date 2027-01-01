@@ -109,10 +109,14 @@
   .tl-app--phone .tl-dock-wrapper { align-items: center; gap: 4px; }
   .tl-app--phone .tl-dock-wrapper .tl-dock { min-width: 0; width: auto; flex: 1 1 auto; padding-inline: 4px; }
 }
-@media (max-width: 359px) {
+/* The dock keeps seven 44px touch targets: move the appearance button above
+   the dock on narrow phones, and let the dock scroll on the narrowest ones. */
+@media (max-width: 389px) {
   .tl-app--phone .tl-dock-wrapper:not(.tl-dock-wrapper--rail) .workspace-nav-actions {
     position: absolute;
     right: 0;
     bottom: calc(100% + 6px);
   }
 }
+
+/* 339px 以下由 phone.css 将按钮改为按比例分配，保证不产生横向滚动。 */

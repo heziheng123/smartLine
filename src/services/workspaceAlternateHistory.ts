@@ -74,6 +74,10 @@ export async function readWorkspaceAlternate(
   return await alternateStorage.getItem<WorkspaceAlternateRecord>('alternate:' + recoveryId);
 }
 
+export async function removeWorkspaceAlternate(recoveryId: string): Promise<void> {
+  await alternateStorage.removeItem('alternate:' + recoveryId);
+}
+
 export async function verifyWorkspaceAlternatesPersisted(recoveryIds: string[]): Promise<boolean> {
   for (const recoveryId of recoveryIds) {
     const record = await readWorkspaceAlternate(recoveryId);

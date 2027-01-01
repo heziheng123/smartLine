@@ -22,8 +22,8 @@
     width: 100%;
     min-height: 58px;
     justify-content: center;
-    gap: 2px;
-    padding: 7px 8px;
+    gap: 0;
+    padding: 7px 4px;
     border-radius: 20px;
     box-sizing: border-box;
     background: light-dark(rgba(255, 255, 255, 0.9), rgba(34, 38, 48, 0.9));
@@ -35,17 +35,17 @@
     width: 44px;
     height: 44px;
     gap: 5px;
-    flex: 0 1 44px;
-    min-width: 0;
+    flex: 0 0 44px;
+    min-width: 44px;
     border-radius: 13px;
     transition: width .18s ease, flex-basis .18s ease, background-color .18s ease;
   }
 
   .tl-app--phone .tl-dock-btn--active {
-    width: 64px;
-    flex: 0 1 64px;
-    min-width: 46px;
-    padding-inline: 9px;
+    width: 56px;
+    flex: 0 0 56px;
+    min-width: 56px;
+    padding-inline: 4px;
   }
 
   .tl-app--phone .tl-dock-btn--active .tl-dock-phone-label {
@@ -54,6 +54,21 @@
     font-size: 11px;
     font-weight: 750;
     white-space: nowrap;
+  }
+
+  /* 320px 级窄屏：七个按钮改为按比例分配，避免顶部横向溢出 */
+  @media (max-width: 339px) {
+    .tl-app--phone .tl-dock-btn {
+      flex: 1 1 0;
+      width: auto;
+      min-width: 0;
+    }
+
+    .tl-app--phone .tl-dock-btn--active {
+      flex: 1.35 1 0;
+      width: auto;
+      min-width: 0;
+    }
   }
 
   .tl-app--phone .tl-dock-active-indicator {

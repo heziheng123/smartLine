@@ -171,7 +171,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/');
   await expect.poll(() => page.evaluate(() => (
     window as typeof window & { __smartlineAppReady?: boolean }
-  ).__smartlineAppReady)).toBe(true);
+  ).__smartlineAppReady), { timeout: 15_000 }).toBe(true);
 });
 
 

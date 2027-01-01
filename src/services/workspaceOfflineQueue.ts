@@ -17,7 +17,8 @@ import {
   runWorkspaceMutationWithOrigin,
   type WorkspaceMutationOrigin,
 } from './workspaceMutationOrigin';
-import { workspaceValuesEqual } from './workspaceSyncCore';
+import { applyWorkspaceAlternateToField, workspaceValuesEqual } from './workspaceSyncCore';
+import { readWorkspaceAlternate, removeWorkspaceAlternate } from './workspaceAlternateHistory';
 import {
   broadcastWorkspaceFields,
   clearResolvedWorkspaceConflicts,
@@ -55,6 +56,7 @@ export {
   type WorkspaceStorageField,
 } from './workspaceSyncQueueCore';
 export { acknowledgeAppliedWorkspaceSync } from './workspaceSyncQueueCore';
+export { listWorkspaceAlternates, type WorkspaceAlternateRecord } from './workspaceAlternateHistory';
 
 /** Reads the current in-memory workspace values for the requested fields. */
 export function readCurrentWorkspaceFields(
@@ -271,7 +273,7 @@ export async function restoreWorkspaceConflictFields(
   // blindly overwriting whole fields, so recovering lost entities never deletes
   // newer local work.
   const currentFields = readCurrentWorkspaceFields(Object.keys(pickedFields) as WorkspaceStorageField[]);
-  const mergedFields = mergeConflictCopyIntoCurrent(pickedFields, currentFields);
+  const mergedFields = mergeConflictCopyIntoCurrent(pickedFields, currentFields, conflict.conflictPaths);
   // A conflict record is an old recovery snapshot, not the current local
   // workspace. Preserve the current complete workspace before replacing any
   // field so an accidental recovery can always be undone locally.
@@ -299,6 +301,36 @@ export async function restoreWorkspaceConflictFields(
     forceFields: conflict.pending.forceFields?.filter((field) => !selectedSet.has(field)),
     updatedAt: new Date().toISOString(),
   } : null);
+}
+
+/** Re-applies one saved alternate (the local value a merge replaced) onto the
+ * current workspace at its recorded path, keeping a local snapshot first. */
+export async function restoreWorkspaceAlternate(recoveryId: string): Promise<void> {
+  const record = await readWorkspaceAlternate(recoveryId);
+  if (!record) throw new Error('这条备选版本已不存在。');
+  const field = record.field as WorkspaceStorageField;
+  const current = readCurrentWorkspaceFields([field]);
+  if (!(field in current)) throw new Error('该备选版本涉及的数据类型暂不支持找回。');
+  const result = applyWorkspaceAlternateToField(current[field], record.path, record.localValue);
+  if (!result.ok) throw new Error(result.reason);
+  await createLocalSnapshot(`恢复备选版本前 · ${record.resolvedAt}`);
+  setWorkspaceQueueSuppressed(true);
+  try {
+    await applyWorkspaceFields({ [field]: result.value }, 'restore');
+  } finally {
+    setWorkspaceQueueSuppressed(false);
+  }
+  await queueWorkspaceFields({ [field]: result.value }, {}, {
+    bypassSuppression: true,
+    forceFields: [field],
+    origin: 'restore',
+  });
+  await removeWorkspaceAlternate(recoveryId);
+}
+
+/** Drops one saved alternate without changing the current workspace. */
+export async function discardWorkspaceAlternate(recoveryId: string): Promise<void> {
+  await removeWorkspaceAlternate(recoveryId);
 }
 
 /** Removes a saved recovery copy without changing the current local workspace,

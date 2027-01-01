@@ -34,8 +34,20 @@ export function archiveKey(userId: string, period: string): string {
   return `users/${userId}/archives/${period}.json`;
 }
 
+export function workspaceHistoryPrefix(userId: string): string {
+  return `users/${userId}/workspace-history/`;
+}
+
 export function workspaceHistoryKey(userId: string, date: string): string {
-  return `users/${userId}/workspace-history/${date}.json`;
+  return `${workspaceHistoryPrefix(userId)}${date}.json`;
+}
+
+/** Extracts the YYYY-MM-DD date from a workspace history object key, or null
+ * when the key is not a valid daily history entry. */
+export function workspaceHistoryDateFromKey(prefix: string, key: string): string | null {
+  if (!key.startsWith(prefix) || !key.endsWith('.json')) return null;
+  const date = key.slice(prefix.length, -'.json'.length);
+  return /^\d{4}-(0[1-9]|1[0-2])-([0-2]\d|3[01])$/.test(date) ? date : null;
 }
 
 export async function readLimitedBody(body: ReadableStream<Uint8Array>, maxBytes: number): Promise<Uint8Array | null> {

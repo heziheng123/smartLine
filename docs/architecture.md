@@ -116,11 +116,17 @@ schema 演进：schema 5 引入固定项目大类；schema 6 支持全局关键�
 - **版本门禁**：远端 schema 高于本地支持版本时立即拒绝连接，防止旧客户端覆盖更新格式的数据。
 - **写入日志**（`workspaceLocalWriteJournal.ts`）：`createWorkspaceTrackedSet` 包装每个 store 的 `setState`，在 hydration 完成后捕获本地写入并送入离线队列，远端 Liveblocks 推送绕过此路径，不被误记为本地操作。
 - **离线队列**（`workspaceSyncQueueCore.ts`）：队列保存在 IndexedDB，并有 localStorage 紧急副本；每次写入生成唯一 `writeId`，清除时比对 token 防止旧 flush 误删新数据。重连后由主标签页（`workspaceTabCoordinator.ts`）执行 flush。
-- **三方合并**（`workspaceSyncCore.ts` `mergeWorkspaceValue`）：base/local/remote 三方递归合并。带 `id` 的实体数组**按实体 ID 独立合并**，设备 A 修改 task-1 与设备 B 修改 task-2 不会互相覆盖。叶节点冲突（两端都相对 base 做了不同修改且无法自动合并）记录冲突路径，整字段只有在同一叶节点真正冲突时才被标记，不会因数组中存在其他无关修改而误报。
+- **三方合并**（`workspaceSyncCore.ts` `mergeWorkspaceValue`）：base/local/remote 三方递归合并。带 `id` 的实体数组**按实体 ID 独立合并**，设备 A 修改 task-1 与设备 B 修改 task-2 不会互相覆盖。叶节点冲突（两端都相对 base 做了不同修改且无法自动合并）记录冲突路径（如 `tasks[one].title`、`tasks[task-1].blocks[block-1].header.date`），整字段只有在同一叶节点真正冲突时才被标记，不会因数组中存在其他无关修改而误报。
+- **实体/属性级冲突**：`parseWorkspaceConflictPath` 把冲突路径解析为字段 + 实体 ID + 属性链；`collectBlockedEntitiesFromConflictPaths` 归并出按字段分组的阻塞实体集合。只有冲突实体被保留为云端版本，同一字段中未冲突的实体/属性照常提交；`filterConflictingLeaves` 让冲突属性回退到云端值、其余属性保留合并结果。冲突路径记入 `WorkspaceConflictRecord.conflictPaths`，SyncDialog 以「实体 X 的 Y」展示；冲突副本恢复按属性级合并（仅替换冲突属性，其余保留当前值）。
 - **冲突副本**：无法安全合并的字段及对应的远端快照保存成 `WorkspaceConflictRecord`，用户可在 SyncDialog 中查看字段详情并选择保留哪端，不静默覆盖。已解决的副本归档在折叠的历史区：内容相同（按规范化 JSON 指纹）的副本自动去重只留最新，保留上限 20 条，超过 30 天在界面提示清理；自动裁决后剔除与云端一致字段只留可恢复差异。恢复前先与当前数据比对，无差异直接提示无需恢复；恢复按实体 `id` 合并（副本缺失的实体找回、副本外的新数据保留），而不是整字段覆盖。待处理（active）冲突永不自动删除。
 - **跨标签页协调**：`BroadcastChannel('smartline-workspace-v1')` 实时广播字段变更；写队列临界区优先使用 Web Locks API，Safari 等不支持的浏览器回退到 localStorage 租约（15s 过期 + 32ms 竞争窗口）。
 
 旧架构使用 Timeline、EBB、Daily、Graph、Life Map 五个房间。迁移读取所有旧房间、生成完整备份并比较摘要和 SHA-256；验证一致后才切换统一房间，且不删除源房间。已迁移设备的 `localStorage` 中 `smart-line-sync-architecture-v1` 为 `{"architecture":"unified"}`。
+
+- **时间点恢复**（`WorkspaceTimePoints`）：SyncDialog 主区域按时间倒序列出本地整库快照，显示相对时间与摘要，可单条导出为备份文件；「恢复到此时间点」先调用 `previewWorkspaceRestore` 展示将变更的域与实体差异，确认后自动创建一条「恢复前」快照再整体还原，并按 `restore` 来源强制推送云端，避免恢复结果被旧队列覆盖。
+- **自动恢复点**：`useWorkspaceLifecycle` 按可配置间隔（`workspaceSnapshotSettings.ts`，默认 360 分钟，范围 5 分钟–7 天，存于 `smart-line-auto-snapshot-interval-minutes`）生成自动快照；`createAutoRecoveryPoint` 比较内容 hash，与最新快照一致时不新增，避免无意义堆叠。
+- **云端每日恢复点**：R2 的 `users/{userId}/workspace-history/{YYYY-MM-DD}.json` 通过 `/api/workspace-history`（列表，按前缀分页）与 `/api/workspace-history/{date}`（读取）接入时间点面板，可直接「恢复到此天」，同样走预览 + 恢复前快照流程。
+- **被覆盖的本地修改**：自动合并时保留落败一侧到 `workspaceAlternateHistory`（键 `alternate:{recoveryId}`，上限 500）。SyncDialog 的「被覆盖的本地修改」区可按实体路径单独找回（`applyWorkspaceAlternateToField` 只回写该路径，并支持 `$order` 重排），也可忽略丢弃。
 
 ## 8. 备份、快照和归档
 
@@ -128,14 +134,14 @@ schema 演进：schema 5 引入固定项目大类；schema 6 支持全局关键�
 
 ```text
 kind: smart-line-workspace
-schemaVersion: 7
+schemaVersion: 11
 revision / exportedAt / deviceId
 timeline / lifeMap / ebb / graph / daily / settings
 ```
 
-导入验证顶层类型、唯一 ID、日期/时间、跨引用和各域结构，恢复前创建本地快照。快照拆成 header、timeline、lifeMap、ebb、graph、daily、settings 七段；支持 `CompressionStream` 时使用 gzip，相同内容块按 hash 复用，并按保留策略清理。
+导入验证顶层类型、唯一 ID、日期/时间、跨引用和各域结构，恢复前创建本地快照。快照为 format 2，按 section（header、timeline、lifeMap、ebb、graph、daily、settings）分块存储；支持 `CompressionStream` 时使用 gzip，相同内容块按 hash 复用，`retainSnapshots` 保留最新 3 个检查点、48 小时内每小时、30 天内每日及每月归档，总数上限 48。
 
-R2 归档以 GitHub 用户 ID 和 `YYYY-MM` 生成对象键。PUT 最大 10 MiB，使用 ETag 与 `If-Match`/`If-None-Match` 防止多设备覆盖。未绑定 R2 时 API 返回 503，不影响本地和 Liveblocks 功能。
+R2 归档以 GitHub 用户 ID 和 `YYYY-MM` 生成对象键（整库归档）；每日恢复点为 `workspace-history/{YYYY-MM-DD}.json`。PUT 最大 10 MiB，使用 ETag 与 `If-Match`/`If-None-Match` 防止多设备覆盖。未绑定 R2 时 API 返回 503，不影响本地和 Liveblocks 功能。
 
 ## 9. 认证与安全边界
 

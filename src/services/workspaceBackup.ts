@@ -84,7 +84,7 @@ export interface WorkspaceSnapshot {
   storedBytes?: number;
 }
 
-type SnapshotSection = 'header' | 'timeline' | 'lifeMap' | 'ebb' | 'graph' | 'daily' | 'settings' | 'mindMap' | 'whiteboards' | 'reviews';
+export type SnapshotSection = 'header' | 'timeline' | 'lifeMap' | 'ebb' | 'graph' | 'daily' | 'settings' | 'mindMap' | 'whiteboards' | 'reviews';
 
 interface SnapshotChunk {
   encoding: 'gzip' | 'json';
@@ -696,28 +696,73 @@ async function cleanupSnapshotChunks(snapshots: WorkspaceSnapshot[]): Promise<vo
   await Promise.all(keys.filter((key) => !referenced.has(String(key))).map((key) => snapshotChunkStorage.removeItem(key)));
 }
 
-export async function createWorkspaceSnapshot(
-  backup: WorkspaceBackup,
-  reason: string,
-): Promise<WorkspaceSnapshot> {
-  const operation = snapshotWriteChain.then(() => withSnapshotStorageLock(async () => {
-    const stored = await storeSnapshotChunks(backup);
-    const snapshot: WorkspaceSnapshot = {
-      id: typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `snapshot-${Date.now()}`,
-      createdAt: new Date().toISOString(), reason, format: 2,
-      chunks: stored.chunks, storedBytes: stored.storedBytes,
-    };
-    const next = retainSnapshots([snapshot, ...await listLocalSnapshots()]);
-    await snapshotStorage.setItem('items', next);
-    await cleanupSnapshotChunks(next);
-    return next.find((item) => item.id === snapshot.id) ?? snapshot;
-  }));
+/** True when the snapshot stores exactly the same content chunks as the given
+ * snapshot content (same sections, same hashes). Snapshots without chunks
+ * (older formats) are never treated as identical. */
+export function sameSnapshotContent(
+  snapshot: Pick<WorkspaceSnapshot, 'chunks'>,
+  chunks: Partial<Record<SnapshotSection, string>>,
+): boolean {
+  if (!snapshot.chunks) return false;
+  const keys = new Set<SnapshotSection>([
+    ...(Object.keys(snapshot.chunks) as SnapshotSection[]),
+    ...(Object.keys(chunks) as SnapshotSection[]),
+  ]);
+  for (const key of keys) {
+    if ((snapshot.chunks[key] ?? '') !== (chunks[key] ?? '')) return false;
+  }
+  return true;
+}
+
+async function queueSnapshotOperation<T>(run: () => Promise<T>): Promise<T> {
+  const operation = snapshotWriteChain.then(() => withSnapshotStorageLock(run));
   snapshotWriteChain = operation.then(() => undefined, () => undefined);
   return await operation;
 }
 
+async function persistSnapshotLocked(
+  stored: { chunks: Partial<Record<SnapshotSection, string>>; storedBytes: number },
+  reason: string,
+): Promise<WorkspaceSnapshot> {
+  const snapshot: WorkspaceSnapshot = {
+    id: typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `snapshot-${Date.now()}`,
+    createdAt: new Date().toISOString(), reason, format: 2,
+    chunks: stored.chunks, storedBytes: stored.storedBytes,
+  };
+  const next = retainSnapshots([snapshot, ...await listLocalSnapshots()]);
+  await snapshotStorage.setItem('items', next);
+  await cleanupSnapshotChunks(next);
+  return next.find((item) => item.id === snapshot.id) ?? snapshot;
+}
+
+export async function createWorkspaceSnapshot(
+  backup: WorkspaceBackup,
+  reason: string,
+): Promise<WorkspaceSnapshot> {
+  return await queueSnapshotOperation(async () => {
+    const stored = await storeSnapshotChunks(backup);
+    return await persistSnapshotLocked(stored, reason);
+  });
+}
+
 export async function createLocalSnapshot(reason: string): Promise<WorkspaceSnapshot> {
   return await createWorkspaceSnapshot(await createWorkspaceBackupWithMindMap(), reason);
+}
+
+/**
+ * Creates an automatic recovery point only when the workspace differs from the
+ * newest stored recovery point. Returns null when the content is unchanged, so
+ * idle periods no longer add duplicate recovery points.
+ */
+export async function createAutoRecoveryPoint(): Promise<WorkspaceSnapshot | null> {
+  const backup = await createWorkspaceBackupWithMindMap();
+  return await queueSnapshotOperation(async () => {
+    const stored = await storeSnapshotChunks(backup);
+    const existing = await listLocalSnapshots();
+    const newest = [...existing].sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0];
+    if (newest && sameSnapshotContent(newest, stored.chunks)) return null;
+    return await persistSnapshotLocked(stored, '自动恢复点');
+  });
 }
 
 export async function listLocalSnapshots(): Promise<WorkspaceSnapshot[]> {
@@ -862,8 +907,8 @@ export async function restoreWorkspaceBackup(
   localStorage.setItem('smart-line-workspace-revision', String(Math.max(currentRevision(), backup.revision)));
 }
 
-export async function downloadWorkspaceBackup(): Promise<void> {
-  const backup = await createWorkspaceBackupWithMindMap();
+/** Downloads an already-built backup as a JSON file. */
+export function downloadWorkspaceBackupValue(backup: WorkspaceBackup): void {
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
@@ -874,6 +919,10 @@ export async function downloadWorkspaceBackup(): Promise<void> {
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(url);
+}
+
+export async function downloadWorkspaceBackup(): Promise<void> {
+  downloadWorkspaceBackupValue(await createWorkspaceBackupWithMindMap());
 }
 
 let revisionTimer: ReturnType<typeof setTimeout> | null = null;

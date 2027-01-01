@@ -5776,6 +5776,18 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
   color: light-dark(#57534e, var(--ui-text));
 }
 
+.tl-sync-conflict-details {
+  margin: 4px 0 10px;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: light-dark(#57534e, var(--ui-text));
+}
+
+.tl-sync-conflict-details li {
+  word-break: break-word;
+}
+
 .tl-sync-btn-row {
   display: flex;
   flex-wrap: wrap;
@@ -5947,4 +5959,174 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
   .tl-timepoints-head { flex-direction: column; }
   .tl-timepoints-save { align-self: flex-start; }
   .tl-conflict-copy { flex-direction: column; align-items: flex-start; }
+}
+
+/* 自动保存间隔设置行 */
+.tl-timepoints-setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed light-dark(#e5e7eb, var(--ui-border));
+  font-size: 12px;
+  color: light-dark(#4b5563, var(--ui-text));
+}
+
+.tl-timepoints-setting label {
+  font-weight: 600;
+  color: light-dark(#374151, var(--ui-text));
+  margin-right: 2px;
+}
+
+.tl-timepoints-setting input,
+.tl-timepoints-setting select {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid light-dark(#dcdfe6, var(--ui-border));
+  background: light-dark(#fff, var(--ui-surface));
+  color: light-dark(#1f2937, var(--ui-text));
+  font-size: 12px;
+}
+
+.tl-timepoints-setting input {
+  width: 64px;
+  text-align: center;
+}
+
+.tl-timepoints-setting input:focus,
+.tl-timepoints-setting select:focus {
+  outline: none;
+  border-color: var(--ui-primary);
+  box-shadow: 0 0 0 3px var(--ui-primary-soft);
+}
+
+.tl-timepoints-setting-save {
+  margin-left: 2px;
+  padding: 5px 12px;
+}
+
+.tl-timepoints-setting-error {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: light-dark(#dc2626, var(--ui-danger));
+}
+
+.tl-timepoints-setting-ok {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: light-dark(#059669, var(--ui-success));
+}
+
+/* 恢复点行操作区（导出 + 恢复） */
+.tl-timepoint-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.tl-timepoint-export {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid light-dark(#e5e7eb, var(--ui-border));
+  background: light-dark(#fff, var(--ui-surface));
+  color: light-dark(#6b7280, var(--ui-text-muted));
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.tl-timepoint-export:hover:not(:disabled) {
+  border-color: var(--ui-primary);
+  color: var(--ui-primary-ink);
+  background: var(--ui-primary-soft);
+}
+
+.tl-timepoint-export:disabled { opacity: 0.45; cursor: default; }
+
+@media (max-width: 520px) {
+  .tl-timepoint { flex-wrap: wrap; }
+  .tl-timepoint-actions { width: 100%; justify-content: flex-start; }
+}
+
+/* 云端每日恢复点 */
+.tl-cloud-points {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed light-dark(#e5e7eb, var(--ui-border));
+}
+
+.tl-cloud-points-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.tl-cloud-points-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: light-dark(#374151, var(--ui-text));
+}
+
+.tl-cloud-points-title svg { color: var(--ui-primary); }
+
+.tl-cloud-points-hint {
+  font-size: 11px;
+  color: light-dark(#9ca3af, var(--ui-text-tertiary));
+}
+
+.tl-cloud-points-message {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: light-dark(#6b7280, var(--ui-text-muted));
+}
+
+.tl-cloud-points-message--error { color: light-dark(#dc2626, var(--ui-danger)); }
+
+.tl-cloud-points-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.tl-cloud-point {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 4px;
+  border-top: 1px solid light-dark(#eef0f6, var(--ui-border));
+}
+
+.tl-cloud-point:first-child { border-top: none; }
+
+.tl-cloud-point-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: light-dark(#0ea5e9, #38bdf8);
+  box-shadow: 0 0 0 3px light-dark(rgba(14, 165, 233, 0.14), rgba(56, 189, 248, 0.2));
+}
+
+@media (max-width: 520px) {
+  .tl-cloud-point { flex-wrap: wrap; }
+  .tl-cloud-point .tl-timepoint-restore { margin-left: auto; }
 }

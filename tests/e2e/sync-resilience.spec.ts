@@ -411,6 +411,97 @@ test('time-point restore puts the whole workspace back to an earlier point', asy
   expect(notes).toContain('时间点之前的内容');
 });
 
+test('an alternate version from an automatic merge can be restored on its own', async ({ page }) => {
+  await waitForApp(page);
+  await page.evaluate(async () => {
+    const stores = await import('/src/testing/workspaceStoreAccess.ts');
+    const history = await import('/src/services/workspaceAlternateHistory.ts');
+    stores.useTimelineStore.setState({ isHydrated: true });
+    stores.useTimelineStore.setState({
+      tasks: [{ id: 'alt-task', name: '云端新名字', start: '2026-10-01', end: '2026-10-01', blocks: [] }],
+    });
+    await history.persistWorkspaceAlternates([{
+      recoveryId: 'alt-e2e-1',
+      source: 'schema8-auto-resolution',
+      field: 'tasks',
+      entityId: 'alt-task',
+      path: 'tasks[alt-task].name',
+      baseValue: '最初名字',
+      localValue: '本地旧名字',
+      remoteValue: '云端新名字',
+      baseHash: 'base', localHash: 'local', remoteHash: 'remote',
+      localWriteId: 'write-1',
+      deviceId: 'device-e2e',
+      createdAt: new Date().toISOString(),
+      resolvedAt: new Date().toISOString(),
+      resolution: 'remote-current',
+    }]);
+  });
+
+  await page.getByRole('button', { name: /打开同步与备份/ }).click();
+  const dialog = page.getByRole('dialog', { name: '云同步与完整备份' });
+  await expect(dialog).toBeVisible({ timeout: 30_000 });
+  const alternates = dialog.getByRole('region', { name: '被覆盖的本地修改' });
+  await expect(alternates).toBeVisible();
+  await alternates.locator('summary').click();
+  await expect(alternates).toContainText('本地旧名字');
+  await alternates.getByRole('button', { name: '找回这条' }).click();
+  await expect(dialog.getByRole('status')).toContainText('已找回这条本地修改');
+  await expect(alternates).toHaveCount(0);
+  const restoredName = await page.evaluate(async () => {
+    const stores = await import('/src/testing/workspaceStoreAccess.ts');
+    return stores.useTimelineStore.getState().tasks.find((task) => task.id === 'alt-task')?.name;
+  });
+  expect(restoredName).toBe('本地旧名字');
+});
+
+test('a recovery point can be exported as a backup file', async ({ page }) => {
+  await waitForApp(page);
+  await page.evaluate(async () => {
+    const backup = await import('/src/services/workspaceBackup.ts');
+    await backup.createLocalSnapshot('手动恢复点');
+  });
+  await page.getByRole('button', { name: /打开同步与备份/ }).click();
+  const dialog = page.getByRole('dialog', { name: '云同步与完整备份' });
+  await expect(dialog).toBeVisible({ timeout: 30_000 });
+  const points = dialog.getByRole('region', { name: '时间点恢复' });
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    points.getByRole('button', { name: '导出' }).first().click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/^smart-line-workspace-.*\.json$/);
+  await expect(dialog.getByRole('status')).toContainText('已导出该恢复点');
+});
+
+test('the automatic recovery point interval can be configured in the time point panel', async ({ page }) => {
+  await waitForApp(page);
+  await page.getByRole('button', { name: /打开同步与备份/ }).click();
+  const dialog = page.getByRole('dialog', { name: '云同步与完整备份' });
+  await expect(dialog).toBeVisible({ timeout: 30_000 });
+  const points = dialog.getByRole('region', { name: '时间点恢复' });
+  const input = points.getByLabel('自动保存间隔');
+  await expect(input).toHaveValue('6');
+  await expect(points.getByLabel('间隔单位')).toHaveValue('hour');
+
+  await input.fill('1');
+  await points.getByLabel('间隔单位').selectOption('minute');
+  await points.getByRole('button', { name: '保存间隔' }).click();
+  await expect(points.getByRole('alert')).toContainText('最短');
+
+  await input.fill('30');
+  await points.getByRole('button', { name: '保存间隔' }).click();
+  await expect(points).toContainText('已保存：每 30 分钟');
+  expect(await page.evaluate(() => localStorage.getItem('smart-line-auto-snapshot-interval-minutes'))).toBe('30');
+
+  await waitForApp(page);
+  await page.getByRole('button', { name: /打开同步与备份/ }).click();
+  const reopened = page.getByRole('dialog', { name: '云同步与完整备份' });
+  await expect(reopened).toBeVisible({ timeout: 30_000 });
+  const reopenedPoints = reopened.getByRole('region', { name: '时间点恢复' });
+  await expect(reopenedPoints.getByLabel('自动保存间隔')).toHaveValue('30');
+  await expect(reopenedPoints.getByLabel('间隔单位')).toHaveValue('minute');
+});
+
 test('a locally applied timeline repair remains uploadable after reload', async ({ page }) => {
   await waitForApp(page);
 

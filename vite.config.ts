@@ -15,6 +15,23 @@ export default defineConfig({
   optimizeDeps: {
     include: ['ical.js']
   },
+  server: {
+    watch: {
+      // Playwright 的 trace/视频产物写在项目根目录内，Vite 监听会反复触发整页刷新，
+      // 既拖慢测试启动也会打断正在运行的用例。
+      ignored: [
+        '**/test-results/**',
+        '**/test-results-*/**',
+        '**/playwright-report/**',
+        '**/dist/**',
+        '**/dist-*/**',
+      ],
+    },
+    // 开发服务器启动后立即预转换主入口及其依赖，避免首次打开页面时等待逐模块编译。
+    warmup: {
+      clientFiles: ['./src/main.tsx'],
+    },
+  },
   build: {
     sourcemap: process.env.UPLOAD_PRIVATE_SOURCEMAPS === 'true' ? 'hidden' : false,
     rollupOptions: {

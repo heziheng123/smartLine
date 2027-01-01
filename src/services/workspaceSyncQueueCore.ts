@@ -3,6 +3,9 @@ import {
   hashWorkspaceValue,
   isWorkspaceRevisionSuperseded,
   mergeWorkspaceFieldChanges,
+  parseWorkspaceConflictPath,
+  readWorkspacePathValue,
+  withWorkspacePathValue,
   workspaceValuesEqual,
 } from './workspaceSyncCore';
 import {
@@ -49,6 +52,12 @@ export interface WorkspaceConflictRecord {
   pending: PendingWorkspaceSync;
   remoteFields?: Partial<Record<WorkspaceStorageField, unknown>>;
   conflictingFields?: WorkspaceStorageField[];
+  /**
+   * Leaf-level conflict paths that were not auto-merged, e.g.
+   * `tasks[one].title` or `tasks[one].blocks[block-1].header.date`.
+   * Absent on legacy records, which are field-level only.
+   */
+  conflictPaths?: string[];
 }
 
 function normalizedConflict(record: WorkspaceConflictRecord): WorkspaceConflictRecord {
@@ -160,7 +169,7 @@ function isPlainObjectRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function mergeEntityArrays(current: unknown[], copy: unknown[]): unknown[] {
+function mergeEntityArrays(current: unknown[], copy: unknown[], propertyOverrides?: Map<string, Record<string, unknown>>): unknown[] {
   const copyHasIds = copy.every((entity) => isPlainObjectRecord(entity) && typeof entity.id === 'string');
   if (!copyHasIds) return copy;
   const currentHasIds = current.some((entity) => isPlainObjectRecord(entity) && typeof entity.id === 'string');
@@ -170,29 +179,66 @@ function mergeEntityArrays(current: unknown[], copy: unknown[]): unknown[] {
   const mergedCurrent = current.map((entity) => {
     const id = isPlainObjectRecord(entity) && typeof entity.id === 'string' ? entity.id : null;
     if (id) currentIds.add(id);
+    // Property-level recovery (conflictPaths) only replaces the conflicting
+    // property/sub-tree of an entity, keeping every other current property.
+    if (id && propertyOverrides?.has(id) && isPlainObjectRecord(entity)) {
+      const copyEntity = copyById.get(id);
+      if (isPlainObjectRecord(copyEntity)) {
+        return applyPropertyOverrides(entity as Record<string, unknown>, propertyOverrides.get(id)!);
+      }
+    }
     return id && copyById.has(id) ? copyById.get(id) : entity;
   });
   const appended = copy.filter((entity) => !currentIds.has((entity as Record<string, unknown>).id as string));
   return [...mergedCurrent, ...appended];
 }
 
+/** Deep-sets dotted/indexed property paths (e.g. `blocks[block-1].header.date`) from copy onto current. */
+function applyPropertyOverrides(
+  current: Record<string, unknown>,
+  propertyPaths: Record<string, unknown>,
+): Record<string, unknown> {
+  let result: Record<string, unknown> = { ...current };
+  for (const [propertyPath, copyValue] of Object.entries(propertyPaths)) {
+    result = withWorkspacePathValue(result, propertyPath, copyValue) as Record<string, unknown>;
+  }
+  return result;
+}
+
 /**
- * Entity-level merge between a conflict copy and the current workspace:
+ * Entity/property-level merge between a conflict copy and the current workspace:
  * entity arrays merge by `id` (copy entities override same-id ones, missing
  * ones are appended back), schedule days merge per date, everything else
- * (settings objects etc.) replaces wholesale. Current entities absent from the
+ * (settings objects etc.) replaces wholesale. When `conflictPaths` are given,
+ * only the conflicting properties of each entity are taken from the copy and
+ * the rest of the current entity is preserved. Current entities absent from the
  * copy are never deleted.
  */
 export function mergeConflictCopyIntoCurrent(
   picked: Partial<Record<WorkspaceStorageField, unknown>>,
   current: Partial<Record<WorkspaceStorageField, unknown>>,
+  conflictPaths?: readonly string[],
 ): Partial<Record<WorkspaceStorageField, unknown>> {
   const merged: Partial<Record<WorkspaceStorageField, unknown>> = {};
   for (const [fieldKey, copyValue] of Object.entries(picked)) {
     const field = fieldKey as WorkspaceStorageField;
     const currentValue = current[field];
     if (Array.isArray(copyValue) && Array.isArray(currentValue)) {
-      merged[field] = mergeEntityArrays(currentValue, copyValue);
+      const fieldOverrides = new Map<string, Record<string, unknown>>();
+      for (const path of conflictPaths ?? []) {
+        const parsed = parseWorkspaceConflictPath(path);
+        if (parsed.field !== field || !parsed.entityId || !parsed.property || parsed.isOrder) continue;
+        const copyEntity = copyValue.find((item) => isPlainObjectRecord(item) && item.id === parsed.entityId);
+        if (!isPlainObjectRecord(copyEntity)) continue;
+        const copyAtPath = readWorkspacePathValue(copyEntity, parsed.property);
+        if (copyAtPath === undefined) continue;
+        const overrides = fieldOverrides.get(parsed.entityId) ?? {};
+        overrides[parsed.property] = copyAtPath;
+        fieldOverrides.set(parsed.entityId, overrides);
+      }
+      merged[field] = fieldOverrides.size > 0
+        ? mergeEntityArrays(currentValue, copyValue, fieldOverrides)
+        : mergeEntityArrays(currentValue, copyValue);
     } else if (field === 'schedules' && isPlainObjectRecord(copyValue) && isPlainObjectRecord(currentValue)) {
       merged[field] = { ...currentValue, ...copyValue };
     } else {
@@ -502,7 +548,8 @@ export function queueWorkspaceFields(
     const merge = existing && !options.preservePendingFields
       ? mergeWorkspaceFieldChanges(fields, baseFields, existing.fields)
       : null;
-    const conflictingFields = [...new Set((merge?.conflicts ?? []).map((path) => (
+    const conflictingPaths = [...new Set(merge?.conflicts ?? [])];
+    const conflictingFields = [...new Set(conflictingPaths.map((path) => (
       path.split(/[.[]/, 1)[0] as WorkspaceStorageField
     )))];
     const next: PendingWorkspaceSync = {
@@ -524,6 +571,7 @@ export function queueWorkspaceFields(
         pending: incoming,
         remoteFields: Object.fromEntries(conflictingFields.map((field) => [field, existing.fields[field]])),
         conflictingFields,
+        conflictPaths: conflictingPaths,
       });
       await queueStorage.setItem(CONFLICTS_KEY, upsert.records);
       if (!upsert.deduped) window.dispatchEvent(new CustomEvent(WORKSPACE_QUEUE_ERROR_EVENT, {
@@ -676,6 +724,7 @@ export async function preserveWorkspaceConflict(
   remoteUpdatedAt: string,
   remoteFields?: Partial<Record<WorkspaceStorageField, unknown>>,
   conflictingFields?: WorkspaceStorageField[],
+  conflictPaths?: string[],
 ): Promise<void> {
   await withQueueStorageLock(async () => {
     const conflicts = await queueStorage.getItem<WorkspaceConflictRecord[]>(CONFLICTS_KEY) ?? [];
@@ -687,6 +736,7 @@ export async function preserveWorkspaceConflict(
       pending,
       remoteFields,
       conflictingFields,
+      conflictPaths,
     });
     // Conflict records are recovery data. Keep active and resolved entries;
     // identical content is deduped by upsertWorkspaceConflictRecord.

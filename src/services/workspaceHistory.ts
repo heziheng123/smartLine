@@ -24,11 +24,11 @@ function assertDate(date: string): void {
   if (!/^\d{4}-(0[1-9]|1[0-2])-([0-2]\d|3[01])$/.test(date)) throw new Error('历史日期必须使用 YYYY-MM-DD。');
 }
 
-async function requestHistory(date: string, init: RequestInit): Promise<Response> {
+async function requestHistoryPath(path: string, init: RequestInit): Promise<Response> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 15_000);
   try {
-    return await fetch(`/api/workspace-history/${date}`, {
+    return await fetch(path, {
       ...init,
       credentials: 'same-origin',
       cache: 'no-store',
@@ -40,6 +40,10 @@ async function requestHistory(date: string, init: RequestInit): Promise<Response
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+async function requestHistory(date: string, init: RequestInit): Promise<Response> {
+  return await requestHistoryPath(`/api/workspace-history/${date}`, init);
 }
 
 export async function saveWorkspaceDailyHistory(
@@ -90,5 +94,19 @@ export async function loadWorkspaceDailyHistory(date: string): Promise<Workspace
   const response = await requestHistory(date, {});
   if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || '读取云端工作区历史失败。');
   return await response.json() as WorkspaceDailyHistory;
+}
+
+/** Lists the dates (newest first) that have a cloud daily recovery point. */
+export async function listWorkspaceDailyHistoryDates(): Promise<string[]> {
+  const response = await requestHistoryPath('/api/workspace-history', {});
+  if (!response.ok) {
+    throw new Error((await response.json().catch(() => null))?.error || '读取云端恢复点列表失败。');
+  }
+  const data = await response.json() as { dates?: unknown };
+  if (!Array.isArray(data.dates)) return [];
+  const valid = data.dates.filter((item): item is string => (
+    typeof item === 'string' && /^\d{4}-(0[1-9]|1[0-2])-([0-2]\d|3[01])$/.test(item)
+  ));
+  return [...new Set(valid)].sort().reverse();
 }
 

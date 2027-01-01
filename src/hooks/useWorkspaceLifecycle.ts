@@ -4,7 +4,13 @@ import { useEbbStore } from '@/ebb/store';
 import { useGraphStore } from '@/graph/store';
 import { useDailyScheduleStore } from '@/components/dailySchedule/store';
 import { useLifeMapStore } from '@/lifeMap/store';
-import { createLocalSnapshot } from '@/services/workspaceBackup';
+import { createAutoRecoveryPoint } from '@/services/workspaceBackup';
+import {
+  AUTO_SNAPSHOT_INTERVAL_KEY,
+  AUTO_SNAPSHOT_SETTINGS_EVENT,
+  LAST_AUTO_SNAPSHOT_KEY,
+  readAutoSnapshotIntervalMs,
+} from '@/services/workspaceSnapshotSettings';
 import { disconnectWorkspace, pauseWorkspaceVerification, resumeConfiguredWorkspace } from '@/services/workspaceSync';
 import { startWorkspaceCrossTabDataSync, startWorkspaceQueueTracking } from '@/services/workspaceOfflineQueue';
 import { isCurrentTabSyncLeader, readWorkspaceTabLeadershipEpoch, startWorkspaceTabCoordinator } from '@/services/workspaceTabCoordinator';
@@ -193,10 +199,25 @@ export function useWorkspaceLifecycle({
 
   useEffect(() => {
     if (!ready) return;
-    const AUTO_SNAPSHOT_INTERVAL_MS = 6 * 60 * 60 * 1000;
-    const LAST_AUTO_SNAPSHOT_KEY = 'smart-line-last-auto-snapshot-at';
     let disposed = false;
     let inFlight = false;
+    let memoryLastSavedAt = 0;
+    const readLastSavedAt = () => {
+      try {
+        const stored = Number(localStorage.getItem(LAST_AUTO_SNAPSHOT_KEY) ?? 0);
+        return Number.isFinite(stored) && stored > 0 ? stored : memoryLastSavedAt;
+      } catch {
+        return memoryLastSavedAt;
+      }
+    };
+    const markSaved = () => {
+      memoryLastSavedAt = Date.now();
+      try {
+        localStorage.setItem(LAST_AUTO_SNAPSHOT_KEY, String(memoryLastSavedAt));
+      } catch {
+        // 本地存储不可用时退回内存计时，避免每次轮询都重复创建恢复点。
+      }
+    };
     const maybeSaveRecoveryPoint = () => {
       if (disposed || inFlight) return;
       const stores = [
@@ -210,19 +231,33 @@ export function useWorkspaceLifecycle({
       const allConnected = [timelineLiveStatus, ebbLiveStatus, dailyLiveStatus, graphLiveStatus, lifeMapLiveStatus]
         .every((status) => status === 'connected');
       if (syncEnabled && !allConnected) return;
-      const last = Number(localStorage.getItem(LAST_AUTO_SNAPSHOT_KEY) ?? 0);
-      if (Number.isFinite(last) && Date.now() - last < AUTO_SNAPSHOT_INTERVAL_MS) return;
+      const intervalMs = readAutoSnapshotIntervalMs();
+      const last = readLastSavedAt();
+      if (last > 0 && Date.now() - last < intervalMs) return;
       inFlight = true;
-      createLocalSnapshot('自动恢复点')
-        .then(() => localStorage.setItem(LAST_AUTO_SNAPSHOT_KEY, String(Date.now())))
+      // Unchanged content is skipped (returns null) so idle time does not add
+      // duplicate recovery points; the interval timestamp advances either way.
+      createAutoRecoveryPoint()
+        .then(markSaved)
         .catch((error) => console.warn('[workspace] 自动快照失败：', error))
         .finally(() => { inFlight = false; });
     };
     maybeSaveRecoveryPoint();
-    const timer = window.setInterval(maybeSaveRecoveryPoint, 15 * 60 * 1000);
+    // The interval is user-configurable, so re-check once a minute instead of
+    // scheduling a fixed delay, and react immediately when the setting changes
+    // in this tab or another tab.
+    const timer = window.setInterval(maybeSaveRecoveryPoint, 60 * 1000);
+    const handleSettingsChange = () => maybeSaveRecoveryPoint();
+    const handleStorageChange = (event: StorageEvent) => {
+      if (event.key === AUTO_SNAPSHOT_INTERVAL_KEY) maybeSaveRecoveryPoint();
+    };
+    window.addEventListener(AUTO_SNAPSHOT_SETTINGS_EVENT, handleSettingsChange);
+    window.addEventListener('storage', handleStorageChange);
     return () => {
       disposed = true;
       window.clearInterval(timer);
+      window.removeEventListener(AUTO_SNAPSHOT_SETTINGS_EVENT, handleSettingsChange);
+      window.removeEventListener('storage', handleStorageChange);
     };
   }, [ready, timelineLiveStatus, ebbLiveStatus, dailyLiveStatus, graphLiveStatus, lifeMapLiveStatus]);
 

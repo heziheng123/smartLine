@@ -189,11 +189,13 @@ test('view navigation also clears project interactions rendered outside the view
   await page.getByTitle('项目规划').click();
   await page.evaluate(async () => {
     const { useTimelineStore } = await import('/src/testing/workspaceStoreAccess.ts');
+    const now = new Date();
+    const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     useTimelineStore.getState().addTask({
       id: 'switch-context-task',
       name: '切换视图右键菜单测试',
-      start: '2026-09-01',
-      end: '2026-09-30',
+      start: date,
+      end: date,
       blocks: [],
     });
   });

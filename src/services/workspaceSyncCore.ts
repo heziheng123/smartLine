@@ -262,6 +262,227 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+/**
+ * Structured description of a merge conflict path such as
+ * `tasks[task-1].blocks[block-1].header.date`, `tasks[one].title` or
+ * `schedules.2026-09-01.items[0].text`. It powers entity/property-level
+ * conflict reporting and recovery without exposing raw path syntax to users.
+ */
+export interface WorkspaceConflictPath {
+  /** Top-level storage field, e.g. `tasks`. */
+  field: string;
+  /** Optional entity identifier taken from the first `[id]` segment. */
+  entityId?: string;
+  /** Property chain after the entity, e.g. `blocks[block-1].header.date`. */
+  property: string;
+  /** Whether the conflict is about array ordering rather than content. */
+  isOrder?: boolean;
+  /** True when the whole entity (not just a property) conflicts. */
+  isEntity?: boolean;
+}
+
+export function parseWorkspaceConflictPath(path: string): WorkspaceConflictPath {
+  const field = path.split(/[.[]/, 1)[0]!;
+  // An entity id is only a bracket that directly follows the field name
+  // (`tasks[one]`). Brackets further down a record-keyed path such as
+  // `schedules.2026-09-01.items[item-1].text` belong to the property chain.
+  const entityMatch = path.match(/^([^.[\]]+)\[([^\]]+)]/);
+  const entityId = entityMatch?.[2];
+  let property = entityMatch ? path.slice(entityMatch[0].length) : path.slice(field.length);
+  property = property.replace(/^\./, '');
+  const isOrder = property === '$order' || property.endsWith('.$order');
+  return {
+    field,
+    ...(entityId ? { entityId } : {}),
+    property,
+    isOrder,
+    isEntity: Boolean(entityId) && (property === '' || property === '$order'),
+  };
+}
+
+/**
+ * Human-readable property chain: `blocks[b-1].header.date` becomes
+ * `blocks · header · date` so raw path syntax never reaches the UI.
+ */
+export function formatWorkspacePropertyPath(property: string): string {
+  return property
+    .replace(/\[[^\]]*]/g, '')
+    .split('.')
+    .map((segment) => segment.trim())
+    .filter(Boolean)
+    .join(' · ');
+}
+
+export function describeWorkspaceConflictPath(path: string): string {
+  const parsed = parseWorkspaceConflictPath(path);
+  const entityLabel = parsed.entityId ? `实体 ${parsed.entityId}` : '';
+  if (parsed.isOrder) {
+    return entityLabel ? `${entityLabel} 的顺序` : '列表顺序';
+  }
+  const property = formatWorkspacePropertyPath(parsed.property);
+  if (!parsed.entityId) return property || parsed.field;
+  return property ? `${entityLabel} 的 ${property}` : entityLabel;
+}
+
+/**
+ * Collapses leaf-level conflict paths into the entity keys that should block
+ * a flush. A conflict on `tasks[one].title` blocks only entity `one` of
+ * `tasks`, so unrelated tasks in the same field keep syncing.
+ */
+export function collectBlockedEntitiesFromConflictPaths(
+  paths: readonly string[],
+): Record<string, Set<string>> {
+  const blocked: Record<string, Set<string>> = {};
+  for (const path of paths) {
+    const parsed = parseWorkspaceConflictPath(path);
+    if (!parsed.entityId) continue;
+    (blocked[parsed.field] ??= new Set()).add(parsed.entityId);
+  }
+  return blocked;
+}
+
+/** Reads a nested value by a dotted/indexed path relative to a container. */
+export function readWorkspacePathValue(container: unknown, path: string): unknown {
+  let cursor: unknown = container;
+  for (const segment of path.split('.').filter(Boolean)) {
+    const match = segment.match(/^([^[]+)(?:\[([^\]]+)\])?$/);
+    if (!match) return undefined;
+    const key = match[1]!;
+    const subscript = match[2];
+    if (!isPlainRecord(cursor) && !Array.isArray(cursor)) return undefined;
+    const value = (cursor as Record<string, unknown>)[key];
+    if (subscript !== undefined) {
+      if (!Array.isArray(value)) return undefined;
+      const item = value.find((entry) => isPlainRecord(entry) && (entry.id === subscript || String(entry.id) === subscript));
+      if (item === undefined) return undefined;
+      cursor = item;
+    } else {
+      cursor = value;
+    }
+  }
+  return cursor;
+}
+
+/** Deep-sets a dotted/indexed path (e.g. `blocks[block-1].header.date`) on `target`. */
+export function writeWorkspacePathValue(target: unknown, path: string, value: unknown): void {
+  if (!path) return;
+  const segments = path.split('.').filter(Boolean);
+  if (segments.length === 0) return;
+  let cursor: unknown = target;
+  for (let index = 0; index < segments.length - 1; index += 1) {
+    const segment = segments[index]!;
+    const match = segment.match(/^([^[]+)(?:\[([^\]]+)\])?$/);
+    if (!match) return;
+    const key = match[1]!;
+    const subscript = match[2];
+    if (!isPlainRecord(cursor) && !Array.isArray(cursor)) return;
+    const container = cursor as Record<string, unknown>;
+    if (subscript !== undefined) {
+      const list = container[key];
+      if (!Array.isArray(list)) return;
+      const itemIndex = list.findIndex((item) => isPlainRecord(item) && (item.id === subscript || String(item.id) === subscript));
+      if (itemIndex < 0) return;
+      cursor = list[itemIndex];
+    } else {
+      cursor = container[key];
+    }
+  }
+  const last = segments[segments.length - 1]!;
+  const match = last.match(/^([^[]+)(?:\[([^\]]+)\])?$/);
+  if (!match) return;
+  const key = match[1]!;
+  const subscript = match[2];
+  if (!isPlainRecord(cursor)) return;
+  if (subscript !== undefined) {
+    const list = (cursor as Record<string, unknown>)[key];
+    if (Array.isArray(list)) {
+      const itemIndex = list.findIndex((item) => isPlainRecord(item) && (item.id === subscript || String(item.id) === subscript));
+      if (itemIndex >= 0) list[itemIndex] = value;
+    }
+    return;
+  }
+  (cursor as Record<string, unknown>)[key] = value;
+}
+
+/**
+ * Immutable variant of {@link writeWorkspacePathValue}: returns a new container
+ * and copies only the objects/arrays along the path, so the store entities a
+ * recovery merge reads from are never modified in place. Returns `container`
+ * unchanged when the path cannot be resolved.
+ */
+export function withWorkspacePathValue(container: unknown, path: string, value: unknown): unknown {
+  const segments = path.split('.').filter(Boolean);
+  const [first, ...rest] = segments;
+  if (!first || !isPlainRecord(container)) return container;
+  const match = first.match(/^([^[]+)(?:\[([^\]]+)\])?$/);
+  if (!match) return container;
+  const key = match[1]!;
+  const subscript = match[2];
+  const child = container[key];
+  if (subscript === undefined) {
+    const nextChild = rest.length > 0 ? withWorkspacePathValue(child, rest.join('.'), value) : value;
+    return { ...container, [key]: nextChild };
+  }
+  if (!Array.isArray(child)) return container;
+  const itemIndex = child.findIndex((item) => isPlainRecord(item) && String(item.id) === subscript);
+  if (itemIndex < 0) return container;
+  // The remaining path applies to the selected item, not to the list.
+  const nextItem = rest.length > 0 ? withWorkspacePathValue(child[itemIndex], rest.join('.'), value) : value;
+  const nextList = [...child];
+  nextList[itemIndex] = nextItem;
+  return { ...container, [key]: nextList };
+}
+
+/**
+ * Withholds only the truly conflicting leaves so the rest of a merged field
+ * can still be committed. For entity arrays the conflicting entity keeps the
+ * merged value for every non-conflicting property and the cloud value for the
+ * conflicting property path (e.g. `tasks[one].title`). Entity-level conflicts
+ * (no property) revert the whole entity to the cloud version.
+ */
+export function filterConflictingLeaves(
+  field: string,
+  mergedValue: unknown,
+  remoteValue: unknown,
+  conflictPaths: readonly string[],
+): unknown {
+  const pathsForField = conflictPaths.filter((path) => parseWorkspaceConflictPath(path).field === field);
+  if (pathsForField.length === 0) return mergedValue;
+  const blockedEntities = collectBlockedEntitiesFromConflictPaths(pathsForField)[field] ?? new Set<string>();
+  if (blockedEntities.size === 0) return mergedValue;
+  if (Array.isArray(mergedValue) && mergedValue.every((item) => isPlainRecord(item) && entityId(item))) {
+    const remoteById = new Map<string, Record<string, unknown>>();
+    if (Array.isArray(remoteValue)) {
+      for (const item of remoteValue) {
+        if (isPlainRecord(item) && entityId(item)) remoteById.set(entityId(item)!, item);
+      }
+    }
+    return mergedValue.map((item) => {
+      const record = item as Record<string, unknown>;
+      const id = entityId(record)!;
+      if (!blockedEntities.has(id)) return record;
+      const remoteEntity = remoteById.get(id);
+      if (!remoteEntity) return record;
+      const propertyPaths = pathsForField
+        .map(parseWorkspaceConflictPath)
+        .filter((parsed) => parsed.entityId === id && parsed.property && !parsed.isOrder);
+      // No property paths => entity-level conflict: the whole entity yields.
+      if (propertyPaths.length === 0) return remoteEntity;
+      let result: Record<string, unknown> = { ...record };
+      for (const parsed of propertyPaths) {
+        const remoteLeaf = readWorkspacePathValue(remoteEntity, parsed.property);
+        if (remoteLeaf !== undefined) result = withWorkspacePathValue(result, parsed.property, remoteLeaf) as Record<string, unknown>;
+      }
+      return result;
+    });
+  }
+  // Record-keyed fields (e.g. `schedules` by date) carry no entity id. The
+  // three-way merge already yields only the conflicting leaf to the cloud and
+  // keeps every other local edit, so the merged value is used as-is; replacing
+  // a whole date with the cloud copy would discard those unrelated edits.
+  return mergedValue;
+}
+
 function entityId(value: Record<string, unknown>): string | null {
   if (typeof value.id === 'string' && value.id.length > 0) return value.id;
   return null;
@@ -612,4 +833,132 @@ export function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: 
 export async function hashWorkspaceBackup(backup: WorkspaceBackup): Promise<string> {
   const data = { timeline: backup.timeline, lifeMap: backup.lifeMap, ebb: backup.ebb, daily: backup.daily, graph: backup.graph };
   return await hashWorkspaceValue(data);
+}
+
+interface AlternatePathStep { key?: string; id?: string }
+
+function cloneAlternateBranch<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((item) => cloneAlternateBranch(item)) as unknown as T;
+  if (value && typeof value === 'object') {
+    const copy: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      copy[key] = cloneAlternateBranch(item);
+    }
+    return copy as T;
+  }
+  return value;
+}
+
+function alternateEntityId(value: unknown): string | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const id = (value as { id?: unknown }).id;
+  return typeof id === 'string' && id.length > 0 ? id : null;
+}
+
+function alternatePathSteps(property: string): AlternatePathStep[] {
+  const steps: AlternatePathStep[] = [];
+  for (const segment of property.split('.')) {
+    if (!segment) continue;
+    const match = /^([^[\]]*)(?:\[([^\]]*)\])?$/.exec(segment);
+    if (!match) continue;
+    const step: AlternatePathStep = {};
+    if (match[1]) step.key = match[1];
+    if (match[2]) step.id = match[2];
+    if (step.key || step.id) steps.push(step);
+  }
+  return steps;
+}
+
+/** Reorders current entities to match the alternate order first; entities the
+ * alternate does not know about keep their relative order at the end. */
+function reorderEntitiesByAlternate(current: unknown[], alternate: unknown[]): unknown[] {
+  const preferred = new Map<string, number>();
+  alternate.forEach((item, index) => {
+    const id = alternateEntityId(item);
+    if (id && !preferred.has(id)) preferred.set(id, index);
+  });
+  return current
+    .map((item, index) => ({
+      item,
+      index,
+      order: preferred.get(alternateEntityId(item) ?? ''),
+    }))
+    .sort((left, right) => {
+      if (left.order !== undefined && right.order !== undefined) return left.order - right.order;
+      if (left.order !== undefined) return -1;
+      if (right.order !== undefined) return 1;
+      return left.index - right.index;
+    })
+    .map((entry) => entry.item);
+}
+
+/**
+ * Applies one alternate-history value at its recorded path against the current
+ * field value. Order conflicts reorder the current list using the saved local
+ * order; everything else writes the saved local value back at its location.
+ * The input value is never mutated; the returned value is a deep copy.
+ */
+export function applyWorkspaceAlternateToField(
+  currentValue: unknown,
+  path: string,
+  alternateValue: unknown,
+): { ok: true; value: unknown } | { ok: false; reason: string } {
+  const parsed = parseWorkspaceConflictPath(path);
+  const orderTarget = parsed.isOrder ? parsed.property.replace(/(?:^|\.)\$order$/, '') : '';
+  const steps: AlternatePathStep[] = [];
+  if (parsed.entityId) steps.push({ id: parsed.entityId });
+  if (parsed.isOrder) steps.push(...alternatePathSteps(orderTarget));
+  else steps.push(...alternatePathSteps(parsed.property));
+
+  if (steps.length === 0) {
+    if (parsed.isOrder) {
+      if (!Array.isArray(currentValue) || !Array.isArray(alternateValue)) {
+        return { ok: false, reason: '顺序记录格式不匹配，无法找回。' };
+      }
+      return { ok: true, value: reorderEntitiesByAlternate(cloneAlternateBranch(currentValue), alternateValue) };
+    }
+    return { ok: true, value: cloneAlternateBranch(alternateValue) };
+  }
+
+  const nextRoot = cloneAlternateBranch(currentValue);
+  let parent: unknown = null;
+  let lastKey: string | number | null = null;
+  let node: unknown = nextRoot;
+  for (const step of steps) {
+    if (step.id === undefined) {
+      if (!node || typeof node !== 'object' || Array.isArray(node)
+        || !(step.key as string in (node as Record<string, unknown>))) {
+        return { ok: false, reason: `当前数据中找不到位置：${step.key}` };
+      }
+      parent = node;
+      lastKey = step.key as string;
+      node = (node as Record<string, unknown>)[step.key as string];
+      continue;
+    }
+    if (step.key !== undefined) {
+      if (!node || typeof node !== 'object' || Array.isArray(node)) {
+        return { ok: false, reason: `当前数据中找不到位置：${step.key}` };
+      }
+      node = (node as Record<string, unknown>)[step.key];
+    }
+    if (!Array.isArray(node)) return { ok: false, reason: '当前数据中找不到对应的列表。' };
+    const index = node.findIndex((item) => alternateEntityId(item) === step.id);
+    if (index < 0) return { ok: false, reason: `当前数据中已找不到记录 ${step.id}。` };
+    parent = node;
+    lastKey = index;
+    node = node[index];
+  }
+  if (parent === null || lastKey === null) return { ok: false, reason: '无法识别要找回的位置。' };
+  let replacement: unknown;
+  if (parsed.isOrder) {
+    if (!Array.isArray(node) || !Array.isArray(alternateValue)) {
+      return { ok: false, reason: '顺序记录格式不匹配，无法找回。' };
+    }
+    replacement = reorderEntitiesByAlternate(node, alternateValue);
+  } else {
+    replacement = cloneAlternateBranch(alternateValue);
+  }
+  if (Array.isArray(parent) && typeof lastKey === 'number') parent[lastKey] = replacement;
+  else (parent as Record<string, unknown>)[String(lastKey)] = replacement;
+  return { ok: true, value: nextRoot };
 }

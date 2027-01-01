@@ -4,24 +4,18 @@ import { useEbbStore, EBB_ROOM_PREFIX } from '@/ebb/store';
 import { useDailyScheduleStore, DAILY_ROOM_PREFIX } from '@/components/dailySchedule/store';
 import { useGraphStore } from '@/graph/store';
 import { LIFE_MAP_ROOM_PREFIX, useLifeMapStore } from '@/lifeMap/store';
-import { LIFE_MAP_FIELDS, normalizeLifeMapData } from '@/lifeMap/data';
-import { normalizeTimelineData } from '@/store/timelineData';
-import { normalizeEbbData } from '@/ebb/dataNormalization';
-import { createLiveblocksClient, liveblocksAuthMode } from '@/store/client';
+import { createLiveblocksClient } from '@/store/client';
 import {
   createLocalSnapshot,
   createWorkspaceSnapshot,
   createWorkspaceBackup,
-  createWorkspaceBackupWithMindMap,
   restoreWorkspaceBackup,
-  validateWorkspaceBackup,
   WORKSPACE_SCHEMA_VERSION,
   type WorkspaceBackup,
   type WorkspaceBackupSummary,
 } from './workspaceBackup';
 import {
   WORKSPACE_QUEUE_EVENT,
-  WORKSPACE_QUEUE_ERROR_EVENT,
   acknowledgeAppliedWorkspaceSync,
   acknowledgeOrRebaseWorkspaceSyncFields,
   acknowledgeWorkspaceSyncFields,
@@ -29,39 +23,70 @@ import {
   getPendingWorkspaceSyncToken,
   listWorkspaceConflicts,
   markWorkspaceConflictResolved,
+  preserveWorkspaceConflict,
   slimResolvedWorkspaceConflict,
   readPendingWorkspaceSync,
   setWorkspaceConnectionMutationCapture,
   setWorkspaceQueueSuppressed,
   type WorkspaceStorageField,
-  type WorkspaceQueueErrorKind,
-  type WorkspaceQueueErrorDetail,
 } from './workspaceSyncQueueCore';
 import {
   assertWorkspaceQueueDrained,
-  assertWorkspaceSchemaSupported,
   buildWorkspaceInitializationFields,
   buildUnifiedRoomCandidates,
   buildUnifiedRoomId,
   buildWorkspaceBindingRoomId,
   commitWorkspaceQueueRevisionSafely,
+  collectBlockedEntitiesFromConflictPaths,
   decideLegacyWorkspaceDiscovery,
   decideUnifiedWorkspaceActivation,
+  filterConflictingLeaves,
   findWorkspaceFieldConflicts,
-  findWorkspaceFieldsSafeToBackfill,
   hasWorkspaceFieldSnapshotChanged,
   hashWorkspaceBackup,
   hashWorkspaceValue,
   isBundledDemoWorkspace,
   mergePendingWorkspaceMigrationFields,
   mergeWorkspaceFieldChangesDetailed,
+  parseWorkspaceConflictPath,
   shouldBackfillLegacyLifeMapSync,
   withTimeout,
   workspaceHasUserContent,
   workspaceValuesEqual,
 } from './workspaceSyncCore';
-import { compareWorkspaceFields } from './workspaceHashCore';
 import { applyWorkspaceFields } from './workspaceOfflineQueue';
+import {
+  configureWorkspaceConvergence,
+  ensureUnifiedWorkspaceConvergence,
+  recordWorkspaceVerification,
+  startWorkspaceVerificationMonitor,
+  stopWorkspaceVerificationMonitor,
+  waitForRoomStorageSynchronized,
+} from './workspaceSyncConvergence';
+export { pauseWorkspaceVerification } from './workspaceSyncConvergence';
+import {
+  EXPECTED_KEYS,
+  assertWorkspaceSchemaSupported,
+  createEmptyWorkspaceBase,
+  createMergedBackup,
+  isJsonRecord,
+  normalizeWorkspaceBackupForMigrationComparison,
+  retiredFocusRootKeysToDelete,
+  rootToBackup,
+  summaryOf,
+  workspaceProtocolMetadata,
+  workspaceRootFromBackup,
+} from './workspaceSyncFormat';
+import {
+  configureWorkspaceQueueFlush,
+  deferWorkspaceQueueFlush,
+  ensureQueueListener,
+  flushWorkspaceQueue,
+  reportQueueFlushFailure,
+  resetWorkspaceQueueFlushSchedule,
+  resetWorkspaceQueueRetry,
+  scheduleWorkspaceQueueFlush,
+} from './workspaceSyncQueueFlush';
 import {
   WORKSPACE_ENTITY_STORAGE_VERSION,
   WORKSPACE_WRITER_PROTOCOL_VERSION,
@@ -71,7 +96,6 @@ import {
   materializeWorkspaceEntityRoot,
   workspaceFieldsMatchEntityProjection,
 } from './workspaceEntityStorage';
-import { saveWorkspaceDailyHistoryOnce } from './workspaceHistory';
 import {
   beginWorkspaceSyncActivity,
   setWorkspaceSyncRuntimeOutcome,
@@ -93,13 +117,13 @@ import {
   timelineBlocksNeedRepair,
   type TimelineBlocksRepairUpload,
 } from './workspaceTimelineRepair';
-import {
-  clearWorkspaceSyncRetry,
-  recordWorkspaceCloudConfirmed,
-  recordWorkspaceSyncFailure,
-  recordWorkspaceSyncRetry,
-} from './workspaceSyncDiagnostics';
+import { recordWorkspaceCloudConfirmed } from './workspaceSyncDiagnostics';
 export { buildUnifiedRoomId, hashWorkspaceBackup } from './workspaceSyncCore';
+export {
+  createMergedBackup,
+  normalizeWorkspaceBackupForMigrationComparison,
+} from './workspaceSyncFormat';
+export { flushWorkspaceQueue, retryWorkspaceSyncNow } from './workspaceSyncQueueFlush';
 export {
   readWorkspaceSyncRuntimeState,
   WORKSPACE_SYNC_RUNTIME_EVENT,
@@ -109,11 +133,6 @@ export {
 
 export type SyncArchitecture = 'legacy' | 'unified';
 
-const WORKSPACE_VERIFICATION_INTERVAL_MS = 60_000;
-const QUEUE_FLUSH_LEADING_MS = 75;
-const QUEUE_FLUSH_TRAILING_MS = 250;
-const QUEUE_FLUSH_MAX_WAIT_MS = 1_000;
-const QUEUE_RETRY_DELAYS_MS = [1_000, 2_000, 5_000] as const;
 
 export interface WorkspaceSyncSettings {
   architecture: SyncArchitecture;
@@ -189,55 +208,18 @@ export interface PendingWorkspaceActivationConflict {
 const SETTINGS_KEY = 'smart-line-sync-architecture-v1';
 const AUTO_DISCOVERY_PAUSED_KEY = 'smart-line-sync-auto-discovery-paused-v1';
 const ACTIVATION_CONFLICT_KEY = 'smart-line-sync-activation-conflict-v1';
-const EXPECTED_KEYS = [
-  'tasks', 'groups', 'notes', 'milestones', 'lifeStages',
-  ...LIFE_MAP_FIELDS,
-  'reviewTasks', 'inboxItems', 'outlineNodes', 'ebbSettings',
-  'schedules', 'nodes',
-] as const;
-const RETIRED_FOCUS_ROOT_KEYS = new Set(['focusSubjects', 'focusSessions', 'focusWeeklyReviews']);
 
 async function clearRetiredFocusCloudData(room: {
   getStorage: () => Promise<{ root: { toJSON: () => unknown; delete: (key: string) => void } }>;
   batch: (callback: () => void) => void;
 }): Promise<void> {
   const { root } = await room.getStorage();
-  const keys = Object.keys(root.toJSON() as Record<string, unknown>).filter((key) => (
-    RETIRED_FOCUS_ROOT_KEYS.has(key)
-    || key.startsWith('workspace-entity:focusSubjects:')
-    || key.startsWith('workspace-entity:focusSessions:')
-  ));
+  const keys = retiredFocusRootKeysToDelete(root.toJSON() as Record<string, unknown>);
   if (keys.length === 0) return;
   room.batch(() => keys.forEach((key) => root.delete(key)));
 }
 
-function isJsonRecord(value: unknown): value is Record<string, Json> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
-
-function workspaceProtocolMetadata(metadata: Record<string, Json>): Record<string, Json> {
-  return {
-    ...metadata,
-    schemaVersion: WORKSPACE_SCHEMA_VERSION,
-    entityStorageVersion: WORKSPACE_ENTITY_STORAGE_VERSION,
-    writerProtocolVersion: WORKSPACE_WRITER_PROTOCOL_VERSION,
-    minimumWriterSchemaVersion: WORKSPACE_SCHEMA_VERSION,
-  };
-}
-let queueListenerStarted = false;
-let queueFlushTimer: number | null = null;
-let queueFlushTimerMode: 'leading' | 'trailing' | null = null;
-let queueFlushMaxWaitAt: number | null = null;
-let queueFlushLastChangeAt: number | null = null;
-let queueFlushFollowUpPending = false;
 let queueFlushInFlight: Promise<{ applied: number; conflict: boolean }> | null = null;
-let queueRetryTimer: number | null = null;
-let queueRetryAttempt = 0;
-let workspaceVerificationTimer: number | null = null;
-let workspaceVerificationInFlight: Promise<'connected' | 'pending' | 'conflict' | 'deferred'> | null = null;
-let workspaceVerificationRoomId: string | null = null;
-let workspaceVerificationGeneration = 0;
-let workspaceVerificationActivity: WorkspaceSyncActivity | null = null;
 let workspaceConnectionOperation: Promise<unknown> | null = null;
 let workspaceConnectionActivity: WorkspaceSyncActivity | null = null;
 let workspaceResumeOperation: Promise<UnifiedWorkspaceConnectionResult | null> | null = null;
@@ -657,88 +639,71 @@ export function resumeConfiguredWorkspace(
   return operation;
 }
 
-function rootToBackup(root: Record<string, unknown>, base: WorkspaceBackup): WorkspaceBackup {
-  const rawTasks = Array.isArray(root.tasks) ? root.tasks : [];
-  const rawGroups = Array.isArray(root.groups) ? root.groups : [];
-  const structuralErrors: string[] = [];
-  const isRecord = (value: unknown): value is Record<string, unknown> => (
-    Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-  );
-  rawTasks.forEach((task, index) => {
-    if (!isRecord(task)) structuralErrors.push(`tasks[${index}] 不是对象`);
-    else {
-      if (typeof task.id !== 'string' || !task.id) structuralErrors.push(`tasks[${index}].id 缺失`);
-      if (typeof task.name !== 'string') structuralErrors.push(`tasks[${index}].name 缺失`);
+// The queue flush scheduler lives in its own module; wire it to the real
+// connection-level state here. `let` bindings are hoisted, so configuring at
+// module evaluation time is safe as long as the callbacks are only invoked
+// later.
+configureWorkspaceQueueFlush({
+  getInFlight: () => queueFlushInFlight,
+  setInFlight: (value) => { queueFlushInFlight = value; },
+  isConnecting: () => workspaceConnectionActivity !== null,
+  flushInternal: () => flushWorkspaceQueueInternal(),
+  resumeWorkspace: () => resumeConfiguredWorkspace(),
+  readArchitecture: () => readWorkspaceSyncSettings().architecture,
+});
+
+// The periodic verification/convergence loop also lives in its own module.
+// Wire its callbacks back to the orchestrator (queue flush, failure reporting,
+// and the exported verification event name).
+configureWorkspaceConvergence({
+  flushQueue: () => flushWorkspaceQueue(),
+  reportFailure: (error) => reportQueueFlushFailure(error),
+  verifiedEvent: WORKSPACE_VERIFIED_EVENT,
+});
+
+function waitForUnifiedStorage(targetRoomId: string, timeoutMs = 20_000): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const startedAt = Date.now();
+    const evaluate = () => {
+      const stores = [useTimelineStore.getState(), useEbbStore.getState(), useDailyScheduleStore.getState(), useGraphStore.getState(), useLifeMapStore.getState()];
+      return stores.every((store) => (
+        store.liveblocks?.room?.id === targetRoomId
+        && store.liveblocks?.status === 'connected'
+        && !store.liveblocks?.isStorageLoading
+      ));
+    };
+    if (evaluate()) {
+      resolve();
+      return;
     }
-  });
-  const rawTaskById = new Map<string, Record<string, unknown>>();
-  rawTasks.forEach((task) => {
-    if (isRecord(task) && typeof task.id === 'string' && task.id) rawTaskById.set(task.id, task);
-  });
-  const recoverableGroups = rawGroups.map((group, groupIndex) => {
-    if (!isRecord(group)) {
-      structuralErrors.push(`groups[${groupIndex}] 不是对象`);
-      return group;
-    }
-    if (typeof group.id !== 'string' || !group.id) structuralErrors.push(`groups[${groupIndex}].id 缺失`);
-    if (typeof group.name !== 'string') structuralErrors.push(`groups[${groupIndex}].name 缺失`);
-    const children = (Array.isArray(group.children) ? group.children : []).map((task, taskIndex) => {
-      if (!isRecord(task)) {
-        structuralErrors.push(`groups[${groupIndex}].children[${taskIndex}] 不是对象`);
-        return task;
+    const timer = window.setInterval(() => {
+      if (evaluate()) {
+        window.clearInterval(timer);
+        resolve();
+        return;
       }
-      const canonical = typeof task.id === 'string' ? rawTaskById.get(task.id) : undefined;
-      if (canonical) return canonical;
-      if (typeof task.id !== 'string' || !task.id) structuralErrors.push(`groups[${groupIndex}].children[${taskIndex}].id 缺失`);
-      if (typeof task.name !== 'string') structuralErrors.push(`groups[${groupIndex}].children[${taskIndex}].name 缺失`);
-      return task;
-    });
-    return { ...group, children };
+      if (Date.now() - startedAt > timeoutMs) {
+        window.clearInterval(timer);
+        reject(new Error('统一工作区连接超时，已保留旧房间，可稍后重试。'));
+      }
+    }, 250);
   });
-  if (structuralErrors.length > 0) {
-    throw new Error(`云端项目数据存在无法自动修复的结构问题：${structuralErrors.slice(0, 5).join('；')}`);
-  }
-  const normalizedTimeline = normalizeTimelineData({
-    tasks: rawTasks,
-    groups: recoverableGroups,
-    notes: [],
-    milestones: [],
-    lifeStages: [],
-  });
-  const normalizedEbb = normalizeEbbData({
-    reviewTasks: Array.isArray(root.reviewTasks) ? root.reviewTasks : [],
-    inboxItems: Array.isArray(root.inboxItems) ? root.inboxItems : [],
-    outlineNodes: Array.isArray(root.outlineNodes) ? root.outlineNodes : [],
-    ebbSettings: root.ebbSettings && typeof root.ebbSettings === 'object'
-      ? root.ebbSettings as WorkspaceBackup['ebb']['ebbSettings']
-      : base.ebb.ebbSettings,
-  });
-  return {
-    ...base,
-    timeline: {
-      tasks: normalizedTimeline.tasks,
-      groups: normalizedTimeline.groups,
-      notes: Array.isArray(root.notes) ? root.notes as WorkspaceBackup['timeline']['notes'] : [],
-      milestones: Array.isArray(root.milestones) ? root.milestones as WorkspaceBackup['timeline']['milestones'] : [],
-      lifeStages: Array.isArray(root.lifeStages) ? root.lifeStages as WorkspaceBackup['timeline']['lifeStages'] : [],
-    },
-    ebb: normalizedEbb,
-    daily: {
-      schedules: root.schedules && typeof root.schedules === 'object'
-        ? root.schedules as WorkspaceBackup['daily']['schedules']
-        : {},
-    },
-    graph: { nodes: Array.isArray(root.nodes) ? root.nodes as WorkspaceBackup['graph']['nodes'] : [] },
-    lifeMap: LIFE_MAP_FIELDS.some((field) => root[field] !== undefined)
-      ? normalizeLifeMapData(root)
-      : base.lifeMap,
-  };
 }
 
-function summaryOf(backup: WorkspaceBackup): WorkspaceBackupSummary {
-  const result = validateWorkspaceBackup(backup);
-  if (!result.summary || result.errors.length > 0) throw new Error(result.errors.join('；') || '工作区数据校验失败。');
-  return result.summary;
+function isUnifiedStorageReady(targetRoomId: string): boolean {
+  const stores = [
+    useTimelineStore.getState(),
+    useEbbStore.getState(),
+    useDailyScheduleStore.getState(),
+    useGraphStore.getState(),
+    useLifeMapStore.getState(),
+  ];
+  return stores.every((store) => (
+    store.liveblocks?.room?.id === targetRoomId
+    && store.liveblocks?.room?.getStatus() === 'connected'
+    && store.liveblocks?.status === 'connected'
+    && !store.liveblocks?.isStorageLoading
+  ));
 }
 
 async function inspectRoom(roomId: string, label: string): Promise<Record<string, unknown>> {
@@ -868,78 +833,6 @@ async function inspectUnifiedWorkspaceTarget(
     roomId: candidates[selectedIndex],
     root: candidateRoots[selectedIndex],
     hasStorage: candidateHasStorage[selectedIndex],
-  };
-}
-
-export function normalizeWorkspaceBackupForMigrationComparison(backup: WorkspaceBackup): WorkspaceBackup {
-  return rootToBackup(workspaceRootFromBackup(backup), backup);
-}
-
-/**
- * Creates a merged workspace backup based on domain resolution preferences.
- * For each data field, it selects either local or remote data based on the domainResolution map.
- */
-export function createMergedBackup(
-  local: WorkspaceBackup,
-  remote: WorkspaceBackup,
-  domainResolution: Partial<Record<WorkspaceStorageField, 'cloud' | 'local'>>,
-): WorkspaceBackup {
-  // Helper function to select source based on domain resolution
-  const selectSource = <T>(field: WorkspaceStorageField, localValue: T, remoteValue: T): T => {
-    const source = domainResolution[field];
-    if (source === 'cloud') return remoteValue;
-    if (source === 'local') return localValue;
-    // Default to local if no specific resolution
-    return localValue;
-  };
-
-  // Merge timeline data
-  const mergedTimeline = {
-    tasks: selectSource('tasks', local.timeline.tasks, remote.timeline.tasks),
-    groups: selectSource('groups', local.timeline.groups, remote.timeline.groups),
-    notes: selectSource('notes', local.timeline.notes, remote.timeline.notes),
-    milestones: selectSource('milestones', local.timeline.milestones, remote.timeline.milestones),
-    lifeStages: selectSource('lifeStages', local.timeline.lifeStages, remote.timeline.lifeStages),
-  };
-
-  const mergedLifeMap = {
-    lifeMapAreas: selectSource('lifeMapAreas', local.lifeMap.lifeMapAreas, remote.lifeMap.lifeMapAreas),
-    lifeMapPlanGroups: selectSource('lifeMapPlanGroups', local.lifeMap.lifeMapPlanGroups, remote.lifeMap.lifeMapPlanGroups),
-    lifeMapStages: selectSource('lifeMapStages', local.lifeMap.lifeMapStages, remote.lifeMap.lifeMapStages),
-    lifeMapThemes: selectSource('lifeMapThemes', local.lifeMap.lifeMapThemes, remote.lifeMap.lifeMapThemes),
-    lifeMapGoals: selectSource('lifeMapGoals', local.lifeMap.lifeMapGoals, remote.lifeMap.lifeMapGoals),
-    lifeMapSystems: selectSource('lifeMapSystems', local.lifeMap.lifeMapSystems, remote.lifeMap.lifeMapSystems),
-    lifeMapSystemCheckIns: selectSource('lifeMapSystemCheckIns', local.lifeMap.lifeMapSystemCheckIns, remote.lifeMap.lifeMapSystemCheckIns),
-    lifeMapEvents: selectSource('lifeMapEvents', local.lifeMap.lifeMapEvents, remote.lifeMap.lifeMapEvents),
-    lifeMapFocuses: selectSource('lifeMapFocuses', local.lifeMap.lifeMapFocuses, remote.lifeMap.lifeMapFocuses),
-    lifeMapNotes: selectSource('lifeMapNotes', local.lifeMap.lifeMapNotes, remote.lifeMap.lifeMapNotes),
-    lifeMapReviews: selectSource('lifeMapReviews', local.lifeMap.lifeMapReviews, remote.lifeMap.lifeMapReviews),
-  };
-
-  // Merge EBB data
-  const mergedEbb = {
-    reviewTasks: selectSource('reviewTasks', local.ebb.reviewTasks, remote.ebb.reviewTasks),
-    inboxItems: selectSource('inboxItems', local.ebb.inboxItems, remote.ebb.inboxItems),
-    outlineNodes: selectSource('outlineNodes', local.ebb.outlineNodes, remote.ebb.outlineNodes),
-    ebbSettings: local.ebb.ebbSettings, // Always keep local settings
-  };
-
-  // Merge daily data
-  const mergedDaily = { schedules: selectSource('schedules', local.daily.schedules, remote.daily.schedules) };
-
-  // Merge graph data
-  const mergedGraph = { nodes: selectSource('nodes', local.graph.nodes, remote.graph.nodes) };
-
-  return {
-    ...local, // Keep local metadata, settings, etc.
-    timeline: mergedTimeline,
-    lifeMap: mergedLifeMap,
-    ebb: mergedEbb,
-    daily: mergedDaily,
-    graph: mergedGraph,
-    // Map documents use their own room and are deliberately not copied through
-    // the unified workspace channel. Keep the local backup payload untouched.
-    mindMap: local.mindMap,
   };
 }
 
@@ -1408,23 +1301,6 @@ interface LegacyWorkspaceInspection {
   hash: string;
 }
 
-function createEmptyWorkspaceBase(): WorkspaceBackup {
-  const base = createWorkspaceBackup();
-  return {
-    ...base,
-    timeline: { tasks: [], groups: [], notes: [], milestones: [], lifeStages: [] },
-    lifeMap: normalizeLifeMapData({}),
-    ebb: {
-      reviewTasks: [],
-      inboxItems: [],
-      outlineNodes: [],
-      ebbSettings: base.ebb.ebbSettings,
-    },
-    daily: { schedules: {} },
-    graph: { nodes: [] },
-  };
-}
-
 async function inspectLegacyWorkspaceWithBase(
   roomCode: string,
   base: WorkspaceBackup,
@@ -1438,526 +1314,6 @@ async function inspectLegacyWorkspaceWithBase(
 
 export async function inspectLegacyWorkspace(roomCode: string): Promise<LegacyWorkspaceInspection> {
   return await inspectLegacyWorkspaceWithBase(roomCode, createWorkspaceBackup());
-}
-
-function waitForUnifiedStorage(targetRoomId: string, timeoutMs = 20_000): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const startedAt = Date.now();
-    const evaluate = () => {
-      const stores = [useTimelineStore.getState(), useEbbStore.getState(), useDailyScheduleStore.getState(), useGraphStore.getState(), useLifeMapStore.getState()];
-      return stores.every((store) => (
-        store.liveblocks?.room?.id === targetRoomId
-        && store.liveblocks?.status === 'connected'
-        && !store.liveblocks?.isStorageLoading
-      ));
-    };
-    if (evaluate()) {
-      resolve();
-      return;
-    }
-    const timer = window.setInterval(() => {
-      if (evaluate()) {
-        window.clearInterval(timer);
-        resolve();
-        return;
-      }
-      if (Date.now() - startedAt > timeoutMs) {
-        window.clearInterval(timer);
-        reject(new Error('统一工作区连接超时，已保留旧房间，可稍后重试。'));
-      }
-    }, 250);
-  });
-}
-
-function isUnifiedStorageReady(targetRoomId: string): boolean {
-  const stores = [
-    useTimelineStore.getState(),
-    useEbbStore.getState(),
-    useDailyScheduleStore.getState(),
-    useGraphStore.getState(),
-    useLifeMapStore.getState(),
-  ];
-  return stores.every((store) => (
-    store.liveblocks?.room?.id === targetRoomId
-    && store.liveblocks?.room?.getStatus() === 'connected'
-    && store.liveblocks?.status === 'connected'
-    && !store.liveblocks?.isStorageLoading
-  ));
-}
-
-function stopWorkspaceVerificationMonitor(): void {
-  if (workspaceVerificationTimer) window.clearTimeout(workspaceVerificationTimer);
-  workspaceVerificationTimer = null;
-  workspaceVerificationRoomId = null;
-  workspaceVerificationGeneration += 1;
-  workspaceVerificationActivity?.cancel();
-  workspaceVerificationActivity = null;
-}
-
-/** Pause background verification without disconnecting the workspace or dropping its queue. */
-export function pauseWorkspaceVerification(): void {
-  stopWorkspaceVerificationMonitor();
-}
-
-function startWorkspaceVerificationMonitor(roomId: string): void {
-  stopWorkspaceVerificationMonitor();
-  workspaceVerificationRoomId = roomId;
-  const generation = ++workspaceVerificationGeneration;
-  const isCurrent = () => (
-    workspaceVerificationGeneration === generation
-    && workspaceVerificationRoomId === roomId
-    && (typeof document === 'undefined' || document.visibilityState !== 'hidden')
-  );
-
-  const schedule = () => {
-    if (!isCurrent()) return;
-    workspaceVerificationTimer = window.setTimeout(() => {
-      workspaceVerificationTimer = null;
-      if (!isCurrent() || !isUnifiedStorageReady(roomId)) {
-        schedule();
-        return;
-      }
-      if (workspaceVerificationInFlight) {
-        schedule();
-        return;
-      }
-
-      const runtimeActivity = beginWorkspaceSyncActivity('verifying', '正在进行周期性云端一致性校验…');
-      workspaceVerificationActivity = runtimeActivity;
-      const operation = (async (): Promise<'connected' | 'pending' | 'conflict' | 'deferred'> => {
-        if (!isCurrent()) return 'deferred';
-        const pending = await readPendingWorkspaceSync();
-        if (!isCurrent()) return 'deferred';
-        if (pending) {
-          const flushed = await flushWorkspaceQueue();
-          if (!isCurrent()) return 'deferred';
-          if (flushed.conflict) return 'conflict';
-          if (await readPendingWorkspaceSync()) return 'pending';
-        }
-        const repairedFields = await ensureUnifiedWorkspaceConvergence(roomId, isCurrent);
-        if (!isCurrent()) return 'deferred';
-        if (repairedFields.length > 0) recordWorkspaceVerification(roomId, repairedFields);
-        const conflicts = await listWorkspaceConflicts();
-        if (!isCurrent()) return 'deferred';
-        return conflicts.some((conflict) => conflict.status !== 'resolved') ? 'conflict' : 'connected';
-      })();
-      workspaceVerificationInFlight = operation;
-      void operation.then(
-        (outcome) => {
-          if (!isCurrent() || outcome === 'deferred') {
-            runtimeActivity.cancel();
-            return;
-          }
-          runtimeActivity.finish(
-            outcome === 'conflict' ? 'conflict' : outcome === 'pending' ? 'idle' : 'connected',
-            outcome === 'conflict'
-              ? '云端校验完成，但修复或自动归档门禁尚未通过。'
-              : outcome === 'pending'
-                ? '本机仍有修改等待补传。'
-                : '周期性云端一致性校验已完成。',
-          );
-        },
-        (error) => {
-          // A page being backgrounded, a follower handoff, or a reconnect can
-          // invalidate this run after it has started. That is not a data error
-          // and must not overwrite a newer successful connection in the UI.
-          if (!isCurrent() || !isUnifiedStorageReady(roomId)) {
-            runtimeActivity.cancel();
-            return;
-          }
-          runtimeActivity.fail(error);
-          reportQueueFlushFailure(error);
-        },
-      ).finally(() => {
-        if (workspaceVerificationInFlight === operation) workspaceVerificationInFlight = null;
-        if (workspaceVerificationActivity === runtimeActivity) workspaceVerificationActivity = null;
-        schedule();
-      });
-    }, WORKSPACE_VERIFICATION_INTERVAL_MS);
-  };
-
-  schedule();
-}
-
-function recordWorkspaceVerification(roomId: string, repairedFields: string[]): void {
-  const verifiedAt = new Date().toISOString();
-  try {
-    const current = JSON.parse(localStorage.getItem('smart-line-sync-last-connected') ?? '{}') as Record<string, string>;
-    localStorage.setItem('smart-line-sync-last-connected', JSON.stringify({
-      ...current,
-      workspace: verifiedAt,
-      workspaceRoomId: roomId,
-    }));
-  } catch {
-    // Verification remains valid when optional localStorage is unavailable.
-  }
-  window.dispatchEvent(new CustomEvent(WORKSPACE_VERIFIED_EVENT, {
-    detail: { roomId, verifiedAt, repairedFields },
-  }));
-  setWorkspaceSyncRuntimeOutcome('connected', repairedFields.length > 0
-    ? `云端校验完成，并修复 ${repairedFields.length} 个数据字段。`
-    : '云端五个数据域校验一致。');
-  if (liveblocksAuthMode === 'authenticated') {
-    // Optional R2 history must never hold up or downgrade real-time sync.
-    void createWorkspaceBackupWithMindMap({ includeWhiteboards: false }).then(saveWorkspaceDailyHistoryOnce).catch(() => undefined);
-  }
-}
-
-function compareWorkspaceFieldsAsync(
-  lefts: Record<string, unknown>[],
-  right: Record<string, unknown>,
-  fields: readonly string[],
-): Promise<string[][]> {
-  const fallback = () => compareWorkspaceFields(lefts, right, fields);
-  if (typeof window === 'undefined' || typeof Worker === 'undefined') return Promise.resolve(fallback());
-  return new Promise((resolve) => {
-    let worker: Worker;
-    try {
-      worker = new Worker(new URL('./workspaceCompare.worker.ts', import.meta.url), { type: 'module' });
-    } catch {
-      resolve(fallback());
-      return;
-    }
-    let completed = false;
-    const finish = (result?: string[][]) => {
-      if (completed) return;
-      completed = true;
-      window.clearTimeout(timer);
-      worker.terminate();
-      resolve(result ?? fallback());
-    };
-    const timer = window.setTimeout(() => finish(), 15_000);
-    worker.onmessage = (event: MessageEvent<string[][]>) => finish(event.data);
-    worker.onerror = () => finish();
-    try {
-      worker.postMessage({ lefts, right, fields: [...fields] });
-    } catch {
-      finish();
-    }
-  });
-}
-
-async function ensureUnifiedWorkspaceConvergence(
-  targetRoomId: string,
-  shouldContinue: () => boolean = () => true,
-): Promise<string[]> {
-  const assertCurrent = () => {
-    if (!shouldContinue()) throw new Error('当前云端校验已被新的连接恢复任务取代。');
-    const currentRoom = useTimelineStore.getState().liveblocks?.room;
-    if (!currentRoom || currentRoom.id !== targetRoomId) {
-      throw new Error('统一工作区连接已切换，无法完成数据一致性校验。');
-    }
-    if (currentRoom.getStatus() !== 'connected') {
-      throw new Error('统一工作区连接正在恢复，已暂停本次一致性校验。');
-    }
-    return currentRoom;
-  };
-  const room = assertCurrent();
-  const { root } = await room.getStorage();
-  const repaired = new Set<string>();
-
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    assertCurrent();
-    await waitForRoomStorageSynchronized(room);
-    assertCurrent();
-    const rawRemote = root.toJSON() as Record<string, unknown>;
-    const remote = materializeWorkspaceEntityRoot(rawRemote);
-    assertWorkspaceSchemaSupported(remote, WORKSPACE_SCHEMA_VERSION);
-    const localBackup = createWorkspaceBackup();
-    const local = workspaceRootFromBackup(localBackup) as Record<string, unknown>;
-    const canonicalRemote = workspaceRootFromBackup(rootToBackup(remote, localBackup)) as Record<string, unknown>;
-    const [localMismatches, projectionMismatches, canonicalMismatches] = await compareWorkspaceFieldsAsync(
-      [local, rawRemote, canonicalRemote], remote, EXPECTED_KEYS,
-    );
-    assertCurrent();
-    const mismatches = [...new Set([
-      ...localMismatches,
-      ...projectionMismatches,
-      // Even when Liveblocks hydrated the exact raw value into Zustand, legacy
-      // data can still require normalization. Compare the cloud snapshot with
-      // its canonical representation so those repairs are not skipped merely
-      // because local and remote are identically stale.
-      ...canonicalMismatches,
-    ])];
-    if (mismatches.length === 0) return [...repaired];
-
-    const pending = await readPendingWorkspaceSync();
-    assertCurrent();
-    if (pending) {
-      throw new Error('本机仍有修改等待同步，已停止云端一致性修复以避免覆盖。');
-    }
-
-    const latestRawBeforeRepair = root.toJSON() as Record<string, unknown>;
-    const latestRemoteBeforeRepair = materializeWorkspaceEntityRoot(latestRawBeforeRepair);
-    if (hasWorkspaceFieldSnapshotChanged(remote, latestRemoteBeforeRepair, mismatches)
-      || hasWorkspaceFieldSnapshotChanged(rawRemote, latestRawBeforeRepair, projectionMismatches)) {
-      // Another device updated one of the mismatched fields while this device
-      // was checking its durable queue. Restart from the newer cloud snapshot.
-      continue;
-    }
-
-    const remoteFields: Partial<Record<WorkspaceStorageField, unknown>> = {};
-    for (const key of mismatches) {
-      repaired.add(key);
-      if (Object.prototype.hasOwnProperty.call(remote, key)) {
-        remoteFields[key as WorkspaceStorageField] = remote[key];
-      }
-    }
-
-    // A populated cloud field is authoritative once the durable local queue is
-    // empty. Rehydrate stale Zustand slices from that exact cloud snapshot.
-    await applyWorkspaceFields(remoteFields, 'convergence');
-    assertCurrent();
-
-    // Normalizers can repair legacy values (for example group task copies)
-    // while an old room can lack newly introduced fields. Write the canonical
-    // values back only if that individual cloud field is still unchanged from
-    // the snapshot. A simultaneous remote edit is never overwritten.
-    if (!await readPendingWorkspaceSync()) {
-      assertCurrent();
-      const latestRaw = root.toJSON() as Record<string, unknown>;
-      const latestRemote = materializeWorkspaceEntityRoot(latestRaw);
-      const latestLocal = workspaceRootFromBackup(createWorkspaceBackup()) as Record<string, unknown>;
-      const fieldsToBackfill = [...new Set([
-        ...findWorkspaceFieldsSafeToBackfill(remote, latestRemote, latestLocal, mismatches),
-        ...projectionMismatches.filter((key) => (
-          workspaceValuesEqual(rawRemote[key], latestRaw[key])
-          && !workspaceValuesEqual(latestRaw[key], latestRemote[key])
-        )),
-      ])];
-      if (fieldsToBackfill.length === 0) continue;
-      const backfillFields = Object.fromEntries(fieldsToBackfill.map((key) => [key, latestLocal[key]]));
-      const entityWrites = buildWorkspaceEntityWrites(latestRemote, backfillFields, crypto.randomUUID());
-      const metadata = isJsonRecord(latestRemote.metadata) ? latestRemote.metadata : {};
-      assertCurrent();
-      room.batch(() => {
-        for (const [key, value] of Object.entries(backfillFields)) root.set(key, value as Json);
-        for (const [key, value] of Object.entries(entityWrites)) root.set(key, value as unknown as Json);
-        root.set('metadata', workspaceProtocolMetadata(metadata));
-      });
-    }
-  }
-
-  const finalRemote = materializeWorkspaceEntityRoot(root.toJSON() as Record<string, unknown>);
-  const finalLocal = workspaceRootFromBackup(createWorkspaceBackup()) as Record<string, unknown>;
-  const [remaining] = await compareWorkspaceFieldsAsync([finalLocal], finalRemote, EXPECTED_KEYS);
-  throw new Error(`云端已连接，但 ${remaining.join('、') || '部分数据'} 未能在本机收敛，请重新连接后重试。`);
-}
-
-function waitForRoomStorageSynchronized(
-  room: { getStatus: () => string; getStorageStatus?: () => string },
-  timeoutMs = 20_000,
-): Promise<void> {
-  if (typeof room.getStorageStatus !== 'function') return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const startedAt = Date.now();
-    const evaluate = () => room.getStatus() === 'connected' && room.getStorageStatus?.() === 'synchronized';
-    if (evaluate()) {
-      resolve();
-      return;
-    }
-    const timer = window.setInterval(() => {
-      if (room.getStatus() !== 'connected') {
-        window.clearInterval(timer);
-        reject(new Error('向云端确认补传结果时连接中断，请检查网络后重试。'));
-        return;
-      }
-      if (room.getStorageStatus?.() === 'synchronized') {
-        window.clearInterval(timer);
-        resolve();
-      } else if (Date.now() - startedAt > timeoutMs) {
-        window.clearInterval(timer);
-        reject(new Error('本机修改已提交，但云端确认超时。请保持页面开启并稍后重试。'));
-      }
-    }, 250);
-  });
-}
-
-function classifyQueueFlushFailure(error: unknown): WorkspaceQueueErrorKind {
-  if (error instanceof Error) {
-    const named = (error as Error & { workspaceQueueErrorKind?: WorkspaceQueueErrorKind }).workspaceQueueErrorKind;
-    if (named) return named;
-    if (error.message.includes('本机同步队列持续变化')) return 'flush_restart_exhausted';
-    if (error.message.includes('云端工作区持续变化')) return 'cloud_drift_exhausted';
-  }
-  return 'flush_failed';
-}
-
-function reportQueueFlushFailure(error: unknown): void {
-  const message = error instanceof Error ? error.message : '待同步数据补传失败，请保持页面开启并重试。';
-  const detail: WorkspaceQueueErrorDetail = { kind: classifyQueueFlushFailure(error), message };
-  recordWorkspaceSyncFailure(message);
-  if (detail.kind === 'flush_failed') {
-    const retryScheduled = scheduleWorkspaceQueueRetry();
-    setWorkspaceSyncRuntimeOutcome(
-      'idle',
-      retryScheduled ? '云端确认暂时失败，正在自动重试。' : '云端确认暂时失败，本机修改仍安全保留。',
-      message,
-    );
-  } else {
-    setWorkspaceSyncRuntimeOutcome('error', message, message);
-  }
-  window.dispatchEvent(new CustomEvent(WORKSPACE_QUEUE_ERROR_EVENT, { detail }));
-}
-
-function clearScheduledWorkspaceQueueFlush(): void {
-  if (queueFlushTimer) window.clearTimeout(queueFlushTimer);
-  queueFlushTimer = null;
-  queueFlushTimerMode = null;
-}
-
-/** Clear a cancelled connection's entire scheduler generation, not just its timer. */
-function resetWorkspaceQueueFlushSchedule(resetRetry = true): void {
-  clearScheduledWorkspaceQueueFlush();
-  queueFlushMaxWaitAt = null;
-  queueFlushLastChangeAt = null;
-  queueFlushFollowUpPending = false;
-  if (resetRetry) resetWorkspaceQueueRetry();
-}
-
-function resetWorkspaceQueueRetry(): void {
-  if (queueRetryTimer) window.clearTimeout(queueRetryTimer);
-  queueRetryTimer = null;
-  queueRetryAttempt = 0;
-  clearWorkspaceSyncRetry();
-}
-
-function scheduleWorkspaceQueueRetry(): boolean {
-  if (queueRetryTimer || (typeof navigator !== 'undefined' && !navigator.onLine)) return false;
-  // Upload failures are transport failures, not edit failures. Keep the
-  // durable outbox draining in the background; after the short ramp, retry at
-  // the capped interval until the network or room recovers.
-  const delayMs = QUEUE_RETRY_DELAYS_MS[Math.min(queueRetryAttempt, QUEUE_RETRY_DELAYS_MS.length - 1)];
-  const attempt = ++queueRetryAttempt;
-  recordWorkspaceSyncRetry(attempt, delayMs);
-  queueRetryTimer = window.setTimeout(() => {
-    queueRetryTimer = null;
-    void (async () => {
-      if (!await readPendingWorkspaceSync()) {
-        resetWorkspaceQueueRetry();
-        return;
-      }
-      try {
-        await resumeConfiguredWorkspace();
-        await flushWorkspaceQueue();
-        if (await readPendingWorkspaceSync()) scheduleWorkspaceQueueRetry();
-        else resetWorkspaceQueueRetry();
-      } catch (error) {
-        reportQueueFlushFailure(error);
-      }
-    })();
-  }, delayMs);
-  return true;
-}
-
-/** Retries the latest durable revision; no stale batch is ever replayed. */
-export async function retryWorkspaceSyncNow(): Promise<{ applied: number; conflict: boolean }> {
-  resetWorkspaceQueueRetry();
-  if (!await readPendingWorkspaceSync()) return { applied: 0, conflict: false };
-  try {
-    await resumeConfiguredWorkspace();
-    const result = await flushWorkspaceQueue();
-    if (await readPendingWorkspaceSync()) scheduleWorkspaceQueueRetry();
-    return result;
-  } catch (error) {
-    reportQueueFlushFailure(error);
-    throw error;
-  }
-}
-
-function runScheduledWorkspaceQueueFlush(): void {
-  queueFlushTimer = null;
-  queueFlushTimerMode = null;
-  // This deadline belongs to the batch about to leave the browser. Changes
-  // observed while it is in flight receive their own trailing/max-wait window.
-  queueFlushMaxWaitAt = null;
-  void flushWorkspaceQueue().catch(reportQueueFlushFailure);
-}
-
-function armWorkspaceQueueFlush(delayMs: number, mode: 'leading' | 'trailing'): void {
-  clearScheduledWorkspaceQueueFlush();
-  queueFlushTimerMode = mode;
-  queueFlushTimer = window.setTimeout(runScheduledWorkspaceQueueFlush, Math.max(0, delayMs));
-}
-
-/**
- * Leading/trailing scheduler for the single durable workspace queue.
- * The first change is not repeatedly pushed back, while continued edits during
- * an upload are folded into one later batch instead of recursively flushing.
- */
-function scheduleWorkspaceQueueFlush(mode: 'leading' | 'trailing'): void {
-  const now = Date.now();
-  queueFlushLastChangeAt = now;
-  if (queueFlushInFlight) {
-    queueFlushFollowUpPending = true;
-    queueFlushMaxWaitAt ??= now + QUEUE_FLUSH_MAX_WAIT_MS;
-    return;
-  }
-
-  if (mode === 'leading' && !queueFlushTimer) {
-    queueFlushMaxWaitAt = now + QUEUE_FLUSH_MAX_WAIT_MS;
-    armWorkspaceQueueFlush(QUEUE_FLUSH_LEADING_MS, 'leading');
-    return;
-  }
-
-  // Do not postpone the first fast upload merely because another click landed.
-  if (queueFlushTimerMode === 'leading') return;
-
-  queueFlushMaxWaitAt ??= now + QUEUE_FLUSH_MAX_WAIT_MS;
-  const dueAt = Math.min(now + QUEUE_FLUSH_TRAILING_MS, queueFlushMaxWaitAt);
-  armWorkspaceQueueFlush(dueAt - now, 'trailing');
-}
-
-function scheduleWorkspaceQueueFollowUp(): void {
-  if (!queueFlushFollowUpPending) return;
-  queueFlushFollowUpPending = false;
-  const now = Date.now();
-  const lastChangeAt = queueFlushLastChangeAt ?? now;
-  const maxWaitAt = queueFlushMaxWaitAt ?? now + QUEUE_FLUSH_MAX_WAIT_MS;
-  const dueAt = Math.min(lastChangeAt + QUEUE_FLUSH_TRAILING_MS, maxWaitAt);
-  armWorkspaceQueueFlush(dueAt - now, 'trailing');
-}
-
-function deferWorkspaceQueueFlush(): void {
-  queueFlushFollowUpPending = true;
-  queueFlushLastChangeAt = Date.now();
-  queueFlushMaxWaitAt ??= queueFlushLastChangeAt + QUEUE_FLUSH_MAX_WAIT_MS;
-}
-
-function ensureQueueListener(): void {
-  if (queueListenerStarted || typeof window === 'undefined') return;
-  queueListenerStarted = true;
-  window.addEventListener(WORKSPACE_QUEUE_EVENT, () => {
-    if (readWorkspaceSyncSettings().architecture !== 'unified') return;
-    resetWorkspaceQueueRetry();
-    scheduleWorkspaceQueueFlush('leading');
-  });
-}
-
-export function flushWorkspaceQueue(): Promise<{ applied: number; conflict: boolean }> {
-  if (queueFlushInFlight) return queueFlushInFlight;
-  const runtimeActivity = workspaceConnectionActivity
-    ? null
-    : beginWorkspaceSyncActivity('flushing', '正在补传本机待同步修改…');
-  const operation = flushWorkspaceQueueInternal();
-  queueFlushInFlight = operation;
-  operation.then(
-    (result) => {
-      if (queueFlushInFlight === operation) queueFlushInFlight = null;
-      runtimeActivity?.finish(
-        result.conflict ? 'conflict' : 'connected',
-        result.conflict
-          ? '安全字段已同步，修复或自动归档门禁未通过的字段保持暂停。'
-          : '本机待同步修改已由云端确认。',
-      );
-      scheduleWorkspaceQueueFollowUp();
-    },
-    (error) => {
-      if (queueFlushInFlight === operation) queueFlushInFlight = null;
-      runtimeActivity?.fail(error);
-    },
-  );
-  return operation;
 }
 
 async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflict: boolean }> {
@@ -2169,28 +1525,86 @@ async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflic
     && remoteHasNoBaselineField
     && remoteDeviceId
     && remoteDeviceId !== pending.deviceId;
-  const blockedKeys = new Set<WorkspaceStorageField>([
-    ...legacyConflictFields.map((path) => path.split(/[.[]/, 1)[0] as WorkspaceStorageField),
+  // Entity/property-level blocking: only the conflicting entity/properties are
+  // withheld from this flush; unrelated entities in the same field continue to
+  // sync. Legacy paths with no entity id (e.g. a whole-field conflict) still
+  // block the whole field.
+  const blockedFieldKeys = new Set<WorkspaceStorageField>([
+    ...legacyConflictFields
+      .filter((path) => {
+        const parsed = parseWorkspaceConflictPath(path);
+        return !parsed.entityId;
+      })
+      .map((path) => path.split(/[.[]/, 1)[0] as WorkspaceStorageField),
     ...(metadataConflict ? fieldsWithoutBaseline : []),
   ].filter((key) => !forcedKeys.has(key)));
+  const blockedEntities = collectBlockedEntitiesFromConflictPaths(
+    legacyConflictFields.filter((path) => !forcedKeys.has(path.split(/[.[]/, 1)[0] as WorkspaceStorageField)),
+  );
   if (timelineRepairBlocked) {
-    if (pendingKeys.includes('tasks')) blockedKeys.add('tasks');
-    if (pendingKeys.includes('groups')) blockedKeys.add('groups');
+    if (pendingKeys.includes('tasks')) blockedFieldKeys.add('tasks');
+    if (pendingKeys.includes('groups')) blockedFieldKeys.add('groups');
   }
-  const flushKeys = pendingKeys.filter((key) => !blockedKeys.has(key));
+  const flushKeys = pendingKeys.filter((key) => !blockedFieldKeys.has(key));
   const flushFields = Object.fromEntries(flushKeys.map((key) => [key, pending.fields[key]]));
   const flushBaseFields = Object.fromEntries(flushKeys.flatMap((key) =>
     Object.prototype.hasOwnProperty.call(pending.baseFields ?? {}, key)
       ? [[key, pending.baseFields?.[key]]]
       : []));
   const merged = await mergeWorkspaceFieldChangesDetailed(flushFields, flushBaseFields, rootJson);
+  // The merge itself already resolves every disjoint and property-level edit.
+  // Only the leaves that truly conflict (reported as alternates) need to be
+  // withheld; unrelated entities/properties in the same field still commit.
+  const mergeConflictPaths = merged.alternates.map((alternate) => alternate.path);
+  const allConflictPaths = [
+    ...mergeConflictPaths,
+    ...legacyConflictFields.filter((path) => !forcedKeys.has(path.split(/[.[]/, 1)[0] as WorkspaceStorageField)),
+  ];
+  const allBlockedEntities: Record<string, Set<string>> = { ...blockedEntities };
+  for (const [field, ids] of Object.entries(collectBlockedEntitiesFromConflictPaths(allConflictPaths))) {
+    const target = (allBlockedEntities[field] ??= new Set());
+    for (const id of ids) target.add(id);
+  }
+  for (const field of Object.keys(allBlockedEntities) as WorkspaceStorageField[]) {
+    if (!flushKeys.includes(field)) continue;
+    merged.fields[field] = filterConflictingLeaves(
+      field,
+      merged.fields[field],
+      rootJson[field],
+      allConflictPaths,
+    );
+  }
   for (const key of forcedKeys) {
     if (flushKeys.includes(key)) merged.fields[key] = pending.fields[key];
   }
+  const blockedEntitiesEmpty = Object.values(allBlockedEntities).every((set) => set.size === 0);
+  // Record-keyed fields (e.g. `schedules` by date) and list-order conflicts
+  // carry no entity id, so the blocked sets alone would under-report them.
+  const hasConflictPaths = allConflictPaths.length > 0;
   merged.alternates = merged.alternates.filter((alternate) =>
     !forcedKeys.has(alternate.path.split(/[.[]/, 1)[0] as WorkspaceStorageField));
   if (flushKeys.length === 0) {
     throw new Error('同步暂停：旧队列缺少可恢复的完整 base，已保留原队列且未覆盖云端。');
+  }
+
+  // Record the entity/property-level conflicts that could not be auto-merged
+  // (the conflicting leaves were queued as alternates) so the sync dialog can
+  // show exactly which entity/property needs a user decision.
+  if (mergeConflictPaths.length > 0) {
+    try {
+      await preserveWorkspaceConflict(
+        pending,
+        typeof metadata.updatedAt === 'string' ? metadata.updatedAt : new Date().toISOString(),
+        Object.fromEntries(
+          [...new Set(allConflictPaths.map((path) => path.split(/[.[]/, 1)[0] as WorkspaceStorageField))]
+            .map((field) => [field, rootJson[field]]),
+        ),
+        [...new Set(allConflictPaths.map((path) => path.split(/[.[]/, 1)[0] as WorkspaceStorageField))],
+        allConflictPaths,
+      );
+    } catch (error) {
+      console.warn('[workspace-sync] 记录实体/属性级冲突副本失败（不影响同步）：', error);
+    }
   }
 
   const queueRevision = getPendingWorkspaceSyncToken(pending);
@@ -2286,7 +1700,7 @@ async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflic
     if (remaining && await acknowledgeAppliedWorkspaceSync(pending.fields)) {
       remaining = await readPendingWorkspaceSync();
     }
-    if (remaining && blockedKeys.size === 0) {
+    if (remaining && blockedFieldKeys.size === 0 && blockedEntitiesEmpty) {
       deferWorkspaceQueueFlush();
     }
   } finally {
@@ -2295,24 +1709,7 @@ async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflic
   window.dispatchEvent(new CustomEvent(WORKSPACE_QUEUE_EVENT));
   return {
     applied: recoveredApplied + Object.keys(merged.fields).length,
-    conflict: timelineRepairBlocked || blockedKeys.size > 0 || unresolvedActiveConflict,
-  };
-}
-
-function workspaceRootFromBackup(backup: WorkspaceBackup): Record<string, Json> {
-  return {
-    tasks: backup.timeline.tasks as unknown as Json,
-    groups: backup.timeline.groups as unknown as Json,
-    notes: backup.timeline.notes as unknown as Json,
-    milestones: backup.timeline.milestones as unknown as Json,
-    lifeStages: backup.timeline.lifeStages as unknown as Json,
-    reviewTasks: backup.ebb.reviewTasks as unknown as Json,
-    inboxItems: backup.ebb.inboxItems as unknown as Json,
-    outlineNodes: backup.ebb.outlineNodes as unknown as Json,
-    ebbSettings: backup.ebb.ebbSettings as unknown as Json,
-    schedules: backup.daily.schedules as unknown as Json,
-    nodes: backup.graph.nodes as unknown as Json,
-    ...Object.fromEntries(LIFE_MAP_FIELDS.map((field) => [field, backup.lifeMap[field] as unknown as Json])),
+    conflict: timelineRepairBlocked || blockedFieldKeys.size > 0 || !blockedEntitiesEmpty || hasConflictPaths || unresolvedActiveConflict,
   };
 }
 
