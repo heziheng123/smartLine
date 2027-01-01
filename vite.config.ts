@@ -13,6 +13,9 @@ export default defineConfig({
     dedupe: ['react', 'react-dom']
   },
   optimizeDeps: {
+    // 扫描全部源码（含 src/testing）：把所有依赖在启动时一次性预构建完成，
+    // 避免长跑 E2E 中途动态 import 触发 Vite 重新优化并让所有页面整页重载。
+    entries: ['index.html', 'src/**/*.{ts,tsx}'],
     include: ['ical.js']
   },
   server: {
