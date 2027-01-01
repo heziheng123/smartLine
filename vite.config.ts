@@ -7,14 +7,16 @@ import { fileURLToPath } from 'node:url';
 
 const excalidrawFonts = new URL('./node_modules/@excalidraw/excalidraw/dist/prod/fonts/', import.meta.url);
 
-// Playwright（`npm run test:e2e`）通过此开关启动专用开发服务器：
-// 关闭 HMR 与文件监听，彻底杜绝测试产物、并发编辑等任何文件变化把
-// 正在运行的用例整页刷新（表现为 Execution context was destroyed、
+// Playwright（`npm run test:e2e`）通过 `npm run dev:e2e`（--mode e2e）或 SMARTLINE_E2E=1
+// 启动专用开发服务器：关闭 HMR 与文件监听，彻底杜绝测试产物、并发编辑等任何
+// 文件变化把正在运行的用例整页刷新（表现为 Execution context was destroyed、
 // 右键菜单消失等随机失败）。
-const e2eMode = process.env.SMARTLINE_E2E === '1';
-
+// 必须同时支持 --mode：Playwright webServer 的 env 在部分平台不一定传递成功。
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  const e2eMode = mode === 'e2e' || process.env.SMARTLINE_E2E === '1';
+  if (e2eMode) console.log('[smartline] E2E dev server: HMR and file watching disabled');
+  return {
   resolve: {
     dedupe: ['react', 'react-dom']
   },
@@ -100,4 +102,5 @@ export default defineConfig({
       ext: '.br',
     })
   ],
+  };
 })

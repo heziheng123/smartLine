@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:e2e": "vite --mode e2e",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "test:auth": "tsx --test tests/auth/github-auth.test.ts tests/auth/storage-auth.test.ts tests/auth/archive-redaction.test.ts",

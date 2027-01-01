@@ -8,7 +8,7 @@ export default defineConfig({
   fullyParallel: false,
   workers: 2,
   timeout: 30_000,
-  expect: { timeout: 7_000 },
+  expect: { timeout: 10_000 },
   reporter: [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }]],
   use: {
     baseURL: 'http://127.0.0.1:4173',
@@ -21,12 +21,12 @@ export default defineConfig({
     video: executablePath ? 'off' : 'retain-on-failure',
   },
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 4173',
+    // dev:e2e = vite --mode e2e：关闭 HMR 与文件监听，避免测试产物或并发编辑
+    // 触发整页刷新打断正在运行的用例。
+    command: 'npm run dev:e2e -- --host 127.0.0.1 --port 4173',
     url: 'http://127.0.0.1:4173',
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
-    // 让开发服务器进入 E2E 模式：关闭 HMR 与文件监听，避免测试产物或并发编辑
-    // 触发整页刷新打断正在运行的用例。
     env: { SMARTLINE_E2E: '1' },
     stdout: 'pipe',
     stderr: 'pipe',

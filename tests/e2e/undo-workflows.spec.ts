@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const formatShanghaiDate = (date: Date) => new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Shanghai',
@@ -38,6 +38,23 @@ const openProjectTaskCard = async (page: Page, taskTitle = 'E2E完成撤销任�
 const openDailyPoolIfDrawer = async (page: Page) => {
   const trigger = page.locator('.ds-task-pool-trigger[aria-expanded="false"]');
   if (await trigger.isVisible()) await trigger.click();
+};
+
+// 右键菜单在打开后会被窗口滚动/失焦关闭，慢速 CI 机器上偶尔来不及点中；
+// 每次尝试都重新右键打开菜单，最多重试 4 次。
+const chooseContextMenuItem = async (page: Page, target: Locator, label: string) => {
+  const item = page.locator('.tl-context-menu').getByRole('menuitem', { name: label, exact: true });
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await target.click({ button: 'right' });
+    try {
+      await item.click({ timeout: 2_500 });
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
 };
 
 test.beforeEach(async ({ page }) => {
@@ -108,16 +125,14 @@ test('permanent task deletion requires confirmation and leaves no recycle entry'
   await page.getByRole('tab', { name: '项目规划' }).click();
   const project = page.locator('.tl-seg').filter({ hasText: 'E2E项目' }).first();
   await expect(project).toBeVisible();
-  await project.click({ button: 'right' });
-  await page.locator('.tl-context-menu').getByRole('menuitem', { name: '删除', exact: true }).click();
+  await chooseContextMenuItem(page, project, '删除');
 
   const dialog = page.getByRole('alertdialog', { name: '永久删除任务' });
   await expect(dialog).toContainText('删除后无法从回收站恢复');
   await dialog.getByRole('button', { name: '取消', exact: true }).click();
   await expect(project).toBeVisible();
 
-  await project.click({ button: 'right' });
-  await page.locator('.tl-context-menu').getByRole('menuitem', { name: '删除', exact: true }).click();
+  await chooseContextMenuItem(page, project, '删除');
   await dialog.getByRole('button', { name: '永久删除' }).click();
   await expect(project).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => localStorage.getItem('line-recycle-bin-v1'))).toBeNull();

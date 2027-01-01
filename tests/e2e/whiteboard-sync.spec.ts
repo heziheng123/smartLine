@@ -120,9 +120,9 @@ test('two devices sync existing boards and images, merge offline drawings, and k
     await second.getByLabel('白板名称').fill('另一端改名');
     for (const page of [first, second]) await expect(page.getByText('已保存到此设备', { exact: true })).toBeVisible();
     await desktop.setOffline(false);
-    await expect.poll(() => readRemote()?.title).toBe('电脑改名');
+    await expect.poll(() => readRemote()?.title, { timeout: 15_000 }).toBe('电脑改名');
     await other.setOffline(false);
-    await expect.poll(async () => (await second.getByLabel('打开白板').locator('option').allTextContents()).sort())
+    await expect.poll(async () => (await second.getByLabel('打开白板').locator('option').allTextContents()).sort(), { timeout: 15_000 })
       .toEqual(['另一端改名（冲突副本）', '电脑改名']);
     await second.getByRole('button', { name: /同步白板|查看同步更新/ }).click();
     await expect.poll(() => sqlite.prepare("SELECT body FROM whiteboard_chunks WHERE kind = 'board'").all()

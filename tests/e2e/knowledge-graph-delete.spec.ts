@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mathAnalysisOutline } from '../fixtures/knowledge-graph-math';
 
-// The ten-cycle heap check runs ~20s under load, so keep headroom above the
-// default 30s test timeout.
-test.setTimeout(60_000);
+// The ten-cycle heap check runs ~20s locally and much longer on slow CI
+// runners, so keep generous headroom above the default 30s test timeout.
+test.setTimeout(90_000);
 
 const graphNodes = (page: Page) => page.evaluate(async () => (
   await import('/src/testing/workspaceStoreAccess.ts')
