@@ -2,7 +2,7 @@
 
 ## 1. 总体架构
 
-SmartLine 是本地优先单页应用。React 负责视图，Zustand 管理五个数据域，IndexedDB 保存主数据；Liveblocks 是可选实时同步层，Cloudflare Pages Functions 提供认证、令牌和归档 API。
+SmartLine 是本地优先单页应用。React 负责视图，Zustand 管理五个业务数据域，Markdown 笔记使用独立的 Yjs 文档域，IndexedDB 保存主数据；Liveblocks 是可选实时同步层，Cloudflare Pages Functions 提供认证、令牌和归档 API。
 
 ```mermaid
 flowchart LR
@@ -71,6 +71,15 @@ Timeline store 的 header 更新先运行任务规则校验，再规划知识节
 
 工作区继续读取早期人生地图字段和项目的 `planningAreaId`，以兼容备份、快照和旧工作区同步。整站备份也保留此前存在本机的思维导图文档和图片。白板使用独立存储。
 
+### 3.6 笔记域
+
+Markdown 笔记不进入统一工作区房间，而是使用独立的 Yjs 文档：
+
+- 目录文档记录笔记元信息、回收站、双向链接与别名；每篇笔记是独立 `Y.Doc`，正文保存在 `markdown` 文本中；
+- 本机通过 `y-indexeddb` 持久化到 IndexedDB；登录后目录与每篇笔记使用 `workspace-{owner}-notes-{id}` 房间经 Liveblocks Yjs provider 同步，离线编辑在重连后合并；
+- 版本历史保存在文档内的 `versions` map（最多 20 个版本，超过条数或体积时淘汰最旧版本）；附件单独存放在 IndexedDB，登录后通过 `/api/note-attachments/*` 同步；
+- 笔记域不包含在完整工作区备份、本地恢复点和云端每日恢复点中，导出使用 Markdown 或 ZIP。
+
 ## 4. 跨域业务事务
 
 ```mermaid
@@ -128,6 +137,8 @@ schema 演进：schema 5 引入固定项目大类；schema 6 支持全局关键�
 - **云端每日恢复点**：R2 的 `users/{userId}/workspace-history/{YYYY-MM-DD}.json` 通过 `/api/workspace-history`（列表，按前缀分页）与 `/api/workspace-history/{date}`（读取）接入时间点面板，可直接「恢复到此天」，同样走预览 + 恢复前快照流程。
 - **被覆盖的本地修改**：自动合并时保留落败一侧到 `workspaceAlternateHistory`（键 `alternate:{recoveryId}`，上限 500）。SyncDialog 的「被覆盖的本地修改」区可按实体路径单独找回（`applyWorkspaceAlternateToField` 只回写该路径，并支持 `$order` 重排），也可忽略丢弃。
 
+笔记目录与正文使用独立的 `workspace-{owner}-notes-*` 房间，不参与上述统一工作区合并、冲突副本和整库恢复点。
+
 ## 8. 备份、快照和归档
 
 完整备份顶层结构如下：
@@ -139,7 +150,7 @@ revision / exportedAt / deviceId
 timeline / lifeMap / ebb / graph / daily / settings
 ```
 
-导入验证顶层类型、唯一 ID、日期/时间、跨引用和各域结构，恢复前创建本地快照。快照为 format 2，按 section（header、timeline、lifeMap、ebb、graph、daily、settings）分块存储；支持 `CompressionStream` 时使用 gzip，相同内容块按 hash 复用，`retainSnapshots` 保留最新 3 个检查点、48 小时内每小时、30 天内每日及每月归档，总数上限 48。
+导入验证顶层类型、唯一 ID、日期/时间、跨引用和各域结构，恢复前创建本地快照。快照为 format 2，按 section（header、timeline、lifeMap、ebb、graph、daily、settings，以及可选的 mindMap、whiteboards、reviews）分块存储；支持 `CompressionStream` 时使用 gzip，相同内容块按 hash 复用，`retainSnapshots` 保留最新 3 个检查点、48 小时内每小时、30 天内每日及每月归档，总数上限 48。Markdown 笔记及其附件不在整站备份与快照范围内。
 
 R2 归档以 GitHub 用户 ID 和 `YYYY-MM` 生成对象键（整库归档）；每日恢复点为 `workspace-history/{YYYY-MM-DD}.json`。PUT 最大 10 MiB，使用 ETag 与 `If-Match`/`If-None-Match` 防止多设备覆盖。未绑定 R2 时 API 返回 503，不影响本地和 Liveblocks 功能。
 

@@ -11,7 +11,7 @@ copy .env.example .env
 npm run dev
 ```
 
-Vite 默认监听 `http://localhost:5173`。端到端测试会单独启动 `127.0.0.1:4173`，不要让其他服务占用该端口。
+Vite 默认监听 `http://localhost:5173`。端到端测试会通过 `npm run dev:e2e`（`vite --mode e2e`）在 `127.0.0.1:4173` 启动专用服务器：关闭 HMR 与文件监听，避免测试产物或并发编辑触发整页刷新打断用例。不要让其他服务占用 4173 端口。
 
 ## 2. 环境变量
 
@@ -86,12 +86,12 @@ Daily `sourceId` 是引用键。删除、改期、整体顺延、完成与撤销
 | `npm run test:types` | 严格检查全部测试及其依赖的 TypeScript 类型 |
 | `npm run test:unit` | 自动发现并运行 tests 下全部 `*.test.ts`，包括复盘、语音和思维导图 |
 | `npm run test:auth` | OAuth、session、Liveblocks auth、R2 鉴权 |
-| `npm run test:sync` | 三方合并、版本门禁、队列、Service Worker 策略 |
+| `npm run test:sync` | 自动发现并运行 `tests/sync` 下全部 `*.test.ts`：三方合并、版本门禁、队列、Service Worker 策略 |
 | `npm run test:duration` | 复习时长领域算法 |
 | `npm run test:project-shift` | 整项目顺延、Daily 迁移和撤销 guard |
 | `npm run test:planning` | 自动冷冻、严格日期与 EBB 分散算法回归 |
 | `npm run test:system` | store、迁移、跨域联动与持久化系统模拟 |
-| `npm run test:e2e` | 两个 viewport 项目的完整浏览器矩阵 |
+| `npm run test:e2e` | 两个 viewport 项目的完整浏览器矩阵（自动启动 4173 端口的 E2E 开发服务器） |
 | `npm run audit` | npm 官方漏洞库检查 |
 
 建议提交前运行：
@@ -106,7 +106,9 @@ npm run test:e2e
 npm run audit
 ```
 
-`npm run check` 使用项目 devDependencies 中固定版本的 `depcheck`，安装依赖后不需要临时从 registry 下载工具。CI 还会执行 `npm audit --audit-level=moderate`、测试类型检查和自动发现的全部单元测试。新增 `*.test.ts` 无需修改文件清单。
+`npm run check` 使用项目 devDependencies 中固定版本的 `depcheck`，安装依赖后不需要临时从 registry 下载工具。CI 还会执行 `npm audit --audit-level=moderate`、依赖检查、测试类型检查和自动发现的全部单元测试与同步测试。在 `tests/` 下新增 `*.test.ts` 无需修改文件清单（`test:unit` 递归发现全部测试，`test:sync` 单独自动发现 `tests/sync`）。
+
+CI 的 E2E 步骤在失败时会上传 `test-results/` 与 `playwright-report/` 工件（名称 `playwright-failure-artifacts`，保留 7 天），便于下载 trace 和错误上下文。
 
 ## 6. Playwright
 
@@ -115,8 +117,10 @@ npm run audit
 - `desktop-chromium`：Desktop Chrome 设备参数；
 - `small-screen`：820 × 1180 的平板 viewport + Chromium，明确关闭 Playwright 的 `isMobile`；手机行为由用例单独切换 viewport 验证；
 - 时区固定为 `Asia/Shanghai`；
-- 本地与 CI 默认均为 2 workers；
-- 单用例 30 秒、expect 7 秒；失败保留 trace、截图和视频。
+- 本地与 CI 均为 2 workers；
+- 单用例 30 秒、expect 10 秒；CI 上失败自动重试 1 次，本地不重试；失败保留 trace、截图和视频；
+- `webServer` 执行 `npm run dev:e2e -- --host 127.0.0.1 --port 4173` 并设置 `SMARTLINE_E2E=1`，启动超时 120 秒，日志通过管道输出；
+- E2E 模式下 Vite 关闭 HMR 与文件监听，并一次性预构建全部源码依赖（`optimizeDeps.entries` 包含 `index.html` 与 `src/**/*.{ts,tsx}`），防止运行期间出现整页刷新；普通 `npm run dev` 仍监听源码并忽略 `test-results/`、`playwright-report/`、`dist*/`、`.dbg/`。
 
 调试单个文件：
 
@@ -177,4 +181,8 @@ E2E 测试会使用浏览器 IndexedDB、localStorage 和固定日期语义。�
 
 ### 端到端测试偶发超时
 
-确认没有遗留 Vite/Chromium，端口 4173 可用；用单 worker 复现；查看 `test-results/*/error-context.md` 和 trace，而不是只看终端最后一行。
+确认没有遗留 Vite/Chromium，端口 4173 可用；用单 worker 复现；查看 `test-results/*/error-context.md` 和 trace，而不是只看终端最后一行。CI 失败时从 `playwright-failure-artifacts` 工件下载 `test-results/` 与 `playwright-report/`；本地与远端都可对比是否只在重试后通过。
+
+如果出现 `Execution context was destroyed`，说明页面被整页刷新打断：确认测试使用的是 `npm run dev:e2e`（或 `--mode e2e`，HMR 与监听已关闭），并且 Playwright 产物没有写进被监听目录。不要通过关闭用例或提高超时来掩盖刷新源。
+
+右键菜单类用例需兼容 Linux 的 `contextmenu` 先于 `mouseup` 的事件顺序；应用侧只响应主键 `mouseup`，新增菜单用例时也应重新右键打开菜单，而不是依赖滚动后菜单仍然存在。
