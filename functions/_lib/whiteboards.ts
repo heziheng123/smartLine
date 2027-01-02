@@ -5,6 +5,7 @@ export interface WhiteboardRequest {
   env: ReviewEnv;
   request: Request;
   params: { id?: string };
+  waitUntil?: (task: Promise<unknown>) => void;
 }
 
 type ObjectKind = 'board' | 'image';

@@ -3,6 +3,7 @@ import { boardContentIsEqual, boardIdIsValid, explainBoardInvalid, explainImageI
 import { applyCloudBoard, confirmCloudBoard, fromBoardContent, getBoard, listBoardSyncEntries, setWhiteboardAccount,
   subscribeToBoards, toBoardContent, type Whiteboard } from './repository';
 import { fetchWithTimeout } from './platform';
+import { subscribeToWhiteboardEvents, syncOriginToken } from './realtime';
 import { syncBackoffDelay } from '../services/syncBackoff';
 
 type CloudVersion = NonNullable<Whiteboard['cloud']>;
@@ -123,6 +124,8 @@ async function request(owner: string, path: string, options: RequestInit = {}, t
   const headers = new Headers(options.headers);
   headers.set('X-SmartLine-Account', owner);
   if (options.body) headers.set('Content-Type', 'application/json');
+  // Echoed back in the change broadcast so this tab ignores its own write.
+  if (options.method === 'PUT') headers.set('X-SmartLine-Sync-Origin', syncOriginToken());
   // Not `AbortSignal.timeout`: Safari < 16 has no such static method and would
   // throw before the request is even sent.
   return fetchWithTimeout(path, {
@@ -487,6 +490,7 @@ export function startWhiteboardSync(owner?: string): () => void {
   setWhiteboardAccount(owner);
   if (!owner) return () => undefined;
   let timeout: number | undefined;
+  let remoteTimeout: number | undefined;
   let stopped = false;
   const sync = () => { if (!stopped) void syncWhiteboards(owner); };
   const retryNow = () => {
@@ -494,6 +498,19 @@ export function startWhiteboardSync(owner?: string): () => void {
     if (!navigator.onLine) { clearWhiteboardRetry(owner); publish(owner, 'offline'); return; }
     clearWhiteboardRetry(owner);
     sync();
+  };
+  // A remote write may land while a sync pass is already in flight (that pass
+  // read the directory before the write), so chain one more pass afterwards.
+  const syncSoon = (delayMs: number) => {
+    if (stopped) return;
+    if (!navigator.onLine) { clearWhiteboardRetry(owner); publish(owner, 'offline'); return; }
+    clearWhiteboardRetry(owner);
+    window.clearTimeout(remoteTimeout);
+    remoteTimeout = window.setTimeout(() => {
+      const inFlight = jobs.get(owner);
+      if (inFlight) void inFlight.then(() => { if (!stopped) sync(); });
+      else sync();
+    }, delayMs);
   };
   const onLocal = subscribeToBoards((source) => {
     if (source !== 'local') return;
@@ -518,12 +535,20 @@ export function startWhiteboardSync(owner?: string): () => void {
   window.addEventListener('online', retryNow);
   window.addEventListener('offline', offline);
   document.addEventListener('visibilitychange', onHeartbeat);
+  // Other devices announce saves over the realtime room; pull right away instead
+  // of waiting for the next heartbeat. Bursts of saves are coalesced.
+  const stopRealtime = subscribeToWhiteboardEvents(owner, {
+    onRemoteChange: () => syncSoon(150),
+    onReconnect: () => syncSoon(0),
+  });
   sync();
   return () => {
     stopped = true;
+    stopRealtime();
     setWhiteboardAccount(undefined);
     onLocal();
     window.clearTimeout(timeout);
+    window.clearTimeout(remoteTimeout);
     window.clearInterval(interval);
     clearWhiteboardRetry(owner);
     window.removeEventListener('online', retryNow);

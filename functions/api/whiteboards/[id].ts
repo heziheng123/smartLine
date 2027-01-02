@@ -1,6 +1,7 @@
 import { BOARD_BYTES, boardIdIsValid, explainBoardInvalid, imageKeyIsValid, parseBoard } from '../../../src/whiteboard/model.ts';
 import { readLimitedBody } from '../../_lib/r2.ts';
 import { jsonResponse } from '../../_lib/session.ts';
+import { notifyWhiteboardChanged } from '../../_lib/whiteboardEvents.ts';
 import { readWhiteboardObject, whiteboardAccess, whiteboardHeaders, writeWhiteboardObject, type WhiteboardRequest } from '../../_lib/whiteboards.ts';
 
 export async function onRequestGet(context: WhiteboardRequest): Promise<Response> {
@@ -53,6 +54,8 @@ export async function onRequestPut(context: WhiteboardRequest): Promise<Response
     }
     const etag = await writeWhiteboardObject(access, 'board', id, JSON.stringify(board), base);
     if (!etag) return jsonResponse({ error: 'Whiteboard changed on another device.' }, 409);
+    // Tell the account's other devices to pull now; failures never affect the write.
+    notifyWhiteboardChanged(context, access.owner, id, etag);
     return Response.json({ ok: true }, { headers: whiteboardHeaders(etag) });
   } catch (error) {
     return error instanceof SyntaxError
