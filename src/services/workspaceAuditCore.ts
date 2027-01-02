@@ -10,6 +10,8 @@ export interface WorkspaceAuditFinding {
   code: string;
   collection?: string;
   entityId?: string;
+  entityName?: string;
+  missingReference?: { name: string; id: string };
   message: string;
 }
 
@@ -131,12 +133,15 @@ function addMissingReference(
   entityId: string,
   referenceName: string,
   referenceId: string,
+  entityName?: string,
 ): void {
   findings.push({
     severity: 'blocker',
     code: 'missing-reference',
     collection,
     entityId,
+    entityName,
+    missingReference: { name: referenceName, id: referenceId },
     message: `${collection} 中的 ${entityId} 引用了不存在的${referenceName}：${referenceId}`,
   });
 }
@@ -149,24 +154,32 @@ function inspectReferences(backup: WorkspaceBackup, findings: WorkspaceAuditFind
   const systemIds = new Set(backup.lifeMap.lifeMapSystems.map((item) => item.id));
 
   for (const node of backup.graph.nodes) {
-    if (node.parentId && !graphIds.has(node.parentId)) addMissingReference(findings, 'graph.nodes', node.id, '父节点', node.parentId);
+    if (node.parentId && !graphIds.has(node.parentId)) {
+      addMissingReference(findings, 'graph.nodes', node.id, '父节点', node.parentId, node.name);
+    }
   }
   for (const node of backup.ebb.outlineNodes) {
-    if (node.parentId && !outlineIds.has(node.parentId)) addMissingReference(findings, 'ebb.outlineNodes', node.id, '父节点', node.parentId);
+    if (node.parentId && !outlineIds.has(node.parentId)) {
+      addMissingReference(findings, 'ebb.outlineNodes', node.id, '父节点', node.parentId, node.name);
+    }
     for (const childId of node.childrenIds) {
-      if (!outlineIds.has(childId)) addMissingReference(findings, 'ebb.outlineNodes', node.id, '子节点', childId);
+      if (!outlineIds.has(childId)) addMissingReference(findings, 'ebb.outlineNodes', node.id, '子节点', childId, node.name);
     }
   }
   for (const review of backup.ebb.reviewTasks) {
-    if (review.graphNodeId && !graphIds.has(review.graphNodeId)) addMissingReference(findings, 'ebb.reviewTasks', review.id, '知识节点', review.graphNodeId);
-    if (review.outlineNodeId && !outlineIds.has(review.outlineNodeId)) addMissingReference(findings, 'ebb.reviewTasks', review.id, '大纲节点', review.outlineNodeId);
+    if (review.graphNodeId && !graphIds.has(review.graphNodeId)) {
+      addMissingReference(findings, 'ebb.reviewTasks', review.id, '知识节点', review.graphNodeId, `${review.topicName} · ${review.dueDate}`);
+    }
+    if (review.outlineNodeId && !outlineIds.has(review.outlineNodeId)) {
+      addMissingReference(findings, 'ebb.reviewTasks', review.id, '大纲节点', review.outlineNodeId, `${review.topicName} · ${review.dueDate}`);
+    }
   }
   for (const task of getUniqueTasks(backup.timeline.tasks, backup.timeline.groups)) {
     for (const block of task.blocks) {
       if (block.type !== 'smart-task') continue;
       const nodeIds = new Set([...(block.header.graphNodeIds ?? []), ...(block.header.graphNodeId ? [block.header.graphNodeId] : [])]);
       for (const nodeId of nodeIds) {
-        if (!graphIds.has(nodeId)) addMissingReference(findings, 'timeline.blocks', block.id, '知识节点', nodeId);
+        if (!graphIds.has(nodeId)) addMissingReference(findings, 'timeline.blocks', block.id, '知识节点', nodeId, task.name);
       }
     }
   }

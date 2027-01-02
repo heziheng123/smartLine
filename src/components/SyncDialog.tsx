@@ -27,9 +27,10 @@ import {
 } from '@/services/workspacePoints';
 import { saveAutoSnapshotIntervalMinutes } from '@/services/workspaceSnapshotSettings';
 import WorkspaceTimePoints from '@/components/WorkspaceTimePoints';
+import { WorkspaceAuditFindings } from '@/components/WorkspaceAuditFindings';
 import { listWorkspaceDailyHistoryDates, loadWorkspaceDailyHistory } from '@/services/workspaceHistory';
 import {
-  readWorkspaceSyncSettings, reconnectConfiguredWorkspace, disconnectWorkspace,
+  readWorkspaceSyncSettings, reconnectConfiguredWorkspace, disconnectWorkspace, retryWorkspaceSyncNow,
   readWorkspaceServerRestoreRevision,
   readWorkspaceSyncRuntimeState, WORKSPACE_SYNC_RUNTIME_EVENT,
   activateWorkspaceWithLegacyDiscovery, readPendingWorkspaceActivationConflict,
@@ -152,6 +153,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const issuesRef = useRef<HTMLElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const timeline = useTimelineStore(useShallow((s) => ({ enabled: s.syncEnabled, status: s.syncStatus })));
@@ -166,15 +168,22 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const [restoring, setRestoring] = useState(false);
   const [conflicts, setConflicts] = useState<WorkspaceConflictRecord[]>([]);
   const [showIssues, setShowIssues] = useState(false);
+  const [checkingAudit, setCheckingAudit] = useState(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const [retryingPending, setRetryingPending] = useState(false);
+  const [retryMessage, setRetryMessage] = useState<string | null>(null);
+  const auditRequest = useRef(0);
   const [recoveryId, setRecoveryId] = useState<string | null>(null);
   const [recoveryFields, setRecoveryFields] = useState<string[]>([]);
   const [recoveryDiffs, setRecoveryDiffs] = useState<Record<string, boolean> | null>(null);
   const [report, setReport] = useState<WorkspaceAuditReport | null>(null);
   const [snapshots, setSnapshots] = useState<WorkspaceRecoveryPoint[]>([]);
   const pointsOwnerRef = useRef(owner);
+  const pointsRequest = useRef(0);
   pointsOwnerRef.current = owner;
   const [pointsMode, setPointsMode] = useState<'cloud' | 'local'>('local');
   const [pointsError, setPointsError] = useState<string | null>(null);
+  const [cloudStorage, setCloudStorage] = useState<{ owner: string; configured: boolean | null } | null>(null);
   const [cloudHistoryDates, setCloudHistoryDates] = useState<string[] | null>(null);
   const [cloudHistoryError, setCloudHistoryError] = useState<string | null>(null);
   const [alternates, setAlternates] = useState<WorkspaceAlternateRecord[]>([]);
@@ -190,6 +199,37 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   } | null>(null);
   const [runtime, setRuntime] = useState(readWorkspaceSyncRuntimeState);
   const [syncDiagnostics, setSyncDiagnostics] = useState<WorkspaceSyncDiagnostics>(readWorkspaceSyncDiagnostics);
+
+  const refreshAudit = useCallback(async () => {
+    const request = ++auditRequest.current;
+    setCheckingAudit(true);
+    setAuditError(null);
+    try {
+      const next = await createCurrentWorkspaceAuditReport();
+      if (request === auditRequest.current) setReport(next);
+    } catch (error) {
+      if (request === auditRequest.current) {
+        setAuditError(error instanceof Error ? error.message : '数据校验失败，请重试。');
+      }
+    } finally {
+      if (request === auditRequest.current) setCheckingAudit(false);
+    }
+  }, []);
+
+  const focusIssues = useCallback(() => {
+    issuesRef.current?.focus({ preventScroll: true });
+    issuesRef.current?.scrollIntoView({ block: 'start' });
+  }, []);
+
+  function openIssues() {
+    if (showIssues) focusIssues();
+    else setShowIssues(true);
+    void refreshAudit();
+  }
+
+  useEffect(() => {
+    if (showIssues) focusIssues();
+  }, [showIssues, focusIssues]);
 
   useEffect(() => {
     if (!owner) return;
@@ -256,25 +296,26 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   useEffect(() => {
     let disposed = false;
     let timer: number | undefined;
-    const refreshAudit = () => {
+    const scheduleAudit = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         if (disposed || document.hidden) return;
-        createCurrentWorkspaceAuditReport().then((r) => { if (!disposed) setReport(r); }).catch(() => undefined);
+        void refreshAudit();
       }, 800);
     };
-    refreshAudit();
+    scheduleAudit();
     listWorkspaceAlternates().then((items) => { if (!disposed) setAlternates(items); }).catch(() => undefined);
     const refresh = () => {
       readPendingWorkspaceSync().then((p) => {
         if (!disposed) setPendingFields(Object.keys(p?.fields ?? {}) as WorkspaceStorageField[]);
       }).catch(() => { if (!disposed) setPendingFields(null); });
-      listWorkspaceConflicts().then(setConflicts).catch(() => undefined);
+      listWorkspaceConflicts().then((items) => { if (!disposed) setConflicts(items); }).catch(() => undefined);
       setArch(readWorkspaceSyncSettings());
     };
     refresh();
     const t = window.setInterval(() => { if (!document.hidden) refresh(); }, 30000);
-    window.addEventListener(WORKSPACE_QUEUE_EVENT, refresh);
+    const refreshQueue = () => { refresh(); scheduleAudit(); };
+    window.addEventListener(WORKSPACE_QUEUE_EVENT, refreshQueue);
     const onRt = () => { setRuntime(readWorkspaceSyncRuntimeState()); };
     const onDiagnostics = () => { setSyncDiagnostics(readWorkspaceSyncDiagnostics()); };
     const refreshActivation = () => setActivationConflict(readPendingWorkspaceActivationConflict());
@@ -285,15 +326,16 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
     window.addEventListener('storage', refreshActivation);
     return () => {
       disposed = true;
+      auditRequest.current += 1;
       window.clearTimeout(timer);
       window.clearInterval(t);
-      window.removeEventListener(WORKSPACE_QUEUE_EVENT, refresh);
+      window.removeEventListener(WORKSPACE_QUEUE_EVENT, refreshQueue);
       window.removeEventListener(WORKSPACE_SYNC_DIAGNOSTICS_EVENT, onDiagnostics);
       window.removeEventListener(WORKSPACE_SYNC_RUNTIME_EVENT, onRt);
       window.removeEventListener(WORKSPACE_ACTIVATION_CONFLICT_EVENT, refreshActivation);
       window.removeEventListener('storage', refreshActivation);
     };
-  }, []);
+  }, [refreshAudit]);
 
   const totalRecords = report ? Object.values(report.collections).reduce((s, c) => s + c.count, 0) : null;
   const activeConflicts = conflicts.filter(isActiveWorkspaceConflict);
@@ -303,8 +345,10 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const staleHistoricalCount = historicalConflicts
     .filter((c) => new Date(c.resolvedAt ?? c.detectedAt).getTime() < staleRetentionCutoff).length;
   const latestHistorical = historicalConflicts[0];
-  const blockers = report?.integrity.blockerCount ?? 0;
-  const warnings = report?.integrity.warningCount ?? 0;
+  const auditFindings = report?.findings.filter((finding) => finding.code !== 'active-conflict'
+    && finding.code !== 'pending-sync' && finding.severity !== 'info') ?? [];
+  const blockers = auditFindings.filter((finding) => finding.severity === 'blocker').length;
+  const warnings = auditFindings.length - blockers;
   const needAttention = activeConflicts.length + pendingCount + blockers + Number(Boolean(activationConflict));
   const enabledCount = [timeline, ebb, daily, graph, lifeMap].filter((m) => m.enabled).length;
   const connectedCount = [timeline, ebb, daily, graph, lifeMap].filter((m) => m.enabled && m.status === 'connected').length;
@@ -337,17 +381,37 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
 
   const identity = auth.userId || auth.login;
   const authenticatedSync = liveblocksAuthMode === 'authenticated' && Boolean(identity);
+  const storageConfigured = cloudStorage && cloudStorage.owner === owner ? cloudStorage.configured : undefined;
+  const cloudRecoveryEnabled = authenticatedSync && storageConfigured !== undefined && storageConfigured !== false;
+
+  useEffect(() => {
+    if (!owner || !authenticatedSync) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch('/api/storage/status', { cache: 'no-store', signal: controller.signal });
+        const status = response.ok ? await response.json() as { r2Configured?: unknown } : {};
+        if (!controller.signal.aborted) {
+          setCloudStorage({ owner, configured: typeof status.r2Configured === 'boolean' ? status.r2Configured : null });
+        }
+      } catch {
+        if (!controller.signal.aborted) setCloudStorage({ owner, configured: null });
+      }
+    })();
+    return () => controller.abort();
+  }, [authenticatedSync, owner]);
 
   const refreshRecoveryPoints = useCallback(async (remote: boolean) => {
     const requestedOwner = pointsOwnerRef.current;
+    const request = ++pointsRequest.current;
     try {
       const result = await listWorkspaceRecoveryPoints({ remote });
-      if (pointsOwnerRef.current !== requestedOwner) return;
+      if (pointsOwnerRef.current !== requestedOwner || pointsRequest.current !== request) return;
       setSnapshots(result.points);
       setPointsMode(result.mode);
       setPointsError(result.error ?? null);
     } catch (error) {
-      if (pointsOwnerRef.current !== requestedOwner) return;
+      if (pointsOwnerRef.current !== requestedOwner || pointsRequest.current !== request) return;
       setPointsError(error instanceof Error ? error.message : '读取恢复点失败。');
     }
   }, []);
@@ -355,23 +419,23 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   useEffect(() => {
     setSnapshots([]);
     setPointsError(null);
-    void refreshRecoveryPoints(authenticatedSync);
-    const onPointsChanged = () => { void refreshRecoveryPoints(authenticatedSync); };
+    void refreshRecoveryPoints(cloudRecoveryEnabled);
+    const onPointsChanged = () => { void refreshRecoveryPoints(cloudRecoveryEnabled); };
     window.addEventListener(WORKSPACE_POINTS_EVENT, onPointsChanged);
     return () => window.removeEventListener(WORKSPACE_POINTS_EVENT, onPointsChanged);
-  }, [owner, authenticatedSync, refreshRecoveryPoints]);
+  }, [owner, cloudRecoveryEnabled, refreshRecoveryPoints]);
 
   useEffect(() => {
-    if (!authenticatedSync) return;
+    if (!cloudRecoveryEnabled) return;
     let cancelled = false;
     void pullCloudAutoSnapshotInterval()
       .then((minutes) => { if (!cancelled && minutes !== null) void refreshRecoveryPoints(true); })
       .catch(() => undefined);
     return () => { cancelled = true; };
-  }, [authenticatedSync, refreshRecoveryPoints]);
+  }, [cloudRecoveryEnabled, refreshRecoveryPoints]);
 
   useEffect(() => {
-    if (!authenticatedSync) {
+    if (!cloudRecoveryEnabled) {
       setCloudHistoryDates(null);
       setCloudHistoryError(null);
       return;
@@ -384,7 +448,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
         if (!cancelled) setCloudHistoryError(error instanceof Error ? error.message : '读取云端恢复点失败。');
       });
     return () => { cancelled = true; };
-  }, [authenticatedSync]);
+  }, [cloudRecoveryEnabled, owner]);
   const getConnectionGuard = (ignoreReconnect = false) => {
     if (!isCurrentTabSyncLeader()) {
       setMessage('另一个标签页正在负责同步，请在主标签页操作。');
@@ -521,6 +585,36 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
     } catch (e) { setMessage(e instanceof Error ? e.message : '导出失败。'); }
   }, []);
 
+  const handleRetryPending = async () => {
+    if (!navigator.onLine || !isCurrentTabSyncLeader()) {
+      setRetryMessage(navigator.onLine ? '请在负责同步的标签页重试。' : '本机修改已保存，请联网后重试。');
+      return;
+    }
+    setRetryingPending(true);
+    setRetryMessage(null);
+    try {
+      await retryWorkspaceSyncNow();
+      const remaining = await readPendingWorkspaceSync();
+      setPendingFields(Object.keys(remaining?.fields ?? {}) as WorkspaceStorageField[]);
+      setConflicts(await listWorkspaceConflicts());
+      setRetryMessage(remaining ? '本机仍有数据等待云端确认。' : '待同步队列已处理。');
+      void refreshAudit();
+    } catch (error) {
+      setRetryMessage(error instanceof Error ? error.message : '补传失败，本机修改仍保留。');
+    } finally {
+      setRetryingPending(false);
+    }
+  };
+
+  const handleExportAudit = async () => {
+    try {
+      await downloadCurrentWorkspaceAuditReport();
+      setMessage('数据盘点报告已导出。');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '导出盘点报告失败。');
+    }
+  };
+
   const openRecoveryPicker = (conflict: WorkspaceConflictRecord) => {
     const { fieldDiffs, hasDifference } = compareConflictCopyWithCurrent(conflict.pending.fields);
     if (!hasDifference) {
@@ -622,7 +716,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
         throw new Error('账号或云端数据在预览期间已变化，请重新预览恢复内容。');
       }
       await restoreWorkspaceBackup(backup);
-      await refreshRecoveryPoints(authenticatedSync);
+      await refreshRecoveryPoints(cloudRecoveryEnabled);
       setMessage('已恢复。恢复前的内容已自动存为本地快照。');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '恢复失败。');
@@ -634,8 +728,8 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const handleCreateSnapshot = async () => {
     try {
       await createLocalSnapshot('手动恢复点');
-      await refreshRecoveryPoints(authenticatedSync);
-      setMessage(authenticatedSync ? '已保存当前状态为一个新的恢复点，会自动同步到其他设备。' : '已保存当前状态为一个新的恢复点。');
+      await refreshRecoveryPoints(cloudRecoveryEnabled);
+      setMessage(cloudRecoveryEnabled ? '恢复点已保存在本机，等待云端确认。' : '恢复点已保存在本机。');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '保存恢复点失败。');
     }
@@ -644,7 +738,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const handleSaveSnapshotInterval = async (minutes: number): Promise<string | null> => {
     const error = saveAutoSnapshotIntervalMinutes(minutes);
     if (error) return error;
-    if (authenticatedSync) {
+    if (cloudRecoveryEnabled) {
       try {
         await pushCloudAutoSnapshotInterval(minutes);
       } catch (pushError) {
@@ -666,7 +760,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
     if (!confirmed) return;
     try {
       await deleteWorkspaceRecoveryPoint(point.id);
-      await refreshRecoveryPoints(authenticatedSync);
+      await refreshRecoveryPoints(cloudRecoveryEnabled);
       setMessage('已删除该恢复点。');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '删除恢复点失败。');
@@ -726,10 +820,10 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
         <section style={{ background: hero.bg, borderRadius: 10, padding: '16px 18px', margin: '0 20px 14px' }}>
           <div style={{ fontSize: 20 }}>{hero.icon} <strong style={{ color: hero.tone }}>{hero.title}</strong></div>
           <p style={{ margin: '8px 0 12px', fontSize: 13, color: 'var(--ui-text)', lineHeight: 1.6 }}>{hero.desc}</p>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="tl-dialog-btn tl-dialog-btn--primary" disabled={busy || Boolean(migrationAction) || Boolean(activationConflict) || enterNewRoom} onClick={() => { if (!isConnected) void handleConnect(); else if (needAttention > 0) setShowIssues(true); else void handleExport(); }}>{busy ? '处理中…' : hero.primary}</button>
+          <div className="tl-sync-btn-row">
+            <button type="button" className="tl-dialog-btn tl-dialog-btn--primary" disabled={busy || Boolean(migrationAction) || Boolean(activationConflict) || enterNewRoom} aria-controls={isConnected && needAttention > 0 ? 'workspace-sync-issues' : undefined} aria-expanded={isConnected && needAttention > 0 ? showIssues : undefined} onClick={() => { if (!isConnected) void handleConnect(); else if (needAttention > 0) openIssues(); else void handleExport(); }}>{busy ? '处理中…' : hero.primary}</button>
             {!isConnected && <button type="button" className="tl-dialog-btn tl-dialog-btn--cancel" onClick={() => void handleExport()}>导出备份</button>}
-            {isConnected && needAttention > 0 && <button type="button" className="tl-dialog-btn tl-dialog-btn--cancel" onClick={() => setMessage(`冲突 ${activeConflicts.length} · 待确认 ${pendingCount} · 阻断 ${blockers}。`)}>详情</button>}
+            {(needAttention > 0 || warnings > 0 || auditError) && <button type="button" className="tl-dialog-btn tl-dialog-btn--cancel" aria-controls="workspace-sync-issues" aria-expanded={showIssues} onClick={openIssues}>详情</button>}
             {authenticatedSync && arch.roomCode && <button type="button" className="tl-dialog-btn tl-dialog-btn--cancel" disabled={busy || Boolean(migrationAction)} onClick={() => void handleChangeWorkspace()}>更换工作区</button>}
           </div>
           {isConnected && <small style={{ display: 'block', marginTop: 8, color: 'var(--ui-text-muted)' }}>上次导出：{describeExport()} · 快照 {snapshots.length}{syncDiagnostics.storageBytes !== undefined ? ` · 云端占用 ${(syncDiagnostics.storageBytes / 1024 / 1024).toFixed(2)} MB / 2 MB` : ''}{syncDiagnostics.entityTombstoneCount !== undefined ? ` · 墓碑 ${syncDiagnostics.entityTombstoneCount} 个` : ''}{syncDiagnostics.lastEntityTombstoneGcAt ? ` · 最近清理 ${new Date(syncDiagnostics.lastEntityTombstoneGcAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}</small>}
@@ -739,6 +833,30 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
             </small>
           )}
         </section>
+
+        {showIssues && <section id="workspace-sync-issues" ref={issuesRef} tabIndex={-1} aria-label="同步与数据校验详情" className="tl-sync-conflict-card">
+          <strong className="tl-sync-conflict-card-title">同步与数据校验详情</strong>
+          {pendingCount > 0 && <div>
+            <p className="tl-sync-conflict-card-desc">等待云端确认的内容：{pendingFields?.map((field) => FIELD_LABELS[field] ?? field).join('、')}。</p>
+            <button type="button" className="tl-chip-btn" disabled={retryingPending} onClick={() => void handleRetryPending()}>
+              {retryingPending ? '正在补传…' : '重试补传'}
+            </button>
+          </div>}
+          {retryMessage && <p role="status" className="tl-sync-conflict-card-desc">{retryMessage}</p>}
+          {activeConflicts.length > 0 && <p className="tl-sync-conflict-card-desc">下方有 {activeConflicts.length} 条需要选择保留版本的同步冲突。</p>}
+          {activeConflicts.length === 0 && pendingCount === 0 && <p className="tl-sync-conflict-card-desc">当前没有待确认的同步修改或设备间冲突。</p>}
+          {(blockers > 0 || warnings > 0) && <p className="tl-sync-conflict-card-desc">
+            数据校验发现 {blockers} 项需核对、{warnings} 项提示。请先核对下面的记录。
+          </p>}
+          {report && auditFindings.length > 0 && <WorkspaceAuditFindings report={report} findings={auditFindings} />}
+          {!checkingAudit && report && auditFindings.length === 0 && !auditError && <p className="tl-sync-conflict-card-desc">本次数据校验没有发现问题。</p>}
+          {auditError && <p role="alert" className="tl-sync-conflict-card-desc">数据校验未完成：{auditError}</p>}
+          <div className="tl-sync-btn-row">
+            <button type="button" className="tl-chip-btn" disabled={checkingAudit} onClick={() => void refreshAudit()}>{checkingAudit ? '正在校验…' : '重新校验'}</button>
+            <button type="button" className="tl-chip-btn" onClick={() => void handleExportAudit()}>导出盘点报告</button>
+            <button type="button" className="tl-chip-btn" onClick={() => void handleExport()}>导出备份</button>
+          </div>
+        </section>}
 
         {authenticatedSync && enterNewRoom && <section aria-label="连接新工作区" style={{ margin: '0 20px 14px' }}>
           <label>房间号 <input value={roomCode} disabled={busy} onChange={(event) => setRoomCode(event.target.value)} /></label>
@@ -771,7 +889,9 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
         <WorkspaceTimePoints
           snapshots={snapshots}
           mode={pointsMode}
-          notice={pointsError
+          notice={storageConfigured === false
+            ? '此站点尚未配置 R2 云端备份。你仍可保存和导出本机恢复点，工作区同步可照常使用。'
+            : pointsError
             ? pointsError
             : pointsMode === 'cloud'
               ? '手动、自动和恢复前保存的恢复点会同步到同账号的所有设备。'
@@ -785,7 +905,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
           onDelete={handleDeletePoint}
           cloudDates={cloudHistoryDates}
           cloudError={cloudHistoryError}
-          onCloudRestore={authenticatedSync ? handleRestoreCloudPoint : undefined}
+          onCloudRestore={cloudRecoveryEnabled ? handleRestoreCloudPoint : undefined}
           onSaveInterval={handleSaveSnapshotInterval}
         />
         {recoveryId && <section role="region" aria-label="选择恢复数据" className="tl-recovery-picker">
@@ -906,7 +1026,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
             <span>运行：{runtime.phase}{runtime.message ? ` · ${runtime.message}` : ''}</span>
             <span>记录：{totalRecords ?? '统计中'} 条{report ? ` · ${(report.backupBytes / 1024).toFixed(1)} KB` : ''}</span>
             <span style={{ display: 'flex', gap: 6 }}>
-              <button type="button" className="tl-sync-backup-btn" onClick={() => void downloadCurrentWorkspaceAuditReport().then(() => setMessage('数据盘点报告已导出。')).catch((error: Error) => setMessage(error.message))}>导出盘点报告</button>
+              <button type="button" className="tl-sync-backup-btn" onClick={() => void handleExportAudit()}>导出盘点报告</button>
               <button type="button" className="tl-sync-backup-btn" onClick={() => { if (window.confirm('暂时断开云端吗？本机数据保留。')) { disconnectWorkspace(false); setMessage('已断开，本机数据保留。'); } }}><Check size={12} />暂时断开</button>
             </span>
           </div>

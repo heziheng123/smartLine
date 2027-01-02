@@ -5797,6 +5797,32 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
   word-break: break-word;
 }
 
+.tl-sync-audit-list {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.tl-sync-audit-list > li {
+  padding: 9px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.tl-sync-audit-list p {
+  margin: 4px 0;
+}
+
+.tl-sync-audit-list small {
+  display: block;
+  margin-top: 3px;
+  color: var(--ui-text-muted);
+}
+
 .tl-sync-btn-row {
   display: flex;
   flex-wrap: wrap;

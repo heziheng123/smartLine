@@ -34,6 +34,9 @@ test('legacy inspection reacts immediately and never looks like a dead button', 
   await expect(syncButton).toBeVisible({ timeout: 20_000 });
   await syncButton.click();
   const dialog = page.getByRole('dialog', { name: '云同步与完整备份' });
+  await expect(dialog.getByText(/此站点尚未配置 R2 云端备份/)).toHaveCount(1);
+  await expect(dialog.getByRole('button', { name: '保存当前为恢复点' })).toBeEnabled();
+  await expect(dialog.getByText(/云端恢复点读取失败/)).toHaveCount(0);
   await dialog.getByText('同步高级设置', { exact: true }).click();
   await expect(dialog.getByRole('button', { name: '迁移到统一工作区' })).toBeDisabled();
   await dialog.getByRole('button', { name: '检查旧数据' }).click();
