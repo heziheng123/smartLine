@@ -8,7 +8,6 @@ import { Compartment, EditorState, Facet, StateEffect, StateField, type Range } 
 import { Decoration, EditorView, drawSelection, keymap, placeholder, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { GFM } from '@lezer/markdown';
-import type { SyntaxNode } from '@lezer/common';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
@@ -222,7 +221,7 @@ class MathWidget extends WidgetType {
 }
 
 function insideCode(tree: ReturnType<typeof syntaxTree>, position: number) {
-  for (let node: SyntaxNode | null = tree.resolveInner(position, 1); node; node = node.parent) {
+  for (let node: ReturnType<typeof tree.resolveInner> | null = tree.resolveInner(position, 1); node; node = node.parent) {
     if (node.name === 'InlineCode' || node.name === 'FencedCode' || node.name === 'CodeBlock') return true;
   }
   return false;
