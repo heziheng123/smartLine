@@ -1,5 +1,5 @@
-import { boardContentIsEqual, boardIdIsValid, imageContentKey, imageIsValid, imageKeyIsValid, mergeBoardContent, parseBoard,
-  type BoardContent, type BoardImage, type CloudBoard } from './model';
+import { boardContentIsEqual, boardIdIsValid, explainBoardInvalid, explainImageInvalid, imageContentKey, imageIsValid,
+  imageKeyIsValid, mergeBoardContent, parseBoard, type BoardContent, type BoardImage, type CloudBoard } from './model';
 import { applyCloudBoard, confirmCloudBoard, fromBoardContent, getBoard, listBoardSyncEntries, setWhiteboardAccount,
   subscribeToBoards, toBoardContent, type Whiteboard } from './repository';
 import { fetchWithTimeout } from './platform';
@@ -79,6 +79,34 @@ function recordDiagnostic(owner: string, error: unknown, fallbackStage: Whiteboa
 }
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Reads the server's explanation from a failed response (`{ error, detail }`) for diagnostics. */
+async function responseDetail(response: Response): Promise<string> {
+  try {
+    const text = await response.text();
+    if (!text) return '';
+    try {
+      const value = JSON.parse(text) as { error?: unknown; detail?: unknown };
+      const parts = [value.error, value.detail].filter((part): part is string => typeof part === 'string' && Boolean(part));
+      if (parts.length) return parts.join(' | ').slice(0, 180);
+    } catch { /* Fall back to raw text. */ }
+    return text.slice(0, 180);
+  } catch {
+    return '';
+  }
+}
+
+/** Cloudflare or intermediate proxies may hand back weak ETags; stored entity tags are strong. */
+function normalizeEtag(etag: string | null | undefined): string | undefined {
+  if (!etag) return undefined;
+  const trimmed = etag.trim();
+  if (!trimmed) return undefined;
+  return trimmed.startsWith('W/') ? trimmed.slice(2) : trimmed;
+}
+
+function failed(label: string, status: number, detail: string): string {
+  return detail ? `${label}（${status}）：${detail}` : `${label}（${status}）。`;
+}
 
 export const whiteboardSyncState = (owner: string) => states.get(owner) ?? 'offline';
 export function subscribeToWhiteboardSync(listener: () => void): () => void {
@@ -177,8 +205,11 @@ async function getCloudDirectory(owner: string): Promise<Map<string, string | un
       throw new WhiteboardSyncError('directory', `无法连接白板服务：${messageOf(error)}`);
     }
     if (!cursor && cached && response.status === 304) return cached.entries;
-    if (!response.ok) throw new WhiteboardSyncError('directory', `白板目录同步失败（${response.status}）。`, { status: response.status });
-    if (!cursor) etag = response.headers.get('ETag') ?? undefined;
+    if (!response.ok) {
+      const detail = await responseDetail(response);
+      throw new WhiteboardSyncError('directory', failed('白板目录同步失败', response.status, detail), { status: response.status });
+    }
+    if (!cursor) etag = normalizeEtag(response.headers.get('ETag'));
     const page = await response.json() as { entries?: unknown; cursor?: unknown };
     if (!Array.isArray(page.entries)) throw new WhiteboardSyncError('directory', '云端白板目录格式无效。');
     for (const entry of page.entries) {
@@ -205,22 +236,35 @@ async function getCloudBoard(owner: string, id: string, previous?: CloudVersion)
   }
   if (response.status === 304 && previous) return previous;
   if (response.status === 404) return null;
-  if (!response.ok) throw new WhiteboardSyncError('board-download', `白板下载失败（${response.status}）。`, { boardId: id, status: response.status });
-  const etag = response.headers.get('ETag');
-  const base = parseBoard(await response.json(), imageKeyIsValid);
-  if (!base || base.id !== id || !etag) throw new WhiteboardSyncError('board-download', '云端白板格式无效。', { boardId: id });
+  if (!response.ok) {
+    const detail = await responseDetail(response);
+    throw new WhiteboardSyncError('board-download', failed('白板下载失败', response.status, detail), { boardId: id, status: response.status });
+  }
+  const etag = normalizeEtag(response.headers.get('ETag'));
+  const payload: unknown = await response.json();
+  const base = parseBoard(payload, imageKeyIsValid);
+  if (!base || base.id !== id || !etag) {
+    const reason = base ? `返回的 id ${String(base.id).slice(0, 60)} 与请求的 ${id.slice(0, 60)} 不一致` : explainBoardInvalid(payload, imageKeyIsValid) ?? '格式无效';
+    throw new WhiteboardSyncError('board-download', `云端白板格式无效：${reason}。`, { boardId: id });
+  }
   return { etag, base };
 }
 
 async function packBoard(board: BoardContent, boardId: string): Promise<{ cloud: CloudBoard; images: Map<string, BoardImage> }> {
   const images = new Map<string, BoardImage>();
   const files = Object.fromEntries(await Promise.all(Object.entries(board.files).map(async ([id, image]) => {
-    if (!imageIsValid(image) || image.id !== id) throw new WhiteboardSyncError('board-upload', '白板包含无法同步的图片格式。', { boardId });
+    const invalidImage = explainImageInvalid(image);
+    if (invalidImage) throw new WhiteboardSyncError('board-upload', `白板包含无法同步的图片：${invalidImage}。`, { boardId });
+    if (image.id !== id) throw new WhiteboardSyncError('board-upload', `白板图片引用不一致：${id.slice(0, 40)} ≠ ${image.id.slice(0, 40)}。`, { boardId });
     const key = await imageContentKey(image);
     images.set(key, image);
     return [id, key];
   })));
-  return { cloud: { ...board, files }, images };
+  const cloud: CloudBoard = { ...board, files };
+  // Validate locally before uploading so a rejected document reports which rule it broke.
+  const invalidBoard = explainBoardInvalid(cloud, imageKeyIsValid);
+  if (invalidBoard) throw new WhiteboardSyncError('board-upload', `白板内容不符合云端格式：${invalidBoard}。`, { boardId });
+  return { cloud, images };
 }
 
 /**
@@ -252,7 +296,10 @@ async function unpackBoard(owner: string, cloud: CloudBoard, localImages: Map<st
     if (!image) {
       const context = { stage: 'image-download' as const, boardId, imageKey: key };
       const response = await imageRequest(owner, `/api/whiteboard-images/${key}`, {}, context);
-      if (!response.ok) throw new WhiteboardSyncError('image-download', `白板图片下载失败（${response.status}）。`, { boardId, imageKey: key, status: response.status });
+      if (!response.ok) {
+        const detail = await responseDetail(response);
+        throw new WhiteboardSyncError('image-download', failed('白板图片下载失败', response.status, detail), { boardId, imageKey: key, status: response.status });
+      }
       const value: unknown = await response.json();
       if (!imageIsValid(value) || await imageContentKey(value) !== key) {
         throw new WhiteboardSyncError('image-download', '白板图片内容不完整。', { boardId, imageKey: key });
@@ -273,7 +320,10 @@ async function pushBoard(owner: string, packed: Awaited<ReturnType<typeof packBo
     if (existingKeys.has(key)) continue;
     const context = { stage: 'image-upload' as const, boardId, imageKey: key };
     const response = await imageRequest(owner, `/api/whiteboard-images/${key}`, { method: 'PUT', body: JSON.stringify(image) }, context);
-    if (!response.ok) throw new WhiteboardSyncError('image-upload', `白板图片上传失败（${response.status}）。`, { boardId, imageKey: key, status: response.status });
+    if (!response.ok) {
+      const detail = await responseDetail(response);
+      throw new WhiteboardSyncError('image-upload', failed('白板图片上传失败', response.status, detail), { boardId, imageKey: key, status: response.status });
+    }
   }
   let response: Response;
   try {
@@ -286,8 +336,11 @@ async function pushBoard(owner: string, packed: Awaited<ReturnType<typeof packBo
     throw new WhiteboardSyncError('board-upload', `白板上传失败：${messageOf(error)}`, { boardId });
   }
   if (response.status === 409) throw new WhiteboardSyncError('board-upload', '白板已在另一台设备更新，稍后会自动合并。', { boardId, status: 409 });
-  const etag = response.headers.get('ETag');
-  if (!response.ok || !etag) throw new WhiteboardSyncError('board-upload', `白板上传失败（${response.status}）。`, { boardId, status: response.status });
+  const etag = normalizeEtag(response.headers.get('ETag'));
+  if (!response.ok || !etag) {
+    const detail = response.ok ? `响应缺少 ETag` : await responseDetail(response);
+    throw new WhiteboardSyncError('board-upload', failed('白板上传失败', response.status, detail), { boardId, status: response.status });
+  }
   await localWrite(boardId, () => confirmCloudBoard(owner, boardId, previous?.etag, { etag, base: packed.cloud, confirmedRevision: revision }));
 }
 

@@ -50,34 +50,68 @@ const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 const owns = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
 
-export function imageIsValid(value: unknown): value is BoardImage {
-  return record(value) && elementIdIsValid(value.id) && typeof value.created === 'number'
-    && Number.isFinite(value.created) && typeof value.mimeType === 'string'
-    && /^image\/(png|jpeg|gif|webp|svg\+xml|bmp|avif|x-icon)$/.test(value.mimeType)
-    && typeof value.dataURL === 'string' && value.dataURL.startsWith(`data:${value.mimeType};base64,`)
-    && /^[a-zA-Z0-9+/]+={0,2}$/.test(value.dataURL.slice(value.dataURL.indexOf(',') + 1));
+const describe = (value: unknown): string => {
+  const text = typeof value === 'string' ? value : JSON.stringify(value) ?? String(value);
+  return text.length > 60 ? `${text.slice(0, 60)}…` : text;
+};
+
+/** Explains why an image record is rejected, or null when it is valid. */
+export function explainImageInvalid(value: unknown): string | null {
+  if (!record(value)) return '图片不是对象';
+  if (!elementIdIsValid(value.id)) return `图片 id 不合法：${describe(value.id)}`;
+  if (typeof value.created !== 'number' || !Number.isFinite(value.created)) return `图片 created 无效：${describe(value.created)}`;
+  if (typeof value.mimeType !== 'string'
+    || !/^image\/(png|jpeg|gif|webp|svg\+xml|bmp|avif|x-icon)$/.test(value.mimeType)) return `不支持的图片类型：${describe(value.mimeType)}`;
+  if (typeof value.dataURL !== 'string' || !value.dataURL.startsWith(`data:${value.mimeType};base64,`)) {
+    return `图片 dataURL 前缀与类型 ${value.mimeType} 不一致`;
+  }
+  if (!/^[a-zA-Z0-9+/]+={0,2}$/.test(value.dataURL.slice(value.dataURL.indexOf(',') + 1))) return '图片 dataURL 不是合法 base64';
+  return null;
 }
 
-export function parseBoard<File>(value: unknown, validFile: (value: unknown) => value is File): BoardContent<File> | null {
-  if (!record(value) || !boardIdIsValid(value.id) || typeof value.title !== 'string' || value.title.length > 120
-    || typeof value.updatedAt !== 'number' || !Number.isFinite(value.updatedAt)
-    || !Array.isArray(value.elements) || !record(value.settings) || !record(value.files)) return null;
+export function imageIsValid(value: unknown): value is BoardImage {
+  return explainImageInvalid(value) === null;
+}
+
+/** Explains why a board document is rejected, or null when it is valid. */
+export function explainBoardInvalid(value: unknown, validFile: (value: unknown) => value is unknown): string | null {
+  if (!record(value)) return '白板文档不是对象';
+  if (!boardIdIsValid(value.id)) return `白板 id 不合法：${describe(value.id)}`;
+  if (typeof value.title !== 'string' || value.title.length > 120) {
+    return typeof value.title === 'string' ? `标题超过 120 字（当前 ${value.title.length} 字）` : `标题不是字符串：${describe(value.title)}`;
+  }
+  if (typeof value.updatedAt !== 'number' || !Number.isFinite(value.updatedAt)) return `updatedAt 无效：${describe(value.updatedAt)}`;
+  if (!Array.isArray(value.elements) || !record(value.settings) || !record(value.files)) return 'elements/settings/files 结构无效';
   const ids = new Set<string>();
-  for (const element of value.elements) {
-    if (!record(element) || !elementIdIsValid(element.id) || typeof element.type !== 'string'
-      || ids.has(element.id) || (element.fileId != null && !elementIdIsValid(element.fileId))) return null;
+  for (const [index, element] of value.elements.entries()) {
+    if (!record(element)) return `第 ${index + 1} 个元素不是对象`;
+    if (!elementIdIsValid(element.id)) return `第 ${index + 1} 个元素 id 不合法：${describe(element.id)}`;
+    if (typeof element.type !== 'string') return `元素 ${describe(element.id)} 缺少 type`;
+    if (ids.has(element.id)) return `元素 id 重复：${describe(element.id)}`;
+    if (element.fileId != null && !elementIdIsValid(element.fileId)) return `元素 ${describe(element.id)} 的 fileId 不合法：${describe(element.fileId)}`;
     ids.add(element.id);
   }
   for (const [id, file] of Object.entries(value.files)) {
-    if (!elementIdIsValid(id) || !validFile(file)) return null;
+    if (!elementIdIsValid(id)) return `文件键不合法：${describe(id)}`;
+    if (!validFile(file)) return `文件 ${describe(id)} 内容不合法`;
   }
   const management = value.management;
   if (management !== undefined && (!record(management)
     || !['pinned', 'archived', 'template'].every((key) => management[key] === undefined || management[key] === true)
     || !['trashedAt', 'conflictAt'].every((key) => management[key] === undefined
-      || (typeof management[key] === 'number' && Number.isFinite(management[key]) && management[key] > 0)))) return null;
-  return { id: value.id, title: value.title, updatedAt: value.updatedAt,
-    elements: value.elements as BoardElement[], settings: value.settings, files: value.files as Record<string, File>,
+      || (typeof management[key] === 'number' && Number.isFinite(management[key]) && management[key] > 0)))) {
+    return `management 字段不合法：${describe(management)}`;
+  }
+  return null;
+}
+
+export function parseBoard<File>(value: unknown, validFile: (value: unknown) => value is File): BoardContent<File> | null {
+  if (explainBoardInvalid(value, validFile) !== null) return null;
+  const board = value as { id: string; title: string; updatedAt: number; elements: BoardElement[];
+    settings: Record<string, unknown>; files: Record<string, File>; management?: Record<string, unknown> };
+  const management = board.management;
+  return { id: board.id, title: board.title, updatedAt: board.updatedAt,
+    elements: board.elements, settings: board.settings, files: board.files,
     ...(management && { management: {
       ...(management.pinned === true && { pinned: true }),
       ...(management.archived === true && { archived: true }),

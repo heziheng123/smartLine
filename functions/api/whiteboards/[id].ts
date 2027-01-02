@@ -1,4 +1,4 @@
-import { BOARD_BYTES, boardIdIsValid, imageKeyIsValid, parseBoard } from '../../../src/whiteboard/model.ts';
+import { BOARD_BYTES, boardIdIsValid, explainBoardInvalid, imageKeyIsValid, parseBoard } from '../../../src/whiteboard/model.ts';
 import { readLimitedBody } from '../../_lib/r2.ts';
 import { jsonResponse } from '../../_lib/session.ts';
 import { readWhiteboardObject, whiteboardAccess, whiteboardHeaders, writeWhiteboardObject, type WhiteboardRequest } from '../../_lib/whiteboards.ts';
@@ -22,15 +22,28 @@ export async function onRequestPut(context: WhiteboardRequest): Promise<Response
   if (access instanceof Response) return access;
   const id = context.params.id;
   const request = context.request;
-  const base = request.headers.get('If-Match');
+  // Some proxies/CDNs downgrade strong ETags to weak ones (`W/"..."`); the stored
+  // entity tag never carries the prefix, so normalise before comparing.
+  const rawBase = request.headers.get('If-Match');
+  const base = rawBase ? rawBase.trim().replace(/^W\//, '') : null;
   const create = request.headers.get('If-None-Match') === '*';
-  if (!boardIdIsValid(id) || !request.body || Boolean(base) === create
-    || (base && !/^"[^"]+"$/.test(base))) return jsonResponse({ error: 'Invalid whiteboard write.' }, 400);
+  const invalidWrite = (detail: string) => jsonResponse({ error: 'Invalid whiteboard write.', detail }, 400);
+  if (!boardIdIsValid(id)) return invalidWrite(`board id invalid: ${String(id).slice(0, 80)}`);
+  if (!request.body) return invalidWrite('request body is empty');
+  if (Boolean(base) === create) {
+    return invalidWrite(`conflicting conditional headers: If-Match ${base ? 'present' : 'absent'}, If-None-Match ${create ? '*' : 'absent'}`);
+  }
+  if (base && !/^"[^"]+"$/.test(base)) return invalidWrite(`malformed If-Match: ${(rawBase ?? '').slice(0, 80)}`);
   try {
     const bytes = await readLimitedBody(request.body, BOARD_BYTES);
     if (!bytes) return jsonResponse({ error: 'Whiteboard is too large.' }, 413);
-    const board = parseBoard(JSON.parse(new TextDecoder().decode(bytes)), imageKeyIsValid);
-    if (!board || board.id !== id) return jsonResponse({ error: 'Invalid whiteboard document.' }, 400);
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    const board = parseBoard(parsed, imageKeyIsValid);
+    if (!board || board.id !== id) {
+      const detail = board ? `board id mismatch: path ${id.slice(0, 60)}, body ${String(board.id).slice(0, 60)}`
+        : explainBoardInvalid(parsed, imageKeyIsValid) ?? 'invalid board document';
+      return jsonResponse({ error: 'Invalid whiteboard document.', detail }, 400);
+    }
     // Clients from before the library upgrade omit this field when saving their edits.
     if (base && board.management === undefined) {
       const previous = await readWhiteboardObject(access, 'board', id);
