@@ -16,6 +16,10 @@ async function authorize({ env, request, params }: FunctionContext): Promise<His
   const session = await readSession(request, env);
   const date = params.date ?? '';
   if (!session) return { response: jsonResponse({ error: 'Authentication required.' }, 401) };
+  const owner = request.headers.get('X-SmartLine-Account');
+  if (owner !== null && owner !== `gh_${session.githubUserId}`) {
+    return { response: jsonResponse({ error: 'Account changed.' }, 403) };
+  }
   if (!validDate(date)) return { response: jsonResponse({ error: 'Invalid history date.' }, 400) };
   return { bucket: env.SMARTLINE_R2, date, userId: session.githubUserId };
 }

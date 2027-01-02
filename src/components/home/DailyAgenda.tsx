@@ -31,6 +31,8 @@ interface DailyAgendaProps {
   today: string;
   clock?: string;
   active?: boolean;
+  /** 'events-only'：只渲染今日事件触发按钮与事件侧栏（手机端专用），不渲染任务面板 */
+  variant?: 'full' | 'events-only';
   navigation?: DailyNavigationRequest | null;
   eventRail?: HTMLElement | null;
   onCollapseEvents?: () => void;
@@ -63,7 +65,7 @@ function EventDrawer({ open, title, id, onClose, children }: {
 }
 
 export default function DailyAgenda({
-  date, today, clock, active = true, navigation, eventRail, onCollapseEvents, onSelectDate, onEditMilestone, onOpenReview, reviewOpen,
+  date, today, clock, active = true, variant = 'full', navigation, eventRail, onCollapseEvents, onSelectDate, onEditMilestone, onOpenReview, reviewOpen,
 }: DailyAgendaProps) {
   const { agenda, blocks, next, convertible, visibleReviews, settings, dailyReady, ready } = useHomeAgenda(date, today, active, clock);
   const reviewLabel = useHomeReviewLabel(date, today, active, reviewOpen);
@@ -186,6 +188,31 @@ export default function DailyAgenda({
 
   function togglePanel(nextPanel: typeof panel) {
     setPanel((current) => current === nextPanel ? null : nextPanel);
+  }
+
+  if (variant === 'events-only') {
+    return <>
+      {!eventRail && <div className="phone-agenda-lite">
+        <button type="button" className="phone-events-trigger" aria-label={previewLabel} title={previewLabel}
+          aria-haspopup="dialog" aria-controls={drawerId} aria-expanded={drawerVisible}
+          onClick={() => {
+            setEventDrawerOpen(true);
+            if (previewEvent) onSelectDate(date, previewEvent.id);
+          }}>
+          <span className="phone-events-trigger__icon"><CalendarClock size={16} aria-hidden="true" /></span>
+          <span className="phone-events-trigger__body">
+            <strong>{previewName ?? eventTitle}</strong>
+            <span>{[previewTime, previewStatus, nextTime].filter(Boolean).join(' · ') || `${agenda.events.length} 场日程`}</span>
+          </span>
+          {moreLabel && <b className="phone-events-trigger__more">{moreLabel}</b>}
+          <ChevronRight size={15} aria-hidden="true" />
+        </button>
+      </div>}
+      {eventRail ? createPortal(events, eventRail) : <EventDrawer id={drawerId} title={eventTitle}
+        open={drawerVisible} onClose={closeEventDrawer}>{events}</EventDrawer>}
+      {eventDraft && <ScheduleEventDialog date={eventDraft.date} block={eventDraft.block} initialTimes={eventDraft.times} onClose={() => setEventDraft(null)} />}
+      {importDate && <CalendarImportDialog date={importDate} onClose={() => setImportDate(null)} />}
+    </>;
   }
 
   return <><div className={styles.agenda}>

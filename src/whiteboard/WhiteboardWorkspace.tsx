@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import '@excalidraw/excalidraw/index.css';
 import { useAuth } from '@/auth/AuthContext';
+import { usePhoneLayout } from '@/hooks/usePhoneLayout';
 import { BoardEditor, untitledBoard, type Flush } from './BoardEditor';
 import { WhiteboardLibrary, type LibraryTab } from './WhiteboardLibrary';
+import { WhiteboardMobileLibrary } from './WhiteboardMobile';
 import type { BoardManagement } from './model';
 import {
   boardIsOpenable, changeBoardManagement, duplicateBoard, fromBoardContent, getBoard, getRecentBoardId,
-  listBoards, rememberBoard, saveBoard, subscribeToBoards, type BoardSummary, type BoardVersion, type Whiteboard,
+  listBoards, rememberBoard, renameBoard, saveBoard, subscribeToBoards, type BoardSummary, type BoardVersion, type Whiteboard,
 } from './repository';
 import { subscribeToWhiteboardSync, syncWhiteboards, whiteboardSyncState } from './sync';
 import { templateScene, whiteboardTemplates } from './templates';
@@ -19,16 +21,28 @@ function readOpened(key: string): Record<string, number> {
   } catch { return {}; }
 }
 
-export default function WhiteboardWorkspace() {
-  const auth = useAuth();
-  const owner = auth.enabled ? auth.userId : undefined;
-  return <Workspace key={owner ?? 'local'} owner={owner} />;
+function nextBoardTitle(boards: BoardSummary[]): string {
+  const used = new Set(boards.map((board) => board.title.trim()));
+  for (let index = 1; index < 1000; index += 1) {
+    const title = `白板 ${index}`;
+    if (!used.has(title)) return title;
+  }
+  return `白板 ${new Date().toLocaleDateString('zh-CN')}`;
 }
 
-function Workspace({ owner }: { owner?: string }) {
+export default function WhiteboardWorkspace({ onCanvasChange }: { onCanvasChange?: (open: boolean) => void } = {}) {
+  const auth = useAuth();
+  const owner = auth.enabled ? auth.userId : undefined;
+  return <Workspace key={owner ?? 'local'} owner={owner} onCanvasChange={onCanvasChange} />;
+}
+
+function Workspace({ owner, onCanvasChange }: { owner?: string; onCanvasChange?: (open: boolean) => void }) {
   const syncStatus = useSyncExternalStore(subscribeToWhiteboardSync, () => owner ? whiteboardSyncState(owner) : null);
+  const phone = usePhoneLayout();
   const [boards, setBoards] = useState<BoardSummary[]>([]);
   const [board, setBoard] = useState<Whiteboard | null>(null);
+  const [canvasOpen, setCanvasOpen] = useState(false);
+  const [lastBoardId, setLastBoardId] = useState<string | undefined>();
   const [editorVersion, setEditorVersion] = useState(0);
   const [incoming, setIncoming] = useState(false);
   const [interacting, setInteracting] = useState(false);
@@ -57,8 +71,25 @@ function Workspace({ owner }: { owner?: string }) {
     setConfirmed(Boolean(selected?.revision && selected.cloud?.confirmedRevision === selected.revision));
     setBoard(selected);
     setEditorVersion((version) => version + 1);
-    if (selected) recordOpen(selected.id);
+    if (selected) {
+      recordOpen(selected.id);
+      setLastBoardId(selected.id);
+      setCanvasOpen(true);
+    }
   }, [recordOpen]);
+
+  const closeCanvas = useCallback(() => {
+    // Stop late save callbacks from reopening the board after we return to the library.
+    observed.current = null;
+    setBoard(null);
+    setCanvasOpen(false);
+  }, []);
+
+  useEffect(() => {
+    onCanvasChange?.(phone && canvasOpen);
+  }, [canvasOpen, onCanvasChange, phone]);
+
+  useEffect(() => () => onCanvasChange?.(false), [onCanvasChange]);
 
   const onSaved = useCallback((saved: Whiteboard, apply: boolean, merged: boolean) => {
     if (observed.current?.id !== saved.id) return;
@@ -100,12 +131,17 @@ function Workspace({ owner }: { owner?: string }) {
           summaries = await listBoards(owner);
         }
         if (cancelled) return;
+        if (phone) {
+          // Phone opens on the library: pick a board explicitly from its card instead of creating an empty one.
+          setBoards(summaries);
+          return;
+        }
         const openable = summaries.filter(boardIsOpenable);
         const recent = readOpened(usageKey);
         const id = [...openable].sort((a, b) => (recent[b.id] ?? 0) - (recent[a.id] ?? 0))[0]?.id;
         const legacyId = openable.find((item) => item.id === getRecentBoardId())?.id;
         const selectedId = id && recent[id] ? id : legacyId ?? id;
-        const selected = selectedId ? await getBoard(selectedId, owner) : summaries.length ? null : await createBoard();
+        const selected = selectedId ? await getBoard(selectedId, owner) : summaries.length ? null : await createBoard(nextBoardTitle(summaries));
         if (cancelled) return;
         setBoards(await listBoards(owner));
         showBoard(selected);
@@ -117,7 +153,7 @@ function Workspace({ owner }: { owner?: string }) {
     };
     void initialize();
     return () => { cancelled = true; };
-  }, [createBoard, loadAttempt, owner, showBoard, usageKey]);
+  }, [createBoard, loadAttempt, owner, phone, showBoard, usageKey]);
 
   async function run(action: () => Promise<void>, message: string) {
     setBusy(true);
@@ -131,7 +167,7 @@ function Workspace({ owner }: { owner?: string }) {
   async function open(id?: string, sync = false) {
     await run(async () => {
       if (owner && sync) await syncWhiteboards(owner);
-      const selected = id ? await getBoard(id, owner) : await createBoard();
+      const selected = id ? await getBoard(id, owner) : await createBoard(nextBoardTitle(await listBoards(owner)));
       if (!selected) throw new Error('白板不存在');
       const summaries = await listBoards(owner);
       setBoards(summaries);
@@ -168,6 +204,24 @@ function Workspace({ owner }: { owner?: string }) {
     }, '无法复制白板，请重试。');
   }
 
+  async function rename(item: BoardSummary, title: string) {
+    await run(async () => {
+      const changed = await renameBoard(item.id, title, owner);
+      setBoards(await listBoards(owner));
+      if (observed.current?.id === changed.id) {
+        observed.current = changed;
+        setBoard((current) => current?.id === changed.id ? { ...current, title: changed.title } : current);
+      }
+    }, '无法重命名白板，请重试。');
+  }
+
+  async function syncNow() {
+    await run(async () => {
+      if (owner) await syncWhiteboards(owner);
+      setBoards(await listBoards(owner));
+    }, '同步白板失败，请稍后重试。');
+  }
+
   async function openTemplate(index: number) {
     await run(async () => {
       const selected = await createBoard(whiteboardTemplates[index].title, templateScene(index));
@@ -192,12 +246,32 @@ function Workspace({ owner }: { owner?: string }) {
     if (!source) throw new Error('白板不存在');
     await duplicateBoard(source, name, true, owner);
     setBoards(await listBoards(owner));
-    setLibrary('templates');
+    if (!phone) setLibrary('templates');
   }
 
   const showIncoming = incoming && !interacting;
-  const cloudLabel = syncStatus === 'offline' ? '白板等待联网' : confirmed ? '白板已同步'
+  const cloudLabel = !owner ? '仅保存在本机' : syncStatus === 'offline' ? '白板等待联网' : confirmed ? '白板已同步'
     : syncStatus === 'syncing' ? '正在同步白板…' : syncStatus === 'error' ? '白板同步失败，将自动重试' : '等待同步到云端';
+
+  if (phone) {
+    if (canvasOpen && board) {
+      return <section className={`${styles.workspace} ${styles.phoneRoot}`} aria-label="白板工作区" data-testid="whiteboard-workspace">
+        <BoardEditor key={`${board.id}:${editorVersion}`} board={board} owner={owner} phone error={error} boardCount={activeBoards.length}
+          cloudLabel={cloudLabel} onBack={closeCanvas} onSaved={onSaved} flushRef={flushRef}
+          onInteraction={setInteracting} onRestoreVersion={(version) => void restore(version)} onSaveTemplate={saveTemplate} />
+      </section>;
+    }
+    return <section className={`${styles.workspace} ${styles.phoneRoot}`} aria-label="白板工作区" data-testid="whiteboard-workspace">
+      <WhiteboardMobileLibrary boards={boards} owner={owner} openedAt={openedAt} activeId={lastBoardId}
+        busy={busy} loading={busy && !boards.length} error={error}
+        syncLabel={syncStatus === 'offline' ? '离线，仅保存在本机' : syncStatus === 'syncing' ? '正在同步…'
+          : syncStatus === 'error' ? '同步失败，将自动重试' : syncStatus === 'synced' ? '已同步到云端' : '仅保存在本机'}
+        onOpen={(id) => void open(id)} onNew={() => void open()} onBuiltIn={(index) => void openTemplate(index)}
+        onDuplicate={(item) => void copy(item)} onChange={(item, patch) => void manage(item, patch)}
+        onRename={(item, title) => void rename(item, title)} onSync={() => void syncNow()}
+        onRetry={() => { setError(''); setBusy(true); setLoadAttempt((attempt) => attempt + 1); }} />
+    </section>;
+  }
 
   return (
     <section className={styles.workspace} aria-label="白板工作区" data-testid="whiteboard-workspace">

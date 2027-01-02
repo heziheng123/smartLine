@@ -398,6 +398,9 @@ const App: React.FC = () => {
   const [dailyWeekReturnContext, setDailyWeekReturnContext] = useState<WeekMatrixContext | null>(null);
   const [weekRestoreContext, setWeekRestoreContext] = useState<WeekMatrixContext | null>(null);
   const [phoneFullView, setPhoneFullView] = useState(false);
+  const [phoneReviewOpen, setPhoneReviewOpen] = useState(false);
+  const [notesDocumentOpen, setNotesDocumentOpen] = useState(false);
+  const [whiteboardCanvasOpen, setWhiteboardCanvasOpen] = useState(false);
   const [viewDirection, setViewDirection] = useState(1);
   const selectDailyDate = useCallback((date: string, eventId?: string, panel?: DailyNavigationRequest['panel']) => {
     if (!isValidCalendarDate(date)) return;
@@ -904,7 +907,7 @@ const App: React.FC = () => {
   }
 
   return (
-    <div className={`tl-app ${isPhoneLayout ? 'tl-app--phone' : ''} ${(currentView === 'ebb' || currentView === 'daily-schedule' || currentView === 'week-matrix' || currentView === 'knowledge-graph' || currentView === 'whiteboard' || currentView === 'notes') ? 'tl-app--ebb' : ''} ${currentView === 'timeline' && drawerTask ? 'tl-app--project-split-open' : ''}`}>
+    <div className={`tl-app ${isPhoneLayout ? 'tl-app--phone' : ''} ${(currentView === 'ebb' || currentView === 'daily-schedule' || currentView === 'week-matrix' || currentView === 'knowledge-graph' || currentView === 'whiteboard' || currentView === 'notes') ? 'tl-app--ebb' : ''} ${currentView === 'notes' && notesDocumentOpen ? 'tl-app--notes-doc' : ''} ${currentView === 'whiteboard' && whiteboardCanvasOpen ? 'tl-app--whiteboard-canvas' : ''} ${drawerTask ? 'tl-app--project-drawer-open' : ''} ${phoneReviewOpen ? 'tl-app--phone-review-open' : ''} ${currentView === 'timeline' && drawerTask ? 'tl-app--project-split-open' : ''}`}>
       <Toolbar
         currentView={currentView}
         onOpenAppearance={() => setDialogType('appearance')}
@@ -933,7 +936,7 @@ const App: React.FC = () => {
         <div id="view-notes" role="tabpanel" className="tl-app-split tl-app-split--ebb">
           <div className="tl-app-main">
             <Suspense fallback={<ViewFallback />}>
-              <NotesWorkspace />
+              <NotesWorkspace onDocumentChange={setNotesDocumentOpen} />
             </Suspense>
           </div>
         </div>
@@ -955,6 +958,7 @@ const App: React.FC = () => {
             setDrawerFocusRequest((value) => value + 1);
           }}
           onOpenFullView={() => setPhoneFullView(true)}
+          onReviewOpenChange={setPhoneReviewOpen}
         />
       ) : (
       /* 主视图必须立即卸载；保留退出视图会让它在卡顿时继续接收点击。 */
@@ -1074,7 +1078,7 @@ const App: React.FC = () => {
           >
             <div className="tl-app-main">
               <Suspense fallback={<ViewFallback />}>
-                <WhiteboardWorkspace />
+                <WhiteboardWorkspace onCanvasChange={setWhiteboardCanvasOpen} />
               </Suspense>
             </div>
           </motion.div>
@@ -1166,7 +1170,7 @@ const App: React.FC = () => {
       </>
       )}
 
-      {isPhoneLayout && phoneFullView && (
+      {isPhoneLayout && phoneFullView && !drawerTask && (
         <button type="button" className="phone-full-view-return" onClick={() => setPhoneFullView(false)}>
           ← 返回手机视图
         </button>

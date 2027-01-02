@@ -2007,6 +2007,7 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
   align-items: center;
   justify-content: center;
   gap: 6px;
+  min-height: 44px;
   padding: 8px 16px;
   border: none;
   border-radius: 6px;
@@ -5117,7 +5118,8 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
   right: 0;
   bottom: 0;
   width: min(450px, 94vw);
-  z-index: 1200;
+  /* 高于手机底栏(4000)与 FAB(5000)，优先级低于对话框(10000) */
+  z-index: 6000;
   overflow: hidden;
   border-left: 1px solid light-dark(#e5e7eb, var(--ui-border));
   background: var(--ui-surface);
@@ -5619,6 +5621,13 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
   color: light-dark(#6b7280, var(--ui-text-muted));
 }
 
+.tl-timepoints-cloud-note {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ui-primary-ink, light-dark(#4b5563, var(--ui-text-muted)));
+}
+
 .tl-timepoints-save {
   flex: none;
   display: inline-flex;
@@ -6052,6 +6061,12 @@ body:has([data-document-focus='true']) .tl-dock-wrapper { display: none; }
 }
 
 .tl-timepoint-export:disabled { opacity: 0.45; cursor: default; }
+
+.tl-timepoint-delete:hover:not(:disabled) {
+  border-color: var(--ui-danger, #dc2626);
+  color: var(--ui-danger, #dc2626);
+  background: var(--ui-danger-soft, rgba(220, 38, 38, 0.08));
+}
 
 @media (max-width: 520px) {
   .tl-timepoint { flex-wrap: wrap; }

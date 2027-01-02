@@ -209,7 +209,7 @@ test('tabs without Web Locks serialize simultaneous offline queue writes', async
   })).toEqual(['nodes', 'tasks']);
 });
 
-test('restoring an old conflict marks only selected fields for one-way cloud replacement', async ({ page }) => {
+test('restoring an old conflict keeps selected entities mergeable with newer cloud data', async ({ page }) => {
   await waitForApp(page);
 
   const result = await page.evaluate(async () => {
@@ -244,7 +244,7 @@ test('restoring an old conflict marks only selected fields for one-way cloud rep
 
   expect(result).toEqual({
     pendingKeys: ['nodes', 'tasks'],
-    forceFields: ['tasks'],
+    forceFields: [],
     remainingKeys: ['nodes'],
   });
 });
@@ -500,6 +500,14 @@ test('the automatic recovery point interval can be configured in the time point 
   const reopenedPoints = reopened.getByRole('region', { name: '时间点恢复' });
   await expect(reopenedPoints.getByLabel('自动保存间隔')).toHaveValue('30');
   await expect(reopenedPoints.getByLabel('间隔单位')).toHaveValue('minute');
+
+  // A remote interval update (another device) refreshes the editor fields too.
+  await page.evaluate(() => {
+    localStorage.setItem('smart-line-auto-snapshot-interval-minutes', '120');
+    window.dispatchEvent(new CustomEvent('smart-line-auto-snapshot-settings-changed'));
+  });
+  await expect(reopenedPoints.getByLabel('自动保存间隔')).toHaveValue('2');
+  await expect(reopenedPoints.getByLabel('间隔单位')).toHaveValue('hour');
 });
 
 test('a locally applied timeline repair remains uploadable after reload', async ({ page }) => {
@@ -537,4 +545,23 @@ test('a locally applied timeline repair remains uploadable after reload', async 
     const uploads = await repairs.listPendingTimelineBlocksRepairUploads();
     return uploads.some((upload) => upload.repairId === expectedRepairId);
   }, repairId)).toBe(true);
+});
+
+test('a recovery point can be deleted from the time point panel', async ({ page }) => {
+  await waitForApp(page);
+  await page.evaluate(async () => {
+    const backup = await import('/src/services/workspaceBackup.ts');
+    await backup.createLocalSnapshot('手动恢复点');
+  });
+  await page.getByRole('button', { name: /打开同步与备份/ }).click();
+  const dialog = page.getByRole('dialog', { name: '云同步与完整备份' });
+  await expect(dialog).toBeVisible({ timeout: 30_000 });
+  const points = dialog.getByRole('region', { name: '时间点恢复' });
+  const manual = points.locator('.tl-timepoint').filter({ hasText: '手动保存' }).first();
+  await expect(manual).toBeVisible();
+  await manual.getByRole('button', { name: '删除' }).click();
+  const confirm = page.getByRole('alertdialog');
+  await confirm.getByRole('button', { name: '确认删除' }).click();
+  await expect(points.locator('.tl-timepoint').filter({ hasText: '手动保存' })).toHaveCount(0);
+  await expect(dialog.getByRole('status')).toContainText('已删除该恢复点');
 });

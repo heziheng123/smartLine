@@ -6,6 +6,13 @@ export interface WorkspaceSyncDiagnostics {
   lastFailureAt?: string;
   lastFailure?: string;
   retry?: { attempt: number; nextAt: string };
+  /** Approximate serialized size of the root LiveObject after the last flush. */
+  storageBytes?: number;
+  lastStorageWarnAt?: string;
+  /** Entity tombstones still retained in the root (diagnostics panel). */
+  entityTombstoneCount?: number;
+  /** Metadata timestamp of the most recent tombstone garbage collection. */
+  lastEntityTombstoneGcAt?: string;
 }
 
 const DIAGNOSTICS_KEY = 'smart-line-workspace-sync-diagnostics-v1';
@@ -60,4 +67,17 @@ export function recordWorkspaceSyncRetry(attempt: number, delayMs: number): void
 
 export function clearWorkspaceSyncRetry(): void {
   writeWorkspaceSyncDiagnostics({ retry: undefined });
+}
+
+export function recordWorkspaceStorageUsage(
+  bytes: number,
+  warning?: boolean,
+  stats?: { tombstoneCount?: number; tombstoneGcAt?: string },
+): void {
+  writeWorkspaceSyncDiagnostics({
+    storageBytes: Math.max(0, Math.round(bytes)),
+    ...(warning ? { lastStorageWarnAt: new Date().toISOString() } : {}),
+    ...(stats?.tombstoneCount !== undefined ? { entityTombstoneCount: stats.tombstoneCount } : {}),
+    ...(stats?.tombstoneGcAt ? { lastEntityTombstoneGcAt: stats.tombstoneGcAt } : {}),
+  });
 }

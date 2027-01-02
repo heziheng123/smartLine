@@ -23,8 +23,12 @@ jobs:
       - run: npm run build
       - run: npm run test:types
       - run: npm run test:unit
+      - run: npm run test:perf:sync
       - run: npm run test:system
       - run: npx playwright install --with-deps chromium webkit
+      # Includes the sync fault-injection suite: delayed storage ack, pong
+      # timeout during confirmation, slow IndexedDB queue writes and offline
+      # reconnect convergence.
       - run: npm run test:e2e
       - name: Upload Playwright artifacts on failure
         if: failure()

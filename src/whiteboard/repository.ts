@@ -205,6 +205,17 @@ export function changeBoardManagement(id: string, patch: Partial<BoardManagement
   });
 }
 
+export function renameBoard(id: string, title: string, owner = account): Promise<Whiteboard> {
+  return write(async () => {
+    const current = await readBoard(id);
+    if (!current || !accessible(current, owner)) throw new Error('白板不存在。');
+    const next = { ...current, title: title.trim().slice(0, 120) || '未命名白板',
+      revision: crypto.randomUUID(), updatedAt: Date.now() };
+    await writeBoards([next]);
+    return next;
+  });
+}
+
 export function duplicateBoard(board: Whiteboard, title: string, template: boolean, owner = account): Promise<Whiteboard> {
   return saveBoard({ id: crypto.randomUUID(), title: title.trim().slice(0, 120) || '未命名白板',
     scene: board.scene, updatedAt: Date.now(), ...(template && { management: { template: true } }) }, undefined, owner);

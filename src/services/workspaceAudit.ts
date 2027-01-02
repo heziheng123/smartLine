@@ -1,6 +1,7 @@
 import { createWorkspaceBackup, validateWorkspaceBackup } from './workspaceBackup';
 import { readWorkspaceSyncSettings } from './workspaceSync';
 import { listWorkspaceConflicts, readPendingWorkspaceSync } from './workspaceOfflineQueue';
+import { isActiveWorkspaceConflict } from './workspaceSyncQueueCore';
 import { createWorkspaceAuditReport, type WorkspaceAuditReport } from './workspaceAuditCore';
 import { readWorkspaceSyncDiagnostics } from './workspaceSyncDiagnostics';
 
@@ -26,8 +27,8 @@ export async function createCurrentWorkspaceAuditReport(): Promise<WorkspaceAudi
   ]);
   const architecture = readWorkspaceSyncSettings();
   const lastConnected = readLastConnected();
-  const historicalConflicts = conflicts.filter((item) => item.status === 'resolved');
-  const activeConflicts = conflicts.filter((item) => item.status !== 'resolved');
+  const historicalConflicts = conflicts.filter((item) => !isActiveWorkspaceConflict(item));
+  const activeConflicts = conflicts.filter(isActiveWorkspaceConflict);
 
   return await createWorkspaceAuditReport(backup, {
     validationErrors: validation.errors,

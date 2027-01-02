@@ -12,14 +12,25 @@ import { loadDailyReviews, loadReviewSyncStates, REVIEW_SYNC_CHANGED } from '@/r
 import { moduleSyncStatus, summarizeReviewSync, workspaceSyncModuleFields, type ModuleSyncStatus } from '@/services/moduleSyncStatus';
 import { backupCoverageLabels, backupLocalOnly, previewWorkspaceRestore } from '@/services/workspaceRestorePreview';
 import {
-  createLocalSnapshot, createWorkspaceBackupWithMindMap, downloadWorkspaceBackup, downloadWorkspaceBackupValue, listLocalSnapshots, materializeWorkspaceSnapshot,
+  createLocalSnapshot, createWorkspaceBackupWithMindMap, downloadWorkspaceBackup, downloadWorkspaceBackupValue,
   restoreWorkspaceBackup, validateWorkspaceBackup,
-  type WorkspaceBackup, type WorkspaceSnapshot,
+  type WorkspaceBackup,
 } from '@/services/workspaceBackup';
+import {
+  WORKSPACE_POINTS_EVENT,
+  deleteWorkspaceRecoveryPoint,
+  listWorkspaceRecoveryPoints,
+  loadWorkspaceRecoveryPointBackup,
+  pullCloudAutoSnapshotInterval,
+  pushCloudAutoSnapshotInterval,
+  type WorkspaceRecoveryPoint,
+} from '@/services/workspacePoints';
+import { saveAutoSnapshotIntervalMinutes } from '@/services/workspaceSnapshotSettings';
 import WorkspaceTimePoints from '@/components/WorkspaceTimePoints';
 import { listWorkspaceDailyHistoryDates, loadWorkspaceDailyHistory } from '@/services/workspaceHistory';
 import {
   readWorkspaceSyncSettings, reconnectConfiguredWorkspace, disconnectWorkspace,
+  readWorkspaceServerRestoreRevision,
   readWorkspaceSyncRuntimeState, WORKSPACE_SYNC_RUNTIME_EVENT,
   activateWorkspaceWithLegacyDiscovery, readPendingWorkspaceActivationConflict,
   resolveUnifiedWorkspaceConflict, WORKSPACE_ACTIVATION_CONFLICT_EVENT,
@@ -30,7 +41,12 @@ import { isCurrentTabSyncLeader, readWorkspaceTabLeadershipEpoch } from '@/servi
 import { createCurrentWorkspaceAuditReport, downloadCurrentWorkspaceAuditReport } from '@/services/workspaceAudit';
 import type { WorkspaceAuditReport } from '@/services/workspaceAuditCore';
 import { compareConflictCopyWithCurrent, discardAllResolvedWorkspaceConflicts, discardResolvedWorkspaceConflict, discardWorkspaceAlternate, discardWorkspaceConflict, listWorkspaceAlternates, listWorkspaceConflicts, readPendingWorkspaceSync, restoreWorkspaceAlternate, restoreWorkspaceConflictFields, type WorkspaceAlternateRecord, type WorkspaceConflictRecord } from '@/services/workspaceOfflineQueue';
-import { readWorkspaceQueueSafetySnapshot, RESOLVED_CONFLICT_RETENTION_DAYS, WORKSPACE_QUEUE_EVENT, type WorkspaceStorageField } from '@/services/workspaceSyncQueueCore';
+import { isActiveWorkspaceConflict, readWorkspaceQueueSafetySnapshot, RESOLVED_CONFLICT_RETENTION_DAYS, WORKSPACE_QUEUE_EVENT, type WorkspaceStorageField } from '@/services/workspaceSyncQueueCore';
+import {
+  readWorkspaceSyncDiagnostics,
+  WORKSPACE_SYNC_DIAGNOSTICS_EVENT,
+  type WorkspaceSyncDiagnostics,
+} from '@/services/workspaceSyncDiagnostics';
 import { describeWorkspaceConflictPath, formatWorkspacePropertyPath, parseWorkspaceConflictPath } from '@/services/workspaceSyncCore';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -154,10 +170,15 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const [recoveryFields, setRecoveryFields] = useState<string[]>([]);
   const [recoveryDiffs, setRecoveryDiffs] = useState<Record<string, boolean> | null>(null);
   const [report, setReport] = useState<WorkspaceAuditReport | null>(null);
-  const [snapshots, setSnapshots] = useState<WorkspaceSnapshot[]>([]);
+  const [snapshots, setSnapshots] = useState<WorkspaceRecoveryPoint[]>([]);
+  const pointsOwnerRef = useRef(owner);
+  pointsOwnerRef.current = owner;
+  const [pointsMode, setPointsMode] = useState<'cloud' | 'local'>('local');
+  const [pointsError, setPointsError] = useState<string | null>(null);
   const [cloudHistoryDates, setCloudHistoryDates] = useState<string[] | null>(null);
   const [cloudHistoryError, setCloudHistoryError] = useState<string | null>(null);
   const [alternates, setAlternates] = useState<WorkspaceAlternateRecord[]>([]);
+  const [visibleAlternateCount, setVisibleAlternateCount] = useState(30);
   const [arch, setArch] = useState(readWorkspaceSyncSettings);
   const [activationConflict, setActivationConflict] = useState(readPendingWorkspaceActivationConflict);
   const [enterNewRoom, setEnterNewRoom] = useState(isWorkspaceAutoDiscoveryPaused);
@@ -168,6 +189,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
     room: string; summary: Awaited<ReturnType<typeof inspectLegacyWorkspace>>['summary'];
   } | null>(null);
   const [runtime, setRuntime] = useState(readWorkspaceSyncRuntimeState);
+  const [syncDiagnostics, setSyncDiagnostics] = useState<WorkspaceSyncDiagnostics>(readWorkspaceSyncDiagnostics);
 
   useEffect(() => {
     if (!owner) return;
@@ -242,7 +264,6 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
       }, 800);
     };
     refreshAudit();
-    listLocalSnapshots().then(setSnapshots).catch(() => setSnapshots([]));
     listWorkspaceAlternates().then((items) => { if (!disposed) setAlternates(items); }).catch(() => undefined);
     const refresh = () => {
       readPendingWorkspaceSync().then((p) => {
@@ -255,8 +276,11 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
     const t = window.setInterval(() => { if (!document.hidden) refresh(); }, 30000);
     window.addEventListener(WORKSPACE_QUEUE_EVENT, refresh);
     const onRt = () => { setRuntime(readWorkspaceSyncRuntimeState()); };
+    const onDiagnostics = () => { setSyncDiagnostics(readWorkspaceSyncDiagnostics()); };
     const refreshActivation = () => setActivationConflict(readPendingWorkspaceActivationConflict());
     window.addEventListener(WORKSPACE_SYNC_RUNTIME_EVENT, onRt);
+    window.addEventListener(WORKSPACE_SYNC_DIAGNOSTICS_EVENT, onDiagnostics);
+    setSyncDiagnostics(readWorkspaceSyncDiagnostics());
     window.addEventListener(WORKSPACE_ACTIVATION_CONFLICT_EVENT, refreshActivation);
     window.addEventListener('storage', refreshActivation);
     return () => {
@@ -264,6 +288,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
       window.clearTimeout(timer);
       window.clearInterval(t);
       window.removeEventListener(WORKSPACE_QUEUE_EVENT, refresh);
+      window.removeEventListener(WORKSPACE_SYNC_DIAGNOSTICS_EVENT, onDiagnostics);
       window.removeEventListener(WORKSPACE_SYNC_RUNTIME_EVENT, onRt);
       window.removeEventListener(WORKSPACE_ACTIVATION_CONFLICT_EVENT, refreshActivation);
       window.removeEventListener('storage', refreshActivation);
@@ -271,9 +296,9 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   }, []);
 
   const totalRecords = report ? Object.values(report.collections).reduce((s, c) => s + c.count, 0) : null;
-  const activeConflicts = conflicts.filter((c) => c.status !== 'resolved');
+  const activeConflicts = conflicts.filter(isActiveWorkspaceConflict);
   const pendingCount = pendingFields?.length ?? 0;
-  const historicalConflicts = conflicts.filter((c) => c.status === 'resolved');
+  const historicalConflicts = conflicts.filter((c) => !isActiveWorkspaceConflict(c));
   const staleRetentionCutoff = Date.now() - RESOLVED_CONFLICT_RETENTION_DAYS * 86400000;
   const staleHistoricalCount = historicalConflicts
     .filter((c) => new Date(c.resolvedAt ?? c.detectedAt).getTime() < staleRetentionCutoff).length;
@@ -312,6 +337,38 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
 
   const identity = auth.userId || auth.login;
   const authenticatedSync = liveblocksAuthMode === 'authenticated' && Boolean(identity);
+
+  const refreshRecoveryPoints = useCallback(async (remote: boolean) => {
+    const requestedOwner = pointsOwnerRef.current;
+    try {
+      const result = await listWorkspaceRecoveryPoints({ remote });
+      if (pointsOwnerRef.current !== requestedOwner) return;
+      setSnapshots(result.points);
+      setPointsMode(result.mode);
+      setPointsError(result.error ?? null);
+    } catch (error) {
+      if (pointsOwnerRef.current !== requestedOwner) return;
+      setPointsError(error instanceof Error ? error.message : '读取恢复点失败。');
+    }
+  }, []);
+
+  useEffect(() => {
+    setSnapshots([]);
+    setPointsError(null);
+    void refreshRecoveryPoints(authenticatedSync);
+    const onPointsChanged = () => { void refreshRecoveryPoints(authenticatedSync); };
+    window.addEventListener(WORKSPACE_POINTS_EVENT, onPointsChanged);
+    return () => window.removeEventListener(WORKSPACE_POINTS_EVENT, onPointsChanged);
+  }, [owner, authenticatedSync, refreshRecoveryPoints]);
+
+  useEffect(() => {
+    if (!authenticatedSync) return;
+    let cancelled = false;
+    void pullCloudAutoSnapshotInterval()
+      .then((minutes) => { if (!cancelled && minutes !== null) void refreshRecoveryPoints(true); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [authenticatedSync, refreshRecoveryPoints]);
 
   useEffect(() => {
     if (!authenticatedSync) {
@@ -529,7 +586,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const handleExportConflictCopies = async () => {
     try {
       const snapshot = await readWorkspaceQueueSafetySnapshot();
-      const copies = snapshot.conflicts.filter((c) => (c.status ?? 'active') !== 'active');
+      const copies = snapshot.conflicts.filter((c) => !isActiveWorkspaceConflict(c));
       if (copies.length === 0) { setMessage('当前没有可导出的历史副本。'); return; }
       const blob = new Blob([JSON.stringify({
         kind: 'smart-line-conflict-copies',
@@ -553,14 +610,19 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
     setRestoring(true);
     setMessage('');
     try {
+      const expectedOwner = pointsOwnerRef.current;
       const backup = await load();
+      const cloudRevision = await readWorkspaceServerRestoreRevision();
       const current = await createWorkspaceBackupWithMindMap();
       if (!await requestConfirmation({
         title: '恢复预览', message: '确认恢复后，当前内容会先存为本地快照。',
         impact: previewWorkspaceRestore(current, backup), confirmLabel: '确认恢复', tone: 'warning',
       })) return;
+      if (pointsOwnerRef.current !== expectedOwner || await readWorkspaceServerRestoreRevision() !== cloudRevision) {
+        throw new Error('账号或云端数据在预览期间已变化，请重新预览恢复内容。');
+      }
       await restoreWorkspaceBackup(backup);
-      setSnapshots(await listLocalSnapshots());
+      await refreshRecoveryPoints(authenticatedSync);
       setMessage('已恢复。恢复前的内容已自动存为本地快照。');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '恢复失败。');
@@ -572,10 +634,42 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
   const handleCreateSnapshot = async () => {
     try {
       await createLocalSnapshot('手动恢复点');
-      setSnapshots(await listLocalSnapshots());
-      setMessage('已保存当前状态为一个新的恢复点。');
+      await refreshRecoveryPoints(authenticatedSync);
+      setMessage(authenticatedSync ? '已保存当前状态为一个新的恢复点，会自动同步到其他设备。' : '已保存当前状态为一个新的恢复点。');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '保存恢复点失败。');
+    }
+  };
+
+  const handleSaveSnapshotInterval = async (minutes: number): Promise<string | null> => {
+    const error = saveAutoSnapshotIntervalMinutes(minutes);
+    if (error) return error;
+    if (authenticatedSync) {
+      try {
+        await pushCloudAutoSnapshotInterval(minutes);
+      } catch (pushError) {
+        setMessage(`自动保存间隔已保存在本机，云端同步失败：${pushError instanceof Error ? pushError.message : '请稍后重试'}。联网后会自动重试。`);
+      }
+    }
+    return null;
+  };
+
+  const handleDeletePoint = async (point: WorkspaceRecoveryPoint) => {
+    const confirmed = await requestConfirmation({
+      title: '删除恢复点',
+      message: pointsMode === 'cloud'
+        ? '删除后所有登录同一账号的设备都会同步移除此恢复点，且无法找回。'
+        : '删除后此恢复点将无法找回。',
+      confirmLabel: '确认删除',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    try {
+      await deleteWorkspaceRecoveryPoint(point.id);
+      await refreshRecoveryPoints(authenticatedSync);
+      setMessage('已删除该恢复点。');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '删除恢复点失败。');
     }
   };
 
@@ -603,9 +697,9 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
     await previewAndRestore(async () => (await loadWorkspaceDailyHistory(date)).backup);
   };
 
-  const handleExportSnapshot = async (snapshot: WorkspaceSnapshot) => {
+  const handleExportSnapshot = async (snapshot: WorkspaceRecoveryPoint) => {
     try {
-      const backup = await materializeWorkspaceSnapshot(snapshot);
+      const backup = await loadWorkspaceRecoveryPointBackup(snapshot.id);
       downloadWorkspaceBackupValue(backup);
       setMessage('已导出该恢复点的备份文件。');
     } catch (error) {
@@ -638,7 +732,12 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
             {isConnected && needAttention > 0 && <button type="button" className="tl-dialog-btn tl-dialog-btn--cancel" onClick={() => setMessage(`冲突 ${activeConflicts.length} · 待确认 ${pendingCount} · 阻断 ${blockers}。`)}>详情</button>}
             {authenticatedSync && arch.roomCode && <button type="button" className="tl-dialog-btn tl-dialog-btn--cancel" disabled={busy || Boolean(migrationAction)} onClick={() => void handleChangeWorkspace()}>更换工作区</button>}
           </div>
-          {isConnected && <small style={{ display: 'block', marginTop: 8, color: 'var(--ui-text-muted)' }}>上次导出：{describeExport()} · 快照 {snapshots.length}</small>}
+          {isConnected && <small style={{ display: 'block', marginTop: 8, color: 'var(--ui-text-muted)' }}>上次导出：{describeExport()} · 快照 {snapshots.length}{syncDiagnostics.storageBytes !== undefined ? ` · 云端占用 ${(syncDiagnostics.storageBytes / 1024 / 1024).toFixed(2)} MB / 2 MB` : ''}{syncDiagnostics.entityTombstoneCount !== undefined ? ` · 墓碑 ${syncDiagnostics.entityTombstoneCount} 个` : ''}{syncDiagnostics.lastEntityTombstoneGcAt ? ` · 最近清理 ${new Date(syncDiagnostics.lastEntityTombstoneGcAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}</small>}
+          {isConnected && syncDiagnostics.retry && (
+            <small style={{ display: 'block', marginTop: 4, color: 'var(--ui-warning)' }}>
+              云端确认暂时失败，第 {syncDiagnostics.retry.attempt} 次自动重试已安排（{new Date(syncDiagnostics.retry.nextAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}），本机修改已保存。
+            </small>
+          )}
         </section>
 
         {authenticatedSync && enterNewRoom && <section aria-label="连接新工作区" style={{ margin: '0 20px 14px' }}>
@@ -662,6 +761,7 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
             {details.slice(0, 6).map((detail, index) => <li key={index}>{detail}</li>)}
             {details.length > 6 && <li>…还有 {details.length - 6} 项</li>}
           </ul>}
+          {(conflict.truncatedFields?.length ?? 0) > 0 && <p className="tl-sync-conflict-card-desc">副本超出体积上限，未随副本保留：{conflict.truncatedFields!.map((field) => FIELD_LABELS[field] ?? field).join('、')}</p>}
           <div className="tl-sync-btn-row">
             <button type="button" className="tl-dialog-btn tl-dialog-btn--secondary" onClick={() => openRecoveryPicker(conflict)}>从旧副本找回数据</button>
             <button type="button" className="tl-dialog-btn tl-dialog-btn--primary" onClick={() => void discardWorkspaceConflict(conflict.id).then(() => listWorkspaceConflicts().then(setConflicts)).catch((error: Error) => setMessage(error.message))}>保留当前数据</button>
@@ -670,13 +770,23 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
         })}
         <WorkspaceTimePoints
           snapshots={snapshots}
+          mode={pointsMode}
+          notice={pointsError
+            ? pointsError
+            : pointsMode === 'cloud'
+              ? '手动、自动和恢复前保存的恢复点会同步到同账号的所有设备。'
+              : authenticatedSync
+                ? '云端恢复点当前不可用，仅显示本机恢复点。'
+                : '当前恢复点仅保存在本机；登录并开启云同步后，恢复点会同步到同账号的所有设备。'}
           restoring={restoring}
           onCreate={handleCreateSnapshot}
-          onRestore={(snapshot) => previewAndRestore(() => materializeWorkspaceSnapshot(snapshot))}
+          onRestore={(snapshot) => previewAndRestore(() => loadWorkspaceRecoveryPointBackup(snapshot.id))}
           onExport={handleExportSnapshot}
+          onDelete={handleDeletePoint}
           cloudDates={cloudHistoryDates}
           cloudError={cloudHistoryError}
           onCloudRestore={authenticatedSync ? handleRestoreCloudPoint : undefined}
+          onSaveInterval={handleSaveSnapshotInterval}
         />
         {recoveryId && <section role="region" aria-label="选择恢复数据" className="tl-recovery-picker">
           <strong>选择要恢复的数据</strong>
@@ -729,16 +839,24 @@ const SyncDialog: React.FC<SyncDialogProps> = ({ onClose }) => {
           </summary>
           <p className="tl-conflict-archive-desc">自动合并冲突时，你的本地版本被云端版本覆盖前会留在这里。可以单独找回某一条，不影响其他数据；找回前会自动保存本地快照。</p>
           <ul className="tl-conflict-copies">
-            {alternates.slice(0, 30).map((alternate) => <li key={alternate.recoveryId} className="tl-conflict-copy">
+            {alternates.slice(0, visibleAlternateCount).map((alternate) => <li key={alternate.recoveryId} className="tl-conflict-copy">
               <div className="tl-conflict-copy-body">
                 <strong>{FIELD_LABELS[alternate.field as WorkspaceStorageField] ?? alternate.field} · {describeWorkspaceConflictPath(alternate.path)}</strong>
-                <span className="tl-conflict-copy-meta">被覆盖于 {formatConflictTime(alternate.resolvedAt)} · 你的版本：{describeAlternateValue(alternate.localValue)}</span>
+                <span className="tl-conflict-copy-meta">
+                  被覆盖于 {formatConflictTime(alternate.resolvedAt)} · {alternate.graphRecovery
+                    ? `可找回 ${alternate.graphRecovery.nodes.length} 个关联节点`
+                    : `你的版本：${describeAlternateValue(alternate.localValue)}`}
+                </span>
               </div>
               <button type="button" className="tl-chip-btn" onClick={() => void handleRestoreAlternate(alternate)}>找回这条</button>
               <button type="button" className="tl-chip-btn tl-chip-btn--danger" onClick={() => void handleDiscardAlternate(alternate)}>忽略</button>
             </li>)}
           </ul>
-          {alternates.length > 30 && <p className="tl-conflict-archive-desc">仅显示最近 30 条，共 {alternates.length} 条。</p>}
+          {alternates.length > visibleAlternateCount && (
+            <button type="button" className="tl-chip-btn" onClick={() => setVisibleAlternateCount((count) => count + 30)}>
+              显示更多修改
+            </button>
+          )}
         </details>}
 
         <section style={{ margin: '0 20px 14px', border: '1px solid var(--ui-border)', borderRadius: 10 }}>

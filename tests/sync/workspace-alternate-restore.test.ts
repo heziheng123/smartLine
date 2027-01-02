@@ -76,8 +76,66 @@ test('unrecoverable paths report a readable reason instead of throwing', () => {
   assert.equal(missingEntity.ok, false);
   if (!missingEntity.ok) assert.match(missingEntity.reason, /已找不到记录 gone/);
   const missingProperty = applyWorkspaceAlternateToField(tasks, 'tasks[task-a].missing', '旧');
-  assert.equal(missingProperty.ok, false);
-  if (!missingProperty.ok) assert.match(missingProperty.reason, /找不到位置：missing/);
+  assert.deepEqual(missingProperty, { ok: true, value: [{ ...tasks[0], missing: '旧' }] });
   const badOrder = applyWorkspaceAlternateToField({}, 'tasks.$order', [{ id: 'a' }]);
   assert.equal(badOrder.ok, false);
+});
+
+test('a deletion alternate removes the recorded array entity instead of leaving an empty slot', () => {
+  const tasks = [
+    { id: 'task-a', name: '保留' },
+    { id: 'task-b', name: '当前有' },
+  ];
+  const result = applyWorkspaceAlternateToField(tasks, 'tasks[task-b]', undefined);
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(result.value, [{ id: 'task-a', name: '保留' }]);
+  assert.equal(tasks.length, 2, 'current value must not be mutated');
+});
+
+test('a deletion alternate removes a nested list entity and an object property', () => {
+  const tasks = [
+    { id: 't1', name: '任务', blocks: [{ id: 'b1' }, { id: 'b2' }] },
+  ];
+  const nested = applyWorkspaceAlternateToField(tasks, 'tasks[t1].blocks[b2]', undefined);
+  assert.equal(nested.ok, true);
+  if (!nested.ok) return;
+  assert.deepEqual((nested.value as typeof tasks)[0].blocks, [{ id: 'b1' }]);
+
+  const property = applyWorkspaceAlternateToField(
+    [{ id: 't1', name: '任务', note: '删掉我' }],
+    'tasks[t1].note',
+    undefined,
+  );
+  assert.equal(property.ok, true);
+  if (!property.ok) return;
+  const restored = (property.value as Array<Record<string, unknown>>)[0];
+  assert.equal('note' in restored, false);
+  assert.equal(restored.name, '任务');
+});
+
+test('a deletion alternate for an already absent entity succeeds without changing data', () => {
+  const tasks = [{ id: 'task-a', name: '保留' }];
+  const result = applyWorkspaceAlternateToField(tasks, 'tasks[task-gone]', undefined);
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(result.value, tasks);
+});
+
+test('an entity alternate restores an entity that the other side deleted', () => {
+  const tasks = [{ id: 'task-a', name: '保留' }];
+  const result = applyWorkspaceAlternateToField(tasks, 'tasks[task-b]', { id: 'task-b', name: '找回' });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(result.value, [
+    { id: 'task-a', name: '保留' },
+    { id: 'task-b', name: '找回' },
+  ]);
+});
+
+test('a record-keyed alternate recreates a day that the other side deleted', () => {
+  const result = applyWorkspaceAlternateToField({}, 'schedules.2026-09-01', { items: [{ id: 'i1' }] });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(result.value, { '2026-09-01': { items: [{ id: 'i1' }] } });
 });

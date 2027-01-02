@@ -2,6 +2,7 @@ import { boardContentIsEqual, boardIdIsValid, imageContentKey, imageIsValid, ima
   type BoardContent, type BoardImage, type CloudBoard } from './model';
 import { applyCloudBoard, confirmCloudBoard, fromBoardContent, getBoard, listBoardSyncEntries, setWhiteboardAccount,
   subscribeToBoards, toBoardContent, type Whiteboard } from './repository';
+import { syncBackoffDelay } from '../services/syncBackoff';
 
 type CloudVersion = NonNullable<Whiteboard['cloud']>;
 type SyncState = 'syncing' | 'synced' | 'offline' | 'error';
@@ -11,6 +12,9 @@ const jobs = new Map<string, Promise<void>>();
 const states = new Map<string, SyncState>();
 const localChanges = new Map<string, number>();
 const listeners = new Set<() => void>();
+interface WhiteboardRetryState { attempts: number; nextAt: number; timer?: number }
+const retries = new Map<string, WhiteboardRetryState>();
+const DIRECTORY_HEARTBEAT_MS = 15_000;
 
 export const whiteboardSyncState = (owner: string) => states.get(owner) ?? 'offline';
 export function subscribeToWhiteboardSync(listener: () => void): () => void {
@@ -36,13 +40,75 @@ async function request(owner: string, path: string, options: RequestInit = {}) {
   });
 }
 
+const directoryCacheKey = (owner: string) => `smartline.whiteboards.directory.v1.${owner}`;
+
+interface CachedDirectory { etag: string; entries: Array<[string, string | null]> }
+
+function readCachedDirectory(owner: string): { etag: string; entries: Map<string, string | undefined> } | null {
+  try {
+    const raw = localStorage.getItem(directoryCacheKey(owner));
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Partial<CachedDirectory> | null;
+    if (!value || typeof value.etag !== 'string' || !value.etag || !Array.isArray(value.entries)) return null;
+    const entries = new Map<string, string | undefined>();
+    for (const entry of value.entries) {
+      if (!Array.isArray(entry) || !boardIdIsValid(entry[0])) return null;
+      entries.set(entry[0], typeof entry[1] === 'string' ? entry[1] : undefined);
+    }
+    return { etag: value.etag, entries };
+  } catch { return null; }
+}
+
+function writeCachedDirectory(owner: string, etag: string, directory: Map<string, string | undefined>): void {
+  try {
+    localStorage.setItem(directoryCacheKey(owner), JSON.stringify({
+      etag, entries: [...directory].map(([id, entryEtag]) => [id, entryEtag ?? null]),
+    }));
+  } catch { /* Storage limits only cost one unconditional directory request per sync. */ }
+}
+
+function clearCachedDirectory(owner: string): void {
+  try { localStorage.removeItem(directoryCacheKey(owner)); } catch { /* Nothing cached to invalidate. */ }
+}
+
+function clearWhiteboardRetry(owner: string): void {
+  const state = retries.get(owner);
+  if (state?.timer !== undefined) window.clearTimeout(state.timer);
+  retries.delete(owner);
+}
+
+function retryPending(owner: string): boolean {
+  const state = retries.get(owner);
+  return Boolean(state) && Date.now() < state!.nextAt;
+}
+
+/** Exponential backoff with jitter for directory or board request failures. */
+function scheduleWhiteboardRetry(owner: string): void {
+  if (!navigator.onLine) { clearWhiteboardRetry(owner); return; }
+  const state = retries.get(owner) ?? { attempts: 0, nextAt: 0 };
+  if (state.timer !== undefined) window.clearTimeout(state.timer);
+  const delay = syncBackoffDelay(state.attempts);
+  state.attempts += 1;
+  state.nextAt = Date.now() + delay;
+  state.timer = window.setTimeout(() => {
+    state.timer = undefined;
+    if (navigator.onLine && Date.now() >= state.nextAt && !jobs.has(owner)) void syncWhiteboards(owner);
+  }, delay);
+  retries.set(owner, state);
+}
+
 async function getCloudDirectory(owner: string): Promise<Map<string, string | undefined>> {
+  const cached = readCachedDirectory(owner);
   const directory = new Map<string, string | undefined>();
   const cursors = new Set<string>();
   let cursor: string | undefined;
+  let etag: string | undefined;
   do {
-    const response = await request(owner, `/api/whiteboards${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+    const headers = !cursor && cached ? { 'If-None-Match': cached.etag } : undefined;
+    const response = await request(owner, `/api/whiteboards${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, { headers });
+    if (!cursor && cached && response.status === 304) return cached.entries;
     if (!response.ok) throw new Error(`白板目录同步失败（${response.status}）。`);
+    if (!cursor) etag = response.headers.get('ETag') ?? undefined;
     const page = await response.json() as { entries?: unknown; cursor?: unknown };
     if (!Array.isArray(page.entries)) throw new Error('云端白板目录格式无效。');
     for (const entry of page.entries) {
@@ -53,6 +119,8 @@ async function getCloudDirectory(owner: string): Promise<Map<string, string | un
     if (cursor && cursors.has(cursor)) throw new Error('云端白板目录未能读取完整。');
     if (cursor) cursors.add(cursor);
   } while (cursor);
+  if (etag) writeCachedDirectory(owner, etag, directory);
+  else clearCachedDirectory(owner);
   return directory;
 }
 
@@ -157,6 +225,7 @@ export function syncWhiteboards(owner: string): Promise<void> {
   const existing = jobs.get(owner);
   if (existing) return existing;
   if (!navigator.onLine) {
+    clearWhiteboardRetry(owner);
     publish(owner, 'offline');
     return Promise.resolve();
   }
@@ -178,9 +247,25 @@ export function syncWhiteboards(owner: string): Promise<void> {
     if (latest.some(({ conflictAt }) => conflictAt)) conflictOwners.add(owner);
     else conflictOwners.delete(owner);
     const pending = localChange !== localChanges.get(owner) || latest.some(({ confirmedEtag }) => !confirmedEtag);
-    publish(owner, !navigator.onLine ? 'offline' : failed ? 'error' : pending ? 'syncing' : 'synced');
-  })().catch(() => publish(owner, navigator.onLine ? 'error' : 'offline'))
-    .finally(() => jobs.delete(owner));
+    if (!navigator.onLine) {
+      clearWhiteboardRetry(owner);
+      publish(owner, 'offline');
+    } else if (failed) {
+      publish(owner, 'error');
+      scheduleWhiteboardRetry(owner);
+    } else {
+      clearWhiteboardRetry(owner);
+      publish(owner, pending ? 'syncing' : 'synced');
+    }
+  })().catch(() => {
+    if (navigator.onLine) {
+      publish(owner, 'error');
+      scheduleWhiteboardRetry(owner);
+    } else {
+      clearWhiteboardRetry(owner);
+      publish(owner, 'offline');
+    }
+  }).finally(() => jobs.delete(owner));
   jobs.set(owner, work);
   return work;
 }
@@ -190,10 +275,17 @@ export function startWhiteboardSync(owner?: string): () => void {
   if (!owner) return () => undefined;
   let timeout: number | undefined;
   let stopped = false;
-  const sync = () => { void syncWhiteboards(owner); };
+  const sync = () => { if (!stopped) void syncWhiteboards(owner); };
+  const retryNow = () => {
+    if (stopped) return;
+    if (!navigator.onLine) { clearWhiteboardRetry(owner); publish(owner, 'offline'); return; }
+    clearWhiteboardRetry(owner);
+    sync();
+  };
   const onLocal = subscribeToBoards((source) => {
     if (source !== 'local') return;
     localChanges.set(owner, (localChanges.get(owner) ?? 0) + 1);
+    clearWhiteboardRetry(owner);
     publish(owner, navigator.onLine ? 'syncing' : 'offline');
     window.clearTimeout(timeout);
     timeout = window.setTimeout(() => {
@@ -202,12 +294,17 @@ export function startWhiteboardSync(owner?: string): () => void {
       else sync();
     }, 500);
   });
-  const onVisible = () => { if (document.visibilityState === 'visible') sync(); };
-  const offline = () => publish(owner, 'offline');
-  const interval = window.setInterval(onVisible, 15000);
-  window.addEventListener('online', sync);
+  // The heartbeat still revalidates the directory, but it respects the retry
+  // backoff instead of hammering a failing endpoint every few seconds.
+  const onHeartbeat = () => {
+    if (document.visibilityState !== 'visible' || retryPending(owner)) return;
+    sync();
+  };
+  const offline = () => { clearWhiteboardRetry(owner); publish(owner, 'offline'); };
+  const interval = window.setInterval(onHeartbeat, DIRECTORY_HEARTBEAT_MS);
+  window.addEventListener('online', retryNow);
   window.addEventListener('offline', offline);
-  document.addEventListener('visibilitychange', onVisible);
+  document.addEventListener('visibilitychange', onHeartbeat);
   sync();
   return () => {
     stopped = true;
@@ -215,8 +312,9 @@ export function startWhiteboardSync(owner?: string): () => void {
     onLocal();
     window.clearTimeout(timeout);
     window.clearInterval(interval);
-    window.removeEventListener('online', sync);
+    clearWhiteboardRetry(owner);
+    window.removeEventListener('online', retryNow);
     window.removeEventListener('offline', offline);
-    document.removeEventListener('visibilitychange', onVisible);
+    document.removeEventListener('visibilitychange', onHeartbeat);
   };
 }

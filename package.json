@@ -19,10 +19,12 @@
     "test:system": "node scripts/system-simulation.mjs",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
-    "test:all": "npm run test:security && npm run test:types && npm run test:unit && npm run test:system && npm run test:e2e",
+    "test:all": "npm run test:security && npm run test:types && npm run test:unit && npm run test:perf:sync && npm run test:system && npm run test:e2e",
     "preview": "vite preview",
     "check": "tsc -b --noEmit && depcheck",
-    "audit": "npm audit"
+    "audit": "npm audit",
+    "test:perf:sync": "tsx scripts/sync-perf-baseline.ts",
+    "sync:capacity": "tsx scripts/workspace-capacity-probe.ts"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

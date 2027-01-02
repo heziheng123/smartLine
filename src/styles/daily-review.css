@@ -113,8 +113,37 @@
 .review-archive__notice, .review-archive__empty { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(--ui-surface); color: light-dark(#64748b, var(--ui-text-muted)); font-size: 13px; }
 .review-archive__notice { background: light-dark(#fffbeb, var(--ui-warning-soft)); color: light-dark(#92400e, var(--ui-warning)); }
 .review-archive__more { justify-self: center; }
-.phone-review-overlay { position: fixed; inset: 0; z-index: 1700; background: light-dark(#f4f5fb, var(--ui-surface-subtle)); }
-.phone-review-dialog, .phone-review-dialog .review-view { width: 100%; height: 100%; }
+/* 手机复盘为全屏模态：高于底栏(4000)、FAB(5000)与项目抽屉(6000)，低于对话框(10000) */
+.phone-review-overlay { position: fixed; inset: 0; z-index: 7000; background: light-dark(#f4f5fb, var(--ui-surface-subtle)); }
+.phone-review-dialog { width: 100%; height: 100%; overflow: hidden; }
+.phone-review-dialog .review-view { box-sizing: border-box; width: 100%; height: 100%; padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px)); }
+/* 嵌套卡片不能把 100% 宽高再加一层 padding，否则右侧/底部溢出且无法滚到 */
+.phone-review-overlay :is(.review-view__header, .review-card, .review-view-tabs, .review-page-tabs, .review-section, .review-paper, .review-shared-footer, .review-view__header-actions) { box-sizing: border-box; }
+.phone-review-overlay :is(.review-view-tabs, .review-page-tabs, .review-view__header) { max-width: 100%; }
+/* 复盘全屏页内所有可点控件统一 ≥44px（返回、页签、完成复盘、语音保留选项等） */
+.phone-review-overlay :is(button, .review-button, .review-view-tabs button, .review-page-tabs button, summary, select) { min-height: 44px; box-sizing: border-box; }
+.phone-review-overlay .review-button { padding-inline: 16px; }
+.phone-review-overlay .review-view-tabs button,
+.phone-review-overlay .review-page-tabs button { min-height: 44px; }
+.phone-review-overlay .review-source-actions { flex-wrap: wrap; gap: 8px; }
+.phone-review-overlay .review-voice-settings label { min-height: 44px; display: flex; align-items: center; gap: 8px; }
+.phone-review-overlay .review-voice-settings select { min-height: 44px; }
+.phone-review-overlay .review-card { padding: 16px 14px; }
+.phone-review-overlay .review-card--source { padding: 18px 14px; }
+.phone-review-overlay .review-view__header { flex-wrap: wrap; gap: 10px; padding: 10px 4px; }
+.phone-review-overlay .review-view__header-actions { flex-wrap: wrap; gap: 8px; }
+.phone-review-overlay .review-source-actions--recording { flex-wrap: wrap; }
+.phone-review-overlay .review-add-item select,
+.phone-review-overlay .review-add-item button { min-height: 44px; }
+.phone-review-overlay .review-view textarea,
+.phone-review-overlay .review-view input:not([type="checkbox"]) { min-height: 44px; box-sizing: border-box; }
+.phone-review-overlay .review-voice-meter { min-height: 44px; }
+.phone-review-overlay .review-voice-settings summary { min-height: 44px; display: flex; align-items: center; }
+.phone-review-overlay .review-voice-settings label { display: flex; flex-wrap: wrap; }
+.phone-review-overlay .review-voice-settings input[type="checkbox"] { width: 22px; height: 22px; flex: none; margin-top: 2px; }
+/* 复盘归档「所有记录」页 */
+.phone-review-overlay .review-archive { box-sizing: border-box; width: 100%; padding-inline: 14px; }
+.phone-review-overlay .review-archive :is(button, summary) { min-height: 44px; }
 .phone-review-actions { display: flex; gap: 8px; padding: 0 16px 12px; }
 .phone-review-actions button { flex: 1; min-height: 44px; border: 1px solid light-dark(#dbe1ee, var(--ui-border)); border-radius: 11px; background: var(--ui-surface); color: light-dark(#4f46c7, var(--ui-info)); font: inherit; font-size: 12px; font-weight: 700; }
 @media (max-width: 680px) { .review-archive__intro { flex-direction: column; }.review-archive__filters label { flex: 1 1 120px; }.review-archive__day { padding: 15px; }.review-archive__sections { grid-template-columns: 1fr; }.review-archive__day-heading button { width: 100%; }.review-view__header { position: relative; } }

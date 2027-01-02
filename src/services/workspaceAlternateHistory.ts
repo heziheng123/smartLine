@@ -21,10 +21,10 @@ export interface WorkspaceAlternateRecord {
   resolvedAt: string;
   resolution: 'remote-current';
   archivedSegmentId?: string;
+  graphRecovery?: WorkspaceMergeAlternate['graphRecovery'];
 }
 
 const alternateStorage = createScopedStorage('workspace_alternates_v8');
-const MAX_WORKSPACE_ALTERNATES = 500;
 
 function fieldFromPath(path: string): WorkspaceStorageField {
   return path.split(/[.[]/, 1)[0] as WorkspaceStorageField;
@@ -43,7 +43,9 @@ export function buildWorkspaceAlternateRecords(
 ): WorkspaceAlternateRecord[] {
   const localWriteId = pending.writeId ?? pending.deviceId + ':' + pending.updatedAt;
   return alternates.map((alternate) => ({
-    recoveryId: crypto.randomUUID(),
+    recoveryId: JSON.stringify([
+      localWriteId, alternate.path, alternate.baseHash, alternate.localHash, alternate.remoteHash,
+    ]),
     source: 'schema8-auto-resolution',
     field: fieldFromPath(alternate.path),
     entityId: entityIdFromPath(alternate.path),
@@ -63,9 +65,6 @@ export async function persistWorkspaceAlternates(records: WorkspaceAlternateReco
   if (!await verifyWorkspaceAlternatesPersisted(records.map((record) => record.recoveryId))) {
     throw new Error('冲突 alternate history 未能完整落盘并回读。');
   }
-  const retained = await listWorkspaceAlternates();
-  await Promise.all(retained.slice(MAX_WORKSPACE_ALTERNATES)
-    .map((record) => alternateStorage.removeItem('alternate:' + record.recoveryId)));
 }
 
 export async function readWorkspaceAlternate(

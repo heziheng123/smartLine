@@ -12,7 +12,7 @@ import {
   WORKSPACE_QUEUE_ERROR_EVENT,
   WORKSPACE_QUEUE_EVENT,
 } from '@/services/workspaceOfflineQueue';
-import type { WorkspaceQueueErrorDetail, WorkspaceQueueErrorKind } from '@/services/workspaceSyncQueueCore';
+import { isActiveWorkspaceConflict, type WorkspaceQueueErrorDetail, type WorkspaceQueueErrorKind } from '@/services/workspaceSyncQueueCore';
 import {
   readWorkspaceSyncRuntimeState,
   readWorkspaceSyncSettings,
@@ -106,7 +106,7 @@ const SyncStatusIndicator: React.FC<{ className?: string }> = ({ className = '' 
       const verification = readLastVerifiedWorkspace();
       setPendingCount(pending ? Object.keys(pending.fields ?? {}).length : 0);
       setPendingUpdatedAt(pending?.updatedAt ?? null);
-      const activeConflicts = conflicts.filter((conflict) => conflict.status !== 'resolved');
+      const activeConflicts = conflicts.filter(isActiveWorkspaceConflict);
       setActiveConflictCount(activeConflicts.length);
       setHistoricalConflictCount(conflicts.length - activeConflicts.length);
       setLastConnectedAt(verification.at);
@@ -191,12 +191,17 @@ const SyncStatusIndicator: React.FC<{ className?: string }> = ({ className = '' 
     };
   }, [refreshQueueState, visible]);
 
+  const retryNextAt = diagnostics.retry?.nextAt ?? null;
+  const retryInSeconds = retryNextAt
+    ? Math.max(0, Math.ceil((Date.parse(retryNextAt) - now) / 1_000))
+    : 0;
+
   useEffect(() => {
-    if (!visible || !pendingUpdatedAt) return;
+    if (!visible || (!pendingUpdatedAt && !retryNextAt)) return;
     setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
-  }, [pendingUpdatedAt, visible]);
+  }, [pendingUpdatedAt, retryNextAt, visible]);
 
   const derivedIndicatorState = !queueLoaded && enabledModules.length > 0
     ? 'connecting'
@@ -240,6 +245,11 @@ const SyncStatusIndicator: React.FC<{ className?: string }> = ({ className = '' 
   const pendingWaitHint = online && pendingWaitMs >= 2_000
     ? ` · 已等待 ${pendingWaitSeconds} 秒`
     : '';
+  const retryCountdownHint = online && retryNextAt
+    ? retryInSeconds > 0
+      ? ` · ${retryInSeconds} 秒后自动重试`
+      : ' · 正在自动重试…'
+    : '';
   const badgeLabel = activeConflictCount > 0
     ? Math.min(99, activeConflictCount)
     : online && pendingWaitMs >= 2_000
@@ -254,7 +264,7 @@ const SyncStatusIndicator: React.FC<{ className?: string }> = ({ className = '' 
       : indicatorState === 'connected'
         ? `本地已保存 · 云端已确认 · ${connectedCount} 个数据模块 · ${formatLastConnected(lastConnectedAt)}`
         : indicatorState === 'pending'
-          ? `${online ? '本地已保存，等待云端确认' : '网络离线，改动保存在本机'}${pendingCount > 0 ? ` · 待上传 ${pendingCount} 个数据字段` : ''}${pendingWaitHint}${errorHint ? ` · ${errorHint}` : ''}`
+          ? `${online ? '本地已保存，等待云端确认' : '网络离线，改动保存在本机'}${pendingCount > 0 ? ` · 待上传 ${pendingCount} 个数据字段` : ''}${pendingWaitHint}${errorHint ? ` · ${errorHint}` : ''}${retryCountdownHint}`
           : indicatorState === 'needs-action'
             ? `需要你选择如何合并 · ${activeConflictCount} 处冲突已保留双方数据${historicalHint}`
             : `同步已暂停${issueCount > 0 ? ` · ${issueCount} 项已暂停并保留` : ''}${errorHint || runtimeState.error ? ` · ${errorHint ?? runtimeState.error}` : ''}${historicalHint}`;

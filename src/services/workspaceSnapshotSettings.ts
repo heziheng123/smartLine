@@ -10,6 +10,20 @@ export const AUTO_SNAPSHOT_INTERVAL_KEY = 'smart-line-auto-snapshot-interval-min
 export const LAST_AUTO_SNAPSHOT_KEY = 'smart-line-last-auto-snapshot-at';
 export const AUTO_SNAPSHOT_SETTINGS_EVENT = 'smart-line-auto-snapshot-settings-changed';
 
+let snapshotOwner: string | undefined;
+
+export function setWorkspaceSnapshotOwner(owner?: string): void {
+  snapshotOwner = owner;
+}
+
+export function getWorkspaceSnapshotOwner(): string | undefined {
+  return snapshotOwner;
+}
+
+export function workspaceSnapshotStorageKey(key: string): string {
+  return snapshotOwner ? `${key}:${snapshotOwner}` : key;
+}
+
 export const DEFAULT_AUTO_SNAPSHOT_INTERVAL_MINUTES = 6 * 60;
 export const MIN_AUTO_SNAPSHOT_INTERVAL_MINUTES = 5;
 export const MAX_AUTO_SNAPSHOT_INTERVAL_MINUTES = 7 * 24 * 60;
@@ -27,7 +41,7 @@ export function normalizeAutoSnapshotIntervalMinutes(value: unknown): number {
 
 export function readAutoSnapshotIntervalMinutes(): number {
   try {
-    return normalizeAutoSnapshotIntervalMinutes(localStorage.getItem(AUTO_SNAPSHOT_INTERVAL_KEY));
+    return normalizeAutoSnapshotIntervalMinutes(localStorage.getItem(workspaceSnapshotStorageKey(AUTO_SNAPSHOT_INTERVAL_KEY)));
   } catch {
     return DEFAULT_AUTO_SNAPSHOT_INTERVAL_MINUTES;
   }
@@ -48,7 +62,7 @@ export function saveAutoSnapshotIntervalMinutes(minutes: number): string | null 
     return `间隔最长为 ${MAX_AUTO_SNAPSHOT_INTERVAL_MINUTES / 1440} 天。`;
   }
   try {
-    localStorage.setItem(AUTO_SNAPSHOT_INTERVAL_KEY, String(minutes));
+    localStorage.setItem(workspaceSnapshotStorageKey(AUTO_SNAPSHOT_INTERVAL_KEY), String(minutes));
   } catch {
     return '无法保存设置，请检查浏览器是否禁用了本地存储。';
   }

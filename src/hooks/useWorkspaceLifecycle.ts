@@ -10,9 +10,13 @@ import {
   AUTO_SNAPSHOT_SETTINGS_EVENT,
   LAST_AUTO_SNAPSHOT_KEY,
   readAutoSnapshotIntervalMs,
+  workspaceSnapshotStorageKey,
 } from '@/services/workspaceSnapshotSettings';
-import { disconnectWorkspace, pauseWorkspaceVerification, resumeConfiguredWorkspace } from '@/services/workspaceSync';
+import { disconnectWorkspace, pauseWorkspaceVerification, readWorkspaceSyncSettings, resumeConfiguredWorkspace } from '@/services/workspaceSync';
 import { startWorkspaceCrossTabDataSync, startWorkspaceQueueTracking } from '@/services/workspaceOfflineQueue';
+import { startWorkspacePointCloudSync } from '@/services/workspacePoints';
+import { setWorkspaceServerAccount } from '@/services/workspaceServerRoom';
+import { liveblocksAuthMode } from '@/auth/config';
 import { isCurrentTabSyncLeader, readWorkspaceTabLeadershipEpoch, startWorkspaceTabCoordinator } from '@/services/workspaceTabCoordinator';
 import { startWhiteboardSync } from '@/whiteboard/sync';
 import type { useAuth } from '@/auth/AuthContext';
@@ -46,6 +50,15 @@ export function useWorkspaceLifecycle({
   const ready = isHydrated && isGraphHydrated && isEbbHydrated && isDailyHydrated && isLifeMapHydrated;
   const hasStartedHydration = useRef(false);
   const syncOwner = auth.enabled && auth.status === 'authenticated' ? auth.userId : undefined;
+  const recoveryPointOwner = liveblocksAuthMode === 'authenticated' ? syncOwner : undefined;
+  useEffect(() => {
+    setWorkspaceServerAccount(syncOwner);
+    return () => setWorkspaceServerAccount();
+  }, [syncOwner]);
+  useEffect(() => {
+    if (!recoveryPointOwner) return;
+    return startWorkspacePointCloudSync(recoveryPointOwner);
+  }, [recoveryPointOwner]);
   useEffect(() => startWhiteboardSync(syncOwner), [syncOwner]);
   useEffect(() => {
     if (!syncOwner) return;
@@ -204,7 +217,7 @@ export function useWorkspaceLifecycle({
     let memoryLastSavedAt = 0;
     const readLastSavedAt = () => {
       try {
-        const stored = Number(localStorage.getItem(LAST_AUTO_SNAPSHOT_KEY) ?? 0);
+        const stored = Number(localStorage.getItem(workspaceSnapshotStorageKey(LAST_AUTO_SNAPSHOT_KEY)) ?? 0);
         return Number.isFinite(stored) && stored > 0 ? stored : memoryLastSavedAt;
       } catch {
         return memoryLastSavedAt;
@@ -213,7 +226,7 @@ export function useWorkspaceLifecycle({
     const markSaved = () => {
       memoryLastSavedAt = Date.now();
       try {
-        localStorage.setItem(LAST_AUTO_SNAPSHOT_KEY, String(memoryLastSavedAt));
+        if (!disposed) localStorage.setItem(workspaceSnapshotStorageKey(LAST_AUTO_SNAPSHOT_KEY), String(memoryLastSavedAt));
       } catch {
         // 本地存储不可用时退回内存计时，避免每次轮询都重复创建恢复点。
       }
@@ -229,7 +242,8 @@ export function useWorkspaceLifecycle({
       ];
       const syncEnabled = stores.some((state) => state.syncEnabled);
       const allConnected = [timelineLiveStatus, ebbLiveStatus, dailyLiveStatus, graphLiveStatus, lifeMapLiveStatus]
-        .every((status) => status === 'connected');
+        .every((status) => status === 'connected')
+        || (readWorkspaceSyncSettings().serverManaged && stores.every((state) => state.syncStatus === 'connected'));
       if (syncEnabled && !allConnected) return;
       const intervalMs = readAutoSnapshotIntervalMs();
       const last = readLastSavedAt();
@@ -249,7 +263,7 @@ export function useWorkspaceLifecycle({
     const timer = window.setInterval(maybeSaveRecoveryPoint, 60 * 1000);
     const handleSettingsChange = () => maybeSaveRecoveryPoint();
     const handleStorageChange = (event: StorageEvent) => {
-      if (event.key === AUTO_SNAPSHOT_INTERVAL_KEY) maybeSaveRecoveryPoint();
+      if (event.key === workspaceSnapshotStorageKey(AUTO_SNAPSHOT_INTERVAL_KEY)) maybeSaveRecoveryPoint();
     };
     window.addEventListener(AUTO_SNAPSHOT_SETTINGS_EVENT, handleSettingsChange);
     window.addEventListener('storage', handleStorageChange);
@@ -259,6 +273,6 @@ export function useWorkspaceLifecycle({
       window.removeEventListener(AUTO_SNAPSHOT_SETTINGS_EVENT, handleSettingsChange);
       window.removeEventListener('storage', handleStorageChange);
     };
-  }, [ready, timelineLiveStatus, ebbLiveStatus, dailyLiveStatus, graphLiveStatus, lifeMapLiveStatus]);
+  }, [ready, recoveryPointOwner, timelineLiveStatus, ebbLiveStatus, dailyLiveStatus, graphLiveStatus, lifeMapLiveStatus]);
 
 }

@@ -156,8 +156,8 @@ test('all main workspaces remain reachable through the real interface', async ({
     ['项目规划', 'view-timeline'],
   ] as const;
   for (const [title, viewId] of workspaces) {
-    await page.getByTitle(title).click();
-    await expect(page.getByTitle(title)).toHaveAttribute('aria-selected', 'true');
+    await page.getByTitle(title, { exact: true }).click();
+    await expect(page.getByTitle(title, { exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator(`#${viewId}`)).toBeVisible();
     await expect(page.locator('[role="tabpanel"][id^="view-"]:visible')).toHaveCount(1);
   }
@@ -240,7 +240,7 @@ test('phone viewport uses dedicated execution views without horizontal overflow'
     await page.getByTitle(title).click();
     await expect(page.getByTitle(title)).toHaveAttribute('aria-selected', 'true');
     if (title === '白板') {
-      await expect(page.getByTestId('whiteboard-canvas')).toBeVisible();
+      await expect(page.getByTestId('whiteboard-mobile-library')).toBeVisible();
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
     } else {
       await expect.poll(() => page.locator('.phone-workspace').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBeTruthy();

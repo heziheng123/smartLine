@@ -1,5 +1,6 @@
 import type { WorkspaceBackup } from './workspaceBackup';
 import { hashWorkspaceBackup } from './workspaceSyncCore';
+import { getWorkspaceSnapshotOwner } from './workspaceSnapshotSettings';
 
 export interface WorkspaceDailyHistory {
   version: 1;
@@ -24,16 +25,22 @@ function assertDate(date: string): void {
   if (!/^\d{4}-(0[1-9]|1[0-2])-([0-2]\d|3[01])$/.test(date)) throw new Error('历史日期必须使用 YYYY-MM-DD。');
 }
 
-async function requestHistoryPath(path: string, init: RequestInit): Promise<Response> {
+async function requestHistoryPath(path: string, init: RequestInit, owner = getWorkspaceSnapshotOwner()): Promise<Response> {
+  if (owner !== getWorkspaceSnapshotOwner()) throw new Error('云端工作区历史所属账号已切换。');
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 15_000);
   try {
-    return await fetch(path, {
+    const headers = new Headers(init.headers);
+    if (owner) headers.set('X-SmartLine-Account', owner);
+    const response = await fetch(path, {
       ...init,
+      headers,
       credentials: 'same-origin',
       cache: 'no-store',
       signal: controller.signal,
     });
+    if (owner !== getWorkspaceSnapshotOwner()) throw new Error('云端工作区历史所属账号已切换。');
+    return response;
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw new Error('云端工作区历史请求超时。');
     throw error;
@@ -42,16 +49,17 @@ async function requestHistoryPath(path: string, init: RequestInit): Promise<Resp
   }
 }
 
-async function requestHistory(date: string, init: RequestInit): Promise<Response> {
-  return await requestHistoryPath(`/api/workspace-history/${date}`, init);
+async function requestHistory(date: string, init: RequestInit, owner = getWorkspaceSnapshotOwner()): Promise<Response> {
+  return await requestHistoryPath(`/api/workspace-history/${date}`, init, owner);
 }
 
 export async function saveWorkspaceDailyHistory(
   backup: WorkspaceBackup,
   date = currentWorkspaceHistoryDate(),
+  owner = getWorkspaceSnapshotOwner(),
 ): Promise<void> {
   assertDate(date);
-  const current = await requestHistory(date, { method: 'HEAD' });
+  const current = await requestHistory(date, { method: 'HEAD' }, owner);
   if (current.status !== 404 && !current.ok) {
     throw new Error((await current.json().catch(() => null))?.error || '无法检查云端工作区历史版本。');
   }
@@ -71,20 +79,21 @@ export async function saveWorkspaceDailyHistory(
       ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }),
     },
     body: JSON.stringify(history),
-  });
+  }, owner);
   if (response.status === 409) throw new Error('另一台设备刚刚更新了今天的工作区历史，请重试。');
   if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || '保存云端工作区历史失败。');
 }
 
-export async function saveWorkspaceDailyHistoryOnce(backup: WorkspaceBackup): Promise<void> {
+export async function saveWorkspaceDailyHistoryOnce(backup: WorkspaceBackup, owner = getWorkspaceSnapshotOwner()): Promise<void> {
   const date = currentWorkspaceHistoryDate();
-  if (savedDates.has(date)) return;
-  let pending = pendingDates.get(date);
+  const key = `${owner ?? ''}:${date}`;
+  if (savedDates.has(key)) return;
+  let pending = pendingDates.get(key);
   if (!pending) {
-    pending = saveWorkspaceDailyHistory(backup, date)
-      .then(() => { savedDates.add(date); })
-      .finally(() => { pendingDates.delete(date); });
-    pendingDates.set(date, pending);
+    pending = saveWorkspaceDailyHistory(backup, date, owner)
+      .then(() => { savedDates.add(key); })
+      .finally(() => { pendingDates.delete(key); });
+    pendingDates.set(key, pending);
   }
   await pending;
 }

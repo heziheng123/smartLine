@@ -97,6 +97,27 @@ test('a conflicting nested block property yields without dropping unrelated bloc
   assert.equal(filtered[0].blocks[1].header.date, '2026-09-03');
 });
 
+test('a nested list-order conflict keeps clean local edits on the same entity', () => {
+  const base = [{ id: 't1', title: 'before', blocks: [{ id: 'b1' }, { id: 'b2' }, { id: 'b3' }] }];
+  const local = [
+    { id: 't1', title: 'local title', blocks: [{ id: 'b2' }, { id: 'b1' }, { id: 'b3' }] },
+  ];
+  const remote = [
+    { id: 't1', title: 'before', blocks: [{ id: 'b3' }, { id: 'b1' }, { id: 'b2' }] },
+  ];
+  const merged = mergeWorkspaceFieldChanges({ tasks: local }, { tasks: base }, { tasks: remote });
+  assert.deepEqual(merged.conflicts, ['tasks[t1].blocks.$order']);
+  assert.deepEqual(merged.fields.tasks, [{
+    id: 't1',
+    title: 'local title',
+    blocks: [{ id: 'b3' }, { id: 'b1' }, { id: 'b2' }],
+  }]);
+
+  const filtered = filterConflictingLeaves('tasks', merged.fields.tasks, remote, merged.conflicts) as typeof local;
+  assert.equal(filtered[0].title, 'local title');
+  assert.deepEqual(filtered[0].blocks.map((block) => block.id), ['b3', 'b1', 'b2']);
+});
+
 test('unrelated entities in the same field keep their edits when one entity conflicts', () => {
   const base = [{ id: 'one', title: 'before' }, { id: 'two', title: 'before' }];
   const local = [{ id: 'one', title: 'offline' }, { id: 'two', title: 'local two' }];

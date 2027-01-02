@@ -20,7 +20,7 @@ const thumbnails = localforage.createInstance({
   name: 'smart-line-whiteboard-thumbnails', storeName: 'previews', driver: localforage.INDEXEDDB,
 });
 
-function Thumbnail({ id, updatedAt, revision, owner }: Pick<BoardSummary, 'id' | 'updatedAt' | 'revision'> & { owner?: string }) {
+export function Thumbnail({ id, updatedAt, revision, owner, className }: Pick<BoardSummary, 'id' | 'updatedAt' | 'revision'> & { owner?: string; className?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [preview, setPreview] = useState('');
   useEffect(() => {
@@ -42,13 +42,13 @@ function Thumbnail({ id, updatedAt, revision, owner }: Pick<BoardSummary, 'id' |
         return;
       }
       const blob = await exportToBlob({ elements: board.scene.elements, files: board.scene.files ?? {},
-        appState: { viewBackgroundColor: '#fff', exportBackground: true }, maxWidthOrHeight: 256 });
+        appState: { viewBackgroundColor: '#fff', exportBackground: true }, maxWidthOrHeight: 384 });
       if (cancelled) return;
       const reader = new FileReader();
       reader.onload = () => {
         if (cancelled || typeof reader.result !== 'string') return;
         setPreview(reader.result);
-        if (reader.result.length <= 160_000) {
+        if (reader.result.length <= 320_000) {
           void thumbnails.setItem(key, { version, url: reader.result }).catch(() => undefined);
         }
       };
@@ -66,7 +66,7 @@ function Thumbnail({ id, updatedAt, revision, owner }: Pick<BoardSummary, 'id' |
     else schedule();
     return () => { cancelled = true; observer?.disconnect(); };
   }, [id, owner, revision, updatedAt]);
-  return <span ref={ref} className={styles.thumbnail}>
+  return <span ref={ref} className={`${styles.thumbnail}${className ? ` ${className}` : ''}`}>
     {preview ? <img alt="" src={preview} /> : <Image aria-hidden="true" size={23} />}
   </span>;
 }

@@ -13,6 +13,17 @@ import {
   type WorkspaceMutationOrigin,
 } from './workspaceMutationOrigin';
 import { recordWorkspaceLocalSaved } from './workspaceSyncDiagnostics';
+import { markWorkspaceSyncDirty } from './workspaceSyncDirty';
+import {
+  clearPendingStorage,
+  estimateQueueJsonBytes,
+  isPendingMetaV2,
+  isQueueEntityArray,
+  readPendingStorage,
+  writePendingStorage,
+  WORKSPACE_QUEUE_META_KEY,
+  type ComposedPendingStorage,
+} from './workspaceQueueStorageV2';
 
 export type WorkspaceStorageField =
   | 'tasks' | 'groups' | 'notes' | 'milestones' | 'lifeStages'
@@ -58,6 +69,116 @@ export interface WorkspaceConflictRecord {
    * Absent on legacy records, which are field-level only.
    */
   conflictPaths?: string[];
+  /**
+   * Fingerprint of `pending.fields` captured when the record was written.
+   * Recomputing it on every list/upsert serialized every stored copy, which
+   * made conflict listing O(records × workspace size). Legacy records without
+   * it still fall back to computing on demand.
+   */
+  fingerprint?: string;
+  /**
+   * Fields omitted because the copy exceeded the per-record byte budget.
+   * The rest of the conflict is still recoverable.
+   */
+  truncatedFields?: WorkspaceStorageField[];
+}
+
+/** Active conflicts beyond this many are demoted to the recovery archive. */
+export const MAX_ACTIVE_WORKSPACE_CONFLICTS = 5;
+/** Hard budget for one conflict copy's serialized payload (fields + baseline + remote). */
+export const MAX_WORKSPACE_CONFLICT_RECORD_BYTES = 256 * 1024;
+const CONFLICT_PAYLOAD_PREFIX = 'conflict-payload-v1:';
+
+function conflictPayloadKey(id: string): string {
+  return `${CONFLICT_PAYLOAD_PREFIX}${id}`;
+}
+
+interface StoredConflictMeta extends Omit<WorkspaceConflictRecord, 'pending' | 'remoteFields'> {
+  /** Legacy inline payload, migrated to its own record on the next write. */
+  pending?: PendingWorkspaceSync;
+  remoteFields?: Partial<Record<WorkspaceStorageField, unknown>>;
+}
+
+interface StoredConflictPayload {
+  pending: PendingWorkspaceSync;
+  remoteFields?: Partial<Record<WorkspaceStorageField, unknown>>;
+}
+
+/**
+ * Reads conflict records whose payloads live in per-record keys. Legacy
+ * records that still inline `pending`/`remoteFields` keep working as-is.
+ */
+async function readStoredConflicts(): Promise<WorkspaceConflictRecord[]> {
+  const stored = await queueStorage.getItem<StoredConflictMeta[]>(CONFLICTS_KEY) ?? [];
+  const resolved = await Promise.all(stored.map(async (meta): Promise<WorkspaceConflictRecord | null> => {
+    if (!meta || typeof meta !== 'object') return null;
+    if (meta.pending && typeof meta.pending === 'object') {
+      return meta as WorkspaceConflictRecord;
+    }
+    const payload = await queueStorage.getItem<StoredConflictPayload>(conflictPayloadKey(meta.id));
+    if (!payload?.pending) return null;
+    const record: WorkspaceConflictRecord = { ...meta, pending: payload.pending };
+    if (payload.remoteFields !== undefined) record.remoteFields = payload.remoteFields;
+    return record;
+  }));
+  return resolved.filter((record): record is WorkspaceConflictRecord => record !== null);
+}
+
+/**
+ * Writes conflict metadata first in memory and commits payloads separately:
+ * unchanged payloads are not rewritten when only a status changes. Records
+ * are ordered so payload records exist before the metadata that references
+ * them; orphaned payloads are garbage-collected afterwards.
+ */
+async function writeStoredConflicts(
+  records: WorkspaceConflictRecord[],
+  payloadIds: 'all' | ReadonlySet<string>,
+): Promise<void> {
+  const previousMetas = await queueStorage.getItem<StoredConflictMeta[]>(CONFLICTS_KEY) ?? [];
+  const payloadBacked = new Set(previousMetas
+    .filter((meta) => meta && typeof meta === 'object' && !Object.prototype.hasOwnProperty.call(meta, 'pending'))
+    .map((meta) => meta.id));
+  const livePayloadKeys = new Set<string>();
+  const metas: StoredConflictMeta[] = [];
+  for (const record of records) {
+    const key = conflictPayloadKey(record.id);
+    const needsPayload = payloadIds === 'all' || payloadIds.has(record.id) || !payloadBacked.has(record.id);
+    if (needsPayload) {
+      const payload: StoredConflictPayload = {
+        pending: record.pending,
+        ...(record.remoteFields !== undefined ? { remoteFields: record.remoteFields } : {}),
+      };
+      await queueStorage.setItem(key, payload);
+    }
+    livePayloadKeys.add(key);
+    const meta: StoredConflictMeta = { ...record };
+    delete meta.pending;
+    delete meta.remoteFields;
+    metas.push(meta);
+  }
+  await queueStorage.setItem(CONFLICTS_KEY, metas);
+  try {
+    const keys = await queueStorage.keys();
+    await Promise.all(keys
+      .filter((key) => key.startsWith(CONFLICT_PAYLOAD_PREFIX) && !livePayloadKeys.has(key))
+      .map((key) => queueStorage.removeItem(key).catch(() => undefined)));
+  } catch {
+    // Orphaned payloads are harmless; they are retried on the next write.
+  }
+}
+
+function conflictPayloadIdsChanged(
+  before: readonly WorkspaceConflictRecord[],
+  after: readonly WorkspaceConflictRecord[],
+): Set<string> {
+  const changed = new Set<string>();
+  for (const record of after) {
+    const previous = before.find((item) => item.id === record.id);
+    if (!previous || previous.pending !== record.pending || previous.remoteFields !== record.remoteFields) {
+      changed.add(record.id);
+    }
+  }
+  return changed;
 }
 
 function normalizedConflict(record: WorkspaceConflictRecord): WorkspaceConflictRecord {
@@ -67,6 +188,14 @@ function normalizedConflict(record: WorkspaceConflictRecord): WorkspaceConflictR
       ? record.status
       : 'active',
   };
+}
+
+/**
+ * Conflict copies that still require a user decision. `resolved` and
+ * `discarded` (overflow beyond the active cap) are recovery archive entries.
+ */
+export function isActiveWorkspaceConflict(record: Pick<WorkspaceConflictRecord, 'status'>): boolean {
+  return record.status === undefined || record.status === 'active';
 }
 
 /** Resolved recovery copies retained per workspace queue (newest first). */
@@ -91,6 +220,16 @@ function conflictContentFingerprint(record: WorkspaceConflictRecord): string {
   return canonicalWorkspaceJson(record.pending?.fields ?? {});
 }
 
+/** Uses the stored fingerprint when present; computes once for legacy records. */
+function conflictRecordFingerprint(record: WorkspaceConflictRecord): string {
+  return typeof record.fingerprint === 'string' ? record.fingerprint : conflictContentFingerprint(record);
+}
+
+/** Returns a copy whose fingerprint matches its current `pending.fields`. */
+function withFreshConflictFingerprint(record: WorkspaceConflictRecord): WorkspaceConflictRecord {
+  return { ...record, fingerprint: conflictContentFingerprint(record) };
+}
+
 /**
  * Generation-side dedupe for conflict copies: identical content never creates a
  * second record. An existing active record with the same content is refreshed
@@ -102,9 +241,10 @@ export function upsertWorkspaceConflictRecord(
   incoming: WorkspaceConflictRecord,
 ): { records: WorkspaceConflictRecord[]; deduped: boolean } {
   const fingerprint = conflictContentFingerprint(incoming);
-  const match = records.find((record) => conflictContentFingerprint(record) === fingerprint);
+  const match = records.find((record) => conflictRecordFingerprint(record) === fingerprint);
   if (!match) {
-    return { records: retainWorkspaceConflictRecords([incoming, ...records]), deduped: false };
+    const stored = incoming.fingerprint === fingerprint ? incoming : { ...incoming, fingerprint };
+    return { records: retainWorkspaceConflictRecords([stored, ...records]), deduped: false };
   }
   if (normalizedConflict(match).status !== 'active') {
     return { records, deduped: true };
@@ -112,7 +252,12 @@ export function upsertWorkspaceConflictRecord(
   return {
     records: retainWorkspaceConflictRecords(records.map((record) => (
       record.id === match.id
-        ? { ...record, detectedAt: incoming.detectedAt, remoteUpdatedAt: incoming.remoteUpdatedAt, pending: incoming.pending }
+        ? withFreshConflictFingerprint({
+          ...record,
+          detectedAt: incoming.detectedAt,
+          remoteUpdatedAt: incoming.remoteUpdatedAt,
+          pending: incoming.pending,
+        })
         : record
     ))),
     deduped: true,
@@ -122,20 +267,38 @@ export function upsertWorkspaceConflictRecord(
 export function retainWorkspaceConflictRecords(records: WorkspaceConflictRecord[]): WorkspaceConflictRecord[] {
   const normalized = records.map(normalizedConflict);
   const active = normalized.filter((record) => record.status === 'active');
-  const history = normalized
-    .filter((record) => record.status !== 'active')
+  // Active conflicts stay capped; the newest ones keep asking for a decision
+  // while overflow copies move into the recovery archive instead of blocking
+  // the queue or growing storage without bound.
+  let keptActive = active;
+  let overflow: WorkspaceConflictRecord[] = [];
+  if (active.length > MAX_ACTIVE_WORKSPACE_CONFLICTS) {
+    const keepIds = new Set([...active]
+      .sort((left, right) => right.detectedAt.localeCompare(left.detectedAt))
+      .slice(0, MAX_ACTIVE_WORKSPACE_CONFLICTS)
+      .map((record) => record.id));
+    keptActive = active.filter((record) => keepIds.has(record.id));
+    overflow = active
+      .filter((record) => !keepIds.has(record.id))
+      .map((record) => ({
+        ...record,
+        status: 'discarded' as const,
+        resolvedAt: record.resolvedAt ?? record.detectedAt,
+        resolution: record.resolution ?? 'current' as const,
+      }));
+  }
+  const history = [...overflow, ...normalized.filter((record) => record.status !== 'active')]
     .sort((left, right) => (right.resolvedAt ?? right.detectedAt).localeCompare(left.resolvedAt ?? left.detectedAt));
   // Resolved copies are recovery data: dedupe identical content (keep newest)
-  // and keep only the newest slice under the retention cap. Active records are
-  // never deduped or capped here.
+  // and keep only the newest slice under the retention cap.
   const seen = new Set<string>();
   const deduped = history.filter((record) => {
-    const fingerprint = conflictContentFingerprint(record);
+    const fingerprint = conflictRecordFingerprint(record);
     if (seen.has(fingerprint)) return false;
     seen.add(fingerprint);
     return true;
   });
-  return [...active, ...deduped.slice(0, MAX_RESOLVED_WORKSPACE_CONFLICTS)];
+  return [...keptActive, ...deduped.slice(0, MAX_RESOLVED_WORKSPACE_CONFLICTS)];
 }
 
 /** Drops resolved-record fields that are identical to the confirmed current
@@ -153,7 +316,7 @@ export function slimResolvedWorkspaceConflictRecord(
   const fields = Object.fromEntries(Object.entries(record.pending.fields).filter(([key]) => keptKeys.has(key)));
   const baseFields = Object.fromEntries(Object.entries(record.pending.baseFields ?? {}).filter(([key]) => keptKeys.has(key)));
   const baseHashes = Object.fromEntries(Object.entries(record.pending.baseHashes ?? {}).filter(([key]) => keptKeys.has(key)));
-  return {
+  return withFreshConflictFingerprint({
     ...record,
     pending: {
       ...record.pending,
@@ -162,7 +325,7 @@ export function slimResolvedWorkspaceConflictRecord(
       baseHashes,
       forceFields: record.pending.forceFields?.filter((field) => keptKeys.has(field)),
     },
-  };
+  });
 }
 
 function isPlainObjectRecord(value: unknown): value is Record<string, unknown> {
@@ -267,6 +430,13 @@ export interface QueueWorkspaceFieldOptions {
 
 const queueStorage = createScopedStorage('workspace_sync_queue');
 const QUEUE_KEY = 'pending-v1';
+/**
+ * Baseline snapshots used for three-way merging live in their own record.
+ * They only change when a field is queued for the first time or after a
+ * rebase, so separating them keeps every edit from re-serializing two full
+ * copies of the workspace into IndexedDB.
+ */
+const QUEUE_BASE_KEY = 'pending-base-v1';
 const CONFLICTS_KEY = 'conflicts-v1';
 const DEVICE_KEY = 'smart-line-device-id';
 const QUEUE_GENERATION_KEY = 'smart-line-workspace-sync-generation-v1';
@@ -491,6 +661,125 @@ function nextWorkspaceQueueGeneration(): number {
   }
 }
 
+interface DurablePendingState {
+  pending: PendingWorkspaceSync | null;
+  /** Composed v2 storage state backing `pending`; null for legacy/empty queues. */
+  storage: ComposedPendingStorage | null;
+}
+
+const EMPTY_DURABLE_STATE: DurablePendingState = {
+  pending: null,
+  storage: null,
+};
+
+/**
+ * In-memory mirror of the v2 storage state this tab wrote last. It is only
+ * trusted when `pending-v2` still carries the same `writeId`, so a write from
+ * another tab (or a reload) always falls back to reading and composing the
+ * durable records. On a cache hit the queue fields keep their original object
+ * references, which lets a new edit be diffed against the previous value with
+ * reference equality instead of re-serializing the whole field.
+ */
+let cachedPendingStorage: ComposedPendingStorage | null = null;
+
+function pendingFromStorage(storage: ComposedPendingStorage): PendingWorkspaceSync {
+  const meta = storage.meta;
+  return {
+    version: 1,
+    generation: meta.generation,
+    writeId: meta.writeId,
+    deviceId: meta.deviceId,
+    createdAt: meta.createdAt,
+    updatedAt: meta.updatedAt,
+    fields: { ...storage.fields } as Partial<Record<WorkspaceStorageField, unknown>>,
+    baseHashes: meta.baseHashes as Partial<Record<WorkspaceStorageField, string>> | undefined,
+    baseFields: storage.baseFields
+      ? { ...storage.baseFields } as Partial<Record<WorkspaceStorageField, unknown>>
+      : undefined,
+    forceFields: meta.forceFields as WorkspaceStorageField[] | undefined,
+    origin: meta.origin,
+  };
+}
+
+/**
+ * Reads the durable pending revision. The v2 layout (per-field records with
+ * entity deltas) is preferred; a legacy `pending-v1` record is still readable
+ * as-is and is migrated to v2 by the next write.
+ */
+async function readDurablePendingState(): Promise<DurablePendingState> {
+  // IndexedDB errors propagate to callers, which already fall back to the
+  // emergency copy or report a retryable failure.
+  const meta = await queueStorage.getItem<unknown>(WORKSPACE_QUEUE_META_KEY);
+  if (isPendingMetaV2(meta)) {
+    const cached = cachedPendingStorage;
+    if (cached && cached.meta.writeId === meta.writeId && cached.meta.deviceId === meta.deviceId) {
+      return { pending: pendingFromStorage(cached), storage: cached };
+    }
+    const storage = await readPendingStorage(queueStorage, meta);
+    if (!storage) return EMPTY_DURABLE_STATE;
+    cachedPendingStorage = storage;
+    return { pending: pendingFromStorage(storage), storage };
+  }
+  cachedPendingStorage = null;
+
+  const raw = await queueStorage.getItem<PendingWorkspaceSync>(QUEUE_KEY);
+  if (!raw) return EMPTY_DURABLE_STATE;
+  if (Object.prototype.hasOwnProperty.call(raw, 'baseFields')) {
+    return { pending: raw, storage: null };
+  }
+  const base = await queueStorage.getItem<Partial<Record<WorkspaceStorageField, unknown>>>(QUEUE_BASE_KEY);
+  return {
+    pending: base ? { ...raw, baseFields: base } : raw,
+    storage: null,
+  };
+}
+
+/**
+ * Persists a pending revision. Entity-array fields are written as small
+ * append-only deltas over their baseline; the metadata record is the commit
+ * point and superseded records are removed afterwards.
+ */
+async function writeDurablePending(
+  next: PendingWorkspaceSync,
+  previous: DurablePendingState,
+): Promise<void> {
+  const writeId = next.writeId ?? crypto.randomUUID();
+  const pending = writeId === next.writeId ? next : { ...next, writeId };
+  const composed = await writePendingStorage(queueStorage, {
+    generation: pending.generation,
+    writeId,
+    deviceId: pending.deviceId,
+    createdAt: pending.createdAt,
+    updatedAt: pending.updatedAt,
+    fields: pending.fields as Record<string, unknown>,
+    baseFields: pending.baseFields as Record<string, unknown> | undefined,
+    forceFields: pending.forceFields,
+    origin: pending.origin,
+    baseHashes: pending.baseHashes as Record<string, string> | undefined,
+  }, previous.storage);
+  cachedPendingStorage = composed;
+  if (previous.storage === null) {
+    // The v1 records were migrated into v2 by this write.
+    try { await queueStorage.removeItem(QUEUE_KEY); } catch { /* migrated */ }
+    try { await queueStorage.removeItem(QUEUE_BASE_KEY); } catch { /* migrated */ }
+  }
+}
+
+async function removeDurablePending(): Promise<void> {
+  cachedPendingStorage = null;
+  await clearPendingStorage(queueStorage);
+  try {
+    await queueStorage.removeItem(QUEUE_KEY);
+  } catch {
+    // No legacy pending record to clean up.
+  }
+  try {
+    await queueStorage.removeItem(QUEUE_BASE_KEY);
+  } catch {
+    // The base record is only consulted while a pending record exists.
+  }
+}
+
 export function queueWorkspaceFields(
   fields: Partial<Record<WorkspaceStorageField, unknown>>,
   baseFields: Partial<Record<WorkspaceStorageField, unknown>> = {},
@@ -514,19 +803,22 @@ export function queueWorkspaceFields(
   const localSaveStartedAt = Date.now();
   let attemptedPending: PendingWorkspaceSync | null = null;
   const operation = writeChain.then(() => withQueueStorageLock(async () => {
-    let durablePending: PendingWorkspaceSync | null = null;
+    let durableState: DurablePendingState = EMPTY_DURABLE_STATE;
     try {
-      durablePending = await queueStorage.getItem<PendingWorkspaceSync>(QUEUE_KEY);
+      durableState = await readDurablePendingState();
     } catch {
       // Continue from the emergency copy so a temporary IndexedDB failure does
       // not discard edits made after the first failure.
     }
-    const existing = volatilePending ?? readEmergencyPending() ?? durablePending;
+    const existing = volatilePending ?? readEmergencyPending() ?? durableState.pending;
     const now = new Date().toISOString();
     const baseHashes = { ...(existing?.baseHashes ?? {}) };
     const initialBaseFields = { ...(existing?.baseFields ?? {}) };
     for (const [key, value] of Object.entries(baseFields) as Array<[WorkspaceStorageField, unknown]>) {
-      if (!baseHashes[key]) baseHashes[key] = await hashWorkspaceValue(value);
+      // The full baseline snapshot is what enables entity/property-level
+      // three-way merging. Hashing it on every first edit was pure overhead
+      // (the hash fallback is only consulted for legacy fields without a
+      // baseline), so the hash is no longer computed here.
       if (!Object.prototype.hasOwnProperty.call(initialBaseFields, key)) initialBaseFields[key] = value;
     }
     const incoming: PendingWorkspaceSync = {
@@ -545,25 +837,43 @@ export function queueWorkspaceFields(
       ])],
       origin: queueOrigin,
     };
-    const merge = existing && !options.preservePendingFields
-      ? mergeWorkspaceFieldChanges(fields, baseFields, existing.fields)
-      : null;
-    const conflictingPaths = [...new Set(merge?.conflicts ?? [])];
+    const nextFields: Record<string, unknown> = options.preservePendingFields
+      ? { ...fields, ...(existing?.fields ?? {}) }
+      : { ...(existing?.fields ?? {}), ...fields };
+    const conflictingPathList: string[] = [];
+    if (existing && !options.preservePendingFields) {
+      // Merging the whole field against the pending copy costs O(field size).
+      // It is only needed when the pending value no longer equals the new
+      // baseline (another tab or an ack-rebase touched the same field in
+      // between). Identical references merge to the local value by definition.
+      for (const [key, localValue] of Object.entries(fields) as Array<[WorkspaceStorageField, unknown]>) {
+        if (!Object.prototype.hasOwnProperty.call(existing.fields, key)) continue;
+        if (!Object.prototype.hasOwnProperty.call(baseFields, key)) continue;
+        if (existing.fields[key] === baseFields[key]) continue;
+        const merged = mergeWorkspaceFieldChanges(
+          { [key]: localValue },
+          { [key]: baseFields[key] },
+          { [key]: existing.fields[key] },
+        );
+        if (Object.prototype.hasOwnProperty.call(merged.fields, key)) nextFields[key] = merged.fields[key];
+        conflictingPathList.push(...merged.conflicts);
+      }
+    }
+    const conflictingPaths = [...new Set(conflictingPathList)];
     const conflictingFields = [...new Set(conflictingPaths.map((path) => (
       path.split(/[.[]/, 1)[0] as WorkspaceStorageField
     )))];
     const next: PendingWorkspaceSync = {
       ...incoming,
-      fields: options.preservePendingFields
-        ? { ...fields, ...(existing?.fields ?? {}) }
-        : { ...(existing?.fields ?? {}), ...(merge?.fields ?? fields) },
+      fields: nextFields,
     };
     attemptedPending = next;
-    await queueStorage.setItem(QUEUE_KEY, next);
+    await writeDurablePending(next, durableState);
+    markWorkspaceSyncDirty();
     recordWorkspaceLocalSaved(Date.now() - localSaveStartedAt);
     if (existing && conflictingFields.length > 0) {
-      const conflicts = await queueStorage.getItem<WorkspaceConflictRecord[]>(CONFLICTS_KEY) ?? [];
-      const upsert = upsertWorkspaceConflictRecord(conflicts, {
+      const conflicts = await readStoredConflicts();
+      const conflict = compactWorkspaceConflictRecord({
         id: crypto.randomUUID(),
         detectedAt: now,
         remoteUpdatedAt: existing.updatedAt,
@@ -572,8 +882,9 @@ export function queueWorkspaceFields(
         remoteFields: Object.fromEntries(conflictingFields.map((field) => [field, existing.fields[field]])),
         conflictingFields,
         conflictPaths: conflictingPaths,
-      });
-      await queueStorage.setItem(CONFLICTS_KEY, upsert.records);
+      }, conflictingFields, conflictingPaths);
+      const upsert = upsertWorkspaceConflictRecord(conflicts, conflict);
+      await writeStoredConflicts(upsert.records, conflictPayloadIdsChanged(conflicts, upsert.records));
       if (!upsert.deduped) window.dispatchEvent(new CustomEvent(WORKSPACE_QUEUE_ERROR_EVENT, {
         detail: {
           kind: 'flush_failed',
@@ -585,12 +896,20 @@ export function queueWorkspaceFields(
     // was built from. Matching only `next` leaves an older volatile revision
     // permanently ahead of IndexedDB after a transient storage failure.
     clearEmergencyPending(next, existing ?? undefined);
+    // Other tabs already hold the untouched pending fields; broadcasting only
+    // the fields this revision changed keeps every edit from cloning the whole
+    // pending payload to every tab.
+    const changedBroadcastFields = Object.fromEntries(
+      Object.keys(fields)
+        .filter((key) => Object.prototype.hasOwnProperty.call(next.fields, key))
+        .map((key) => [key, next.fields[key as WorkspaceStorageField]]),
+    );
     workspaceQueueChannel?.postMessage({
       version: 1,
       type: 'fields',
       source: workspaceQueueTabId,
       generation: next.generation,
-      fields: next.fields,
+      fields: changedBroadcastFields,
     });
     window.dispatchEvent(new CustomEvent(WORKSPACE_QUEUE_EVENT));
     workspaceQueueChannel?.postMessage({
@@ -607,7 +926,7 @@ export function queueWorkspaceFields(
       // started. Keep this user intent in the emergency outbox instead of
       // silently leaving a local-only edit that can never be uploaded.
       let durablePending: PendingWorkspaceSync | null = null;
-      try { durablePending = await queueStorage.getItem<PendingWorkspaceSync>(QUEUE_KEY); } catch { /* emergency copy still protects */ }
+      try { durablePending = (await readDurablePendingState()).pending; } catch { /* emergency copy still protects */ }
       const existing = volatilePending ?? readEmergencyPending() ?? durablePending;
       const now = new Date().toISOString();
       const baseFieldsForEmergency = { ...(existing?.baseFields ?? {}) };
@@ -657,7 +976,7 @@ export async function readPendingWorkspaceSync(): Promise<PendingWorkspaceSync |
   try {
     return volatilePending
       ?? readEmergencyPending()
-      ?? await queueStorage.getItem<PendingWorkspaceSync>(QUEUE_KEY);
+      ?? (await readDurablePendingState()).pending;
   } catch {
     return volatilePending ?? readEmergencyPending();
   }
@@ -678,10 +997,10 @@ export async function clearPendingWorkspaceSync(
       clearEmergencyPending(expected);
     }
     try {
-      const current = await queueStorage.getItem<PendingWorkspaceSync>(QUEUE_KEY);
+      const current = (await readDurablePendingState()).pending;
       if (!current) return;
       if (expected && getPendingWorkspaceSyncToken(current) !== getPendingWorkspaceSyncToken(expected)) return;
-      await queueStorage.removeItem(QUEUE_KEY);
+      await removeDurablePending();
     } catch (error) {
       if (emergency) return;
       throw error;
@@ -704,19 +1023,109 @@ export async function acknowledgeAppliedWorkspaceSync(
   appliedFields: Partial<Record<WorkspaceStorageField, unknown>>,
 ): Promise<boolean> {
   const acknowledgeOperation = writeChain.then(() => withQueueStorageLock(async () => {
-    const appliedHash = await hashWorkspaceValue(appliedFields);
+    // Deep structural equality is equivalent to the previous SHA-256 compare
+    // but does not serialize two multi-megabyte payloads on every ack.
     const emergency = volatilePending ?? readEmergencyPending();
-    if (emergency && await hashWorkspaceValue(emergency.fields) !== appliedHash) return false;
+    if (emergency && !workspaceValuesEqual(emergency.fields, appliedFields)) return false;
 
-    const durable = await queueStorage.getItem<PendingWorkspaceSync>(QUEUE_KEY);
-    if (durable && await hashWorkspaceValue(durable.fields) !== appliedHash) return false;
+    const durable = (await readDurablePendingState()).pending;
+    if (durable && !workspaceValuesEqual(durable.fields, appliedFields)) return false;
 
     if (emergency) clearEmergencyPending(emergency);
-    if (durable) await queueStorage.removeItem(QUEUE_KEY);
+    if (durable) await removeDurablePending();
     return true;
   }));
   writeChain = acknowledgeOperation.then(() => undefined, () => undefined);
   return acknowledgeOperation;
+}
+
+function pickConflictFields(
+  source: Partial<Record<WorkspaceStorageField, unknown>> | undefined,
+  keep: ReadonlySet<WorkspaceStorageField>,
+): Partial<Record<WorkspaceStorageField, unknown>> {
+  return Object.fromEntries(Object.entries(source ?? {})
+    .filter(([key]) => keep.has(key as WorkspaceStorageField))) as Partial<Record<WorkspaceStorageField, unknown>>;
+}
+
+function trimConflictEntityArray(value: unknown, entityIds: ReadonlySet<string>): unknown {
+  if (!isQueueEntityArray(value)) return value;
+  return value.filter((entity) => entityIds.has(entity.id));
+}
+
+/**
+ * Conflict copies keep only what recovery needs:
+ * - fields not involved in the conflict are dropped;
+ * - entity arrays are trimmed to the entities named by `conflictPaths`
+ *   (recovery merges those entities back by id and never deletes the others);
+ * - a hard per-record byte budget drops the remote comparison copy first,
+ *   then baseline copies, then whole fields (recorded in `truncatedFields`),
+ *   so a large workspace can never make conflict persistence fail.
+ */
+export function compactWorkspaceConflictRecord(
+  record: WorkspaceConflictRecord,
+  conflictingFields?: readonly WorkspaceStorageField[],
+  conflictPaths?: readonly string[],
+): WorkspaceConflictRecord {
+  const keep = new Set<WorkspaceStorageField>(
+    conflictingFields && conflictingFields.length > 0
+      ? conflictingFields
+      : Object.keys(record.pending.fields) as WorkspaceStorageField[],
+  );
+  const entityIdsByField = new Map<WorkspaceStorageField, Set<string>>();
+  for (const path of conflictPaths ?? []) {
+    const parsed = parseWorkspaceConflictPath(path);
+    if (!parsed.entityId) continue;
+    const ids = entityIdsByField.get(parsed.field as WorkspaceStorageField) ?? new Set<string>();
+    ids.add(parsed.entityId);
+    entityIdsByField.set(parsed.field as WorkspaceStorageField, ids);
+  }
+  const fields = pickConflictFields(record.pending.fields, keep);
+  const baseFields = pickConflictFields(record.pending.baseFields, keep);
+  const baseHashes = Object.fromEntries(Object.entries(record.pending.baseHashes ?? {})
+    .filter(([key]) => keep.has(key as WorkspaceStorageField)));
+  const remoteFields = record.remoteFields ? pickConflictFields(record.remoteFields, keep) : undefined;
+  for (const [field, ids] of entityIdsByField) {
+    if (Object.prototype.hasOwnProperty.call(fields, field)) fields[field] = trimConflictEntityArray(fields[field], ids);
+    if (Object.prototype.hasOwnProperty.call(baseFields, field)) baseFields[field] = trimConflictEntityArray(baseFields[field], ids);
+    if (remoteFields && Object.prototype.hasOwnProperty.call(remoteFields, field)) {
+      remoteFields[field] = trimConflictEntityArray(remoteFields[field], ids);
+    }
+  }
+  const pending: PendingWorkspaceSync = {
+    ...record.pending,
+    fields,
+    baseFields,
+    baseHashes,
+    forceFields: record.pending.forceFields?.filter((field) => keep.has(field)),
+  };
+  const truncatedFields = new Set<WorkspaceStorageField>(record.truncatedFields ?? []);
+  const current: WorkspaceConflictRecord = { ...record, pending };
+  if (remoteFields && Object.keys(remoteFields).length > 0) current.remoteFields = remoteFields;
+  else delete current.remoteFields;
+  const overBudget = () => estimateQueueJsonBytes({
+    fields: current.pending.fields,
+    baseFields: current.pending.baseFields ?? null,
+    remoteFields: current.remoteFields ?? null,
+  }) > MAX_WORKSPACE_CONFLICT_RECORD_BYTES;
+  if (overBudget()) delete current.remoteFields;
+  while (overBudget() && pending.baseFields && Object.keys(pending.baseFields).length > 0) {
+    const largest = (Object.keys(pending.baseFields) as WorkspaceStorageField[])
+      .sort((left, right) => estimateQueueJsonBytes(pending.baseFields![right]) - estimateQueueJsonBytes(pending.baseFields![left]))[0];
+    delete pending.baseFields[largest];
+    if (pending.baseHashes) delete pending.baseHashes[largest];
+  }
+  while (overBudget() && Object.keys(pending.fields).length > 0) {
+    const largest = (Object.keys(pending.fields) as WorkspaceStorageField[])
+      .sort((left, right) => estimateQueueJsonBytes(pending.fields[right]) - estimateQueueJsonBytes(pending.fields[left]))[0];
+    delete pending.fields[largest];
+    if (pending.baseFields) delete pending.baseFields[largest];
+    if (pending.baseHashes) delete pending.baseHashes[largest];
+    if (pending.forceFields) pending.forceFields = pending.forceFields.filter((field) => field !== largest);
+    truncatedFields.add(largest);
+  }
+  if (truncatedFields.size > 0) current.truncatedFields = [...truncatedFields];
+  current.pending = { ...pending };
+  return current;
 }
 
 export async function preserveWorkspaceConflict(
@@ -727,8 +1136,8 @@ export async function preserveWorkspaceConflict(
   conflictPaths?: string[],
 ): Promise<void> {
   await withQueueStorageLock(async () => {
-    const conflicts = await queueStorage.getItem<WorkspaceConflictRecord[]>(CONFLICTS_KEY) ?? [];
-    const upsert = upsertWorkspaceConflictRecord(conflicts, {
+    const existing = await readStoredConflicts();
+    const upsert = upsertWorkspaceConflictRecord(existing, compactWorkspaceConflictRecord({
       id: crypto.randomUUID(),
       detectedAt: new Date().toISOString(),
       remoteUpdatedAt,
@@ -737,17 +1146,15 @@ export async function preserveWorkspaceConflict(
       remoteFields,
       conflictingFields,
       conflictPaths,
-    });
+    }, conflictingFields, conflictPaths));
     // Conflict records are recovery data. Keep active and resolved entries;
     // identical content is deduped by upsertWorkspaceConflictRecord.
-    await queueStorage.setItem(CONFLICTS_KEY, upsert.records);
+    await writeStoredConflicts(upsert.records, conflictPayloadIdsChanged(existing, upsert.records));
   });
 }
 
 export async function listWorkspaceConflicts(): Promise<WorkspaceConflictRecord[]> {
-  return retainWorkspaceConflictRecords(
-    await queueStorage.getItem<WorkspaceConflictRecord[]>(CONFLICTS_KEY) ?? [],
-  );
+  return retainWorkspaceConflictRecords(await readStoredConflicts());
 }
 
 export function buildPendingWorkspaceSyncRemainder(
@@ -784,7 +1191,8 @@ export async function acknowledgeWorkspaceSyncFields(
     const remainderWriteId = crypto.randomUUID();
     const emergency = volatilePending ?? readEmergencyPending();
     if (emergency && getPendingWorkspaceSyncToken(emergency) !== expectedToken) return false;
-    const durable = await queueStorage.getItem<PendingWorkspaceSync>(QUEUE_KEY);
+    const durableState = await readDurablePendingState();
+    const durable = durableState.pending;
     if (durable && getPendingWorkspaceSyncToken(durable) !== expectedToken) return false;
 
     if (emergency) {
@@ -799,8 +1207,8 @@ export async function acknowledgeWorkspaceSyncFields(
     }
     if (durable) {
       const remaining = buildPendingWorkspaceSyncRemainder(durable, [...acknowledged], remainderWriteId);
-      if (remaining) await queueStorage.setItem(QUEUE_KEY, remaining);
-      else await queueStorage.removeItem(QUEUE_KEY);
+      if (remaining) await writeDurablePending(remaining, durableState);
+      else await removeDurablePending();
     }
     return true;
   }));
@@ -849,7 +1257,8 @@ export async function acknowledgeOrRebaseWorkspaceSyncFields(
   const expectedToken = getPendingWorkspaceSyncToken(expected);
   const operation = writeChain.then(() => withQueueStorageLock(async () => {
     const emergency = volatilePending ?? readEmergencyPending();
-    const durable = await queueStorage.getItem<PendingWorkspaceSync>(QUEUE_KEY);
+    const durableState = await readDurablePendingState();
+    const durable = durableState.pending;
     const candidates = [emergency, durable].filter((item): item is PendingWorkspaceSync => Boolean(item));
     if (candidates.length === 0) return 'acknowledged' as const;
 
@@ -886,8 +1295,8 @@ export async function acknowledgeOrRebaseWorkspaceSyncFields(
       if (nextEmergency) localStorage.setItem(EMERGENCY_QUEUE_KEY, JSON.stringify(nextEmergency));
       else localStorage.removeItem(EMERGENCY_QUEUE_KEY);
     } catch { /* in-memory copy remains */ }
-    if (nextDurable) await queueStorage.setItem(QUEUE_KEY, nextDurable);
-    else if (durable) await queueStorage.removeItem(QUEUE_KEY);
+    if (nextDurable) await writeDurablePending(nextDurable, durableState);
+    else if (durable) await removeDurablePending();
     const broadcast = nextDurable ?? nextEmergency;
     if (broadcast) {
       workspaceQueueChannel?.postMessage({
@@ -917,14 +1326,14 @@ export async function readWorkspaceQueueSafetySnapshot(): Promise<WorkspaceQueue
   await writeChain;
   let durablePending: PendingWorkspaceSync | null = null;
   try {
-    durablePending = await queueStorage.getItem<PendingWorkspaceSync>(QUEUE_KEY);
+    durablePending = (await readDurablePendingState()).pending;
   } catch {
     // The emergency copy is still returned below.
   }
   return {
     durablePending,
     emergencyPending: volatilePending ?? readEmergencyPending(),
-    conflicts: await queueStorage.getItem<WorkspaceConflictRecord[]>(CONFLICTS_KEY) ?? [],
+    conflicts: await readStoredConflicts(),
   };
 }
 
@@ -933,13 +1342,13 @@ export async function markWorkspaceConflictResolved(
   resolution: NonNullable<WorkspaceConflictRecord['resolution']>,
 ): Promise<void> {
   await withQueueStorageLock(async () => {
-    const conflicts = await queueStorage.getItem<WorkspaceConflictRecord[]>(CONFLICTS_KEY) ?? [];
+    const conflicts = await readStoredConflicts();
     const resolvedAt = new Date().toISOString();
-    await queueStorage.setItem(CONFLICTS_KEY, retainWorkspaceConflictRecords(conflicts.map((item) => (
+    await writeStoredConflicts(retainWorkspaceConflictRecords(conflicts.map((item) => (
       item.id === id
         ? { ...item, status: 'resolved', resolvedAt, resolution }
         : item
-    ))));
+    ))), new Set());
   });
 }
 
@@ -952,15 +1361,14 @@ export async function replaceWorkspaceConflictPending(
   pending: PendingWorkspaceSync | null,
 ): Promise<void> {
   await withQueueStorageLock(async () => {
-    const conflicts = await queueStorage.getItem<WorkspaceConflictRecord[]>(CONFLICTS_KEY) ?? [];
+    const conflicts = await readStoredConflicts();
     const resolvedAt = new Date().toISOString();
-    await queueStorage.setItem(CONFLICTS_KEY, retainWorkspaceConflictRecords(
-      conflicts.map((item) => item.id !== id
-        ? item
-        : pending
-          ? { ...item, pending }
-          : { ...item, status: 'resolved', resolvedAt, resolution: 'manual' }),
-    ));
+    const next = retainWorkspaceConflictRecords(conflicts.map((item) => item.id !== id
+      ? item
+      : pending
+        ? withFreshConflictFingerprint({ ...item, pending })
+        : { ...item, status: 'resolved', resolvedAt, resolution: 'manual' }));
+    await writeStoredConflicts(next, conflictPayloadIdsChanged(conflicts, next));
   });
 }
 
@@ -968,12 +1376,13 @@ export async function replaceWorkspaceConflictPending(
  * and must be resolved through the normal UI flow first. */
 export async function deleteResolvedWorkspaceConflict(id: string): Promise<boolean> {
   return withQueueStorageLock(async () => {
-    const conflicts = await queueStorage.getItem<WorkspaceConflictRecord[]>(CONFLICTS_KEY) ?? [];
+    const conflicts = await readStoredConflicts();
     const target = conflicts.find((item) => item.id === id);
     if (!target || normalizedConflict(target).status === 'active') return false;
-    await queueStorage.setItem(CONFLICTS_KEY, retainWorkspaceConflictRecords(
-      conflicts.filter((item) => item.id !== id),
-    ));
+    await writeStoredConflicts(
+      retainWorkspaceConflictRecords(conflicts.filter((item) => item.id !== id)),
+      new Set(),
+    );
     return true;
   });
 }
@@ -982,10 +1391,10 @@ export async function deleteResolvedWorkspaceConflict(id: string): Promise<boole
  * Returns how many copies were removed. */
 export async function clearResolvedWorkspaceConflicts(): Promise<number> {
   return withQueueStorageLock(async () => {
-    const conflicts = await queueStorage.getItem<WorkspaceConflictRecord[]>(CONFLICTS_KEY) ?? [];
+    const conflicts = await readStoredConflicts();
     const remaining = conflicts.filter((item) => normalizedConflict(item).status === 'active');
     const removed = conflicts.length - remaining.length;
-    if (removed > 0) await queueStorage.setItem(CONFLICTS_KEY, retainWorkspaceConflictRecords(remaining));
+    if (removed > 0) await writeStoredConflicts(retainWorkspaceConflictRecords(remaining), new Set());
     return removed;
   });
 }
@@ -997,11 +1406,12 @@ export async function slimResolvedWorkspaceConflict(
   currentFields: Partial<Record<WorkspaceStorageField, unknown>>,
 ): Promise<void> {
   await withQueueStorageLock(async () => {
-    const conflicts = await queueStorage.getItem<WorkspaceConflictRecord[]>(CONFLICTS_KEY) ?? [];
-    await queueStorage.setItem(CONFLICTS_KEY, retainWorkspaceConflictRecords(conflicts.map((item) => (
+    const conflicts = await readStoredConflicts();
+    const next = retainWorkspaceConflictRecords(conflicts.map((item) => (
       item.id === id && normalizedConflict(item).status !== 'active'
         ? slimResolvedWorkspaceConflictRecord(item, currentFields)
         : item
-    ))));
+    )));
+    await writeStoredConflicts(next, conflictPayloadIdsChanged(conflicts, next));
   });
 }

@@ -328,7 +328,7 @@ export const useTimelineStore = create<WithLiveblocks<TimelineStore>>()(
           });
         },
 
-        deleteTask: (taskId) => {
+        deleteTask: (taskId) => runWorkspaceTrackedTransaction(() => {
           const state = get();
           const taskToDelete = state.tasks.find((t) => t.id === taskId)
             ?? state.groups.flatMap((group) => group.children).find((task) => task.id === taskId);
@@ -362,7 +362,7 @@ export const useTimelineStore = create<WithLiveblocks<TimelineStore>>()(
           });
 
           if (sourceIds.length > 0) useDailyScheduleStore.getState().removeBySourceIds(sourceIds);
-        },
+        }),
 
         toggleTaskComplete: (taskId) => {
           set((state) => {

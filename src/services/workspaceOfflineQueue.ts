@@ -23,6 +23,7 @@ import {
   broadcastWorkspaceFields,
   clearResolvedWorkspaceConflicts,
   deleteResolvedWorkspaceConflict,
+  isActiveWorkspaceConflict,
   isWorkspaceConnectionMutationCaptureActive,
   isWorkspaceQueueSuppressed,
   isWorkspaceSystemMutationSuppressed,
@@ -241,21 +242,9 @@ export async function restoreWorkspaceConflict(id: string): Promise<void> {
   const conflicts = await listWorkspaceConflicts();
   const conflict = conflicts.find((item) => item.id === id);
   if (!conflict) throw new Error('冲突副本不存在。');
-
-  setWorkspaceQueueSuppressed(true);
-  try {
-    await applyWorkspaceFields(conflict.pending.fields, 'restore');
-  } finally {
-    setWorkspaceQueueSuppressed(false);
-  }
-
-  const fields = Object.keys(conflict.pending.fields) as WorkspaceStorageField[];
-  await queueWorkspaceFields(conflict.pending.fields, {}, {
-    bypassSuppression: true,
-    forceFields: fields,
-    origin: 'restore',
-  });
-  await markWorkspaceConflictResolved(id, 'manual');
+  // Conflict copies may only retain the conflicting entities, so recovery
+  // always merges by id/path instead of overwriting whole fields.
+  await restoreWorkspaceConflictFields(id, Object.keys(conflict.pending.fields) as WorkspaceStorageField[]);
 }
 
 export async function restoreWorkspaceConflictFields(
@@ -272,24 +261,22 @@ export async function restoreWorkspaceConflictFields(
   // Entity-level restore: merge the copy into the current workspace instead of
   // blindly overwriting whole fields, so recovering lost entities never deletes
   // newer local work.
-  const currentFields = readCurrentWorkspaceFields(Object.keys(pickedFields) as WorkspaceStorageField[]);
-  const mergedFields = mergeConflictCopyIntoCurrent(pickedFields, currentFields, conflict.conflictPaths);
   // A conflict record is an old recovery snapshot, not the current local
   // workspace. Preserve the current complete workspace before replacing any
   // field so an accidental recovery can always be undone locally.
   await createLocalSnapshot(`恢复冲突副本前 · ${conflict.detectedAt}`);
+  const currentFields = readCurrentWorkspaceFields(Object.keys(pickedFields) as WorkspaceStorageField[]);
+  const mergedFields = mergeConflictCopyIntoCurrent(pickedFields, currentFields, conflict.conflictPaths);
   setWorkspaceQueueSuppressed(true);
   try {
     await applyWorkspaceFields(mergedFields, 'restore');
   } finally {
     setWorkspaceQueueSuppressed(false);
   }
-  await queueWorkspaceFields(mergedFields, {}, {
+  await queueWorkspaceFields(mergedFields, currentFields, {
     bypassSuppression: true,
-    forceFields: [...selectedSet],
     origin: 'restore',
   });
-
   const remainingFields = Object.fromEntries(Object.entries(conflict.pending.fields).filter(([key]) => !selectedSet.has(key as WorkspaceStorageField))) as Partial<Record<WorkspaceStorageField, unknown>>;
   const remainingBaseFields = Object.fromEntries(Object.entries(conflict.pending.baseFields ?? {}).filter(([key]) => !selectedSet.has(key as WorkspaceStorageField))) as Partial<Record<WorkspaceStorageField, unknown>>;
   const remainingBaseHashes = Object.fromEntries(Object.entries(conflict.pending.baseHashes ?? {}).filter(([key]) => !selectedSet.has(key as WorkspaceStorageField))) as Partial<Record<WorkspaceStorageField, string>>;
@@ -309,20 +296,25 @@ export async function restoreWorkspaceAlternate(recoveryId: string): Promise<voi
   const record = await readWorkspaceAlternate(recoveryId);
   if (!record) throw new Error('这条备选版本已不存在。');
   const field = record.field as WorkspaceStorageField;
+  await createLocalSnapshot(`恢复备选版本前 · ${record.resolvedAt}`);
   const current = readCurrentWorkspaceFields([field]);
   if (!(field in current)) throw new Error('该备选版本涉及的数据类型暂不支持找回。');
-  const result = applyWorkspaceAlternateToField(current[field], record.path, record.localValue);
+  const currentValue = current[field];
+  const result = field === 'nodes' && record.graphRecovery && Array.isArray(currentValue)
+    ? { ok: true as const, value: [
+      ...currentValue,
+      ...record.graphRecovery.nodes.filter((node) => !currentValue.some((existing) => existing.id === node.id)),
+    ] }
+    : applyWorkspaceAlternateToField(currentValue, record.path, record.localValue);
   if (!result.ok) throw new Error(result.reason);
-  await createLocalSnapshot(`恢复备选版本前 · ${record.resolvedAt}`);
   setWorkspaceQueueSuppressed(true);
   try {
     await applyWorkspaceFields({ [field]: result.value }, 'restore');
   } finally {
     setWorkspaceQueueSuppressed(false);
   }
-  await queueWorkspaceFields({ [field]: result.value }, {}, {
+  await queueWorkspaceFields({ [field]: result.value }, current, {
     bypassSuppression: true,
-    forceFields: [field],
     origin: 'restore',
   });
   await removeWorkspaceAlternate(recoveryId);
@@ -339,7 +331,7 @@ export async function discardWorkspaceConflict(id: string): Promise<void> {
   const conflicts = await listWorkspaceConflicts();
   const conflict = conflicts.find((item) => item.id === id);
   if (!conflict) return;
-  if (conflict.status === 'active') await markWorkspaceConflictResolved(id, 'current');
+  if (isActiveWorkspaceConflict(conflict)) await markWorkspaceConflictResolved(id, 'current');
   else return;
   window.dispatchEvent(new CustomEvent(WORKSPACE_QUEUE_EVENT));
 }
@@ -350,7 +342,7 @@ export async function discardResolvedWorkspaceConflict(id: string): Promise<void
   const conflicts = await listWorkspaceConflicts();
   const conflict = conflicts.find((item) => item.id === id);
   if (!conflict) return;
-  if (conflict.status === 'active') {
+  if (isActiveWorkspaceConflict(conflict)) {
     throw new Error('这是待处理冲突，请先在同步面板中确认保留哪一端，再清理副本。');
   }
   const removed = await deleteResolvedWorkspaceConflict(id);

@@ -1,22 +1,30 @@
-import React, { useState } from 'react';
-import { Cloud, Download, History, RotateCcw } from 'lucide-react';
-import type { WorkspaceSnapshot } from '@/services/workspaceBackup';
+import React, { useEffect, useState } from 'react';
+import { Cloud, Download, History, RotateCcw, Trash2 } from 'lucide-react';
+import type { WorkspaceRecoveryPoint } from '@/services/workspacePoints';
 import {
+  AUTO_SNAPSHOT_SETTINGS_EVENT,
   describeAutoSnapshotInterval,
   readAutoSnapshotIntervalMinutes,
   saveAutoSnapshotIntervalMinutes,
 } from '@/services/workspaceSnapshotSettings';
 
 interface WorkspaceTimePointsProps {
-  snapshots: WorkspaceSnapshot[];
+  snapshots: WorkspaceRecoveryPoint[];
+  /** Cloud mode lists the shared recovery points; local mode lists this device only. */
+  mode?: 'cloud' | 'local';
+  /** Optional line under the description, e.g. why cloud sync is unavailable. */
+  notice?: string | null;
   restoring: boolean;
   onCreate: () => Promise<void>;
-  onRestore: (snapshot: WorkspaceSnapshot) => Promise<void> | void;
-  onExport: (snapshot: WorkspaceSnapshot) => Promise<void> | void;
+  onRestore: (snapshot: WorkspaceRecoveryPoint) => Promise<void> | void;
+  onExport: (snapshot: WorkspaceRecoveryPoint) => Promise<void> | void;
+  onDelete?: (snapshot: WorkspaceRecoveryPoint) => Promise<void> | void;
   /** Cloud daily recovery point dates (newest first). Null while loading. */
   cloudDates?: string[] | null;
   cloudError?: string | null;
   onCloudRestore?: (date: string) => Promise<void> | void;
+  /** Optional cloud-aware interval save; returns an error message or null. */
+  onSaveInterval?: (minutes: number) => Promise<string | null> | string | null;
 }
 
 type IntervalUnit = 'minute' | 'hour' | 'day';
@@ -74,8 +82,21 @@ function formatCloudDate(date: string): string {
   return `${year}年${Number(month)}月${Number(day)}日`;
 }
 
+function describePointMeta(point: WorkspaceRecoveryPoint, mode: 'cloud' | 'local'): string {
+  const parts = [describeReason(point.reason)];
+  const size = formatPointSize(point.storedBytes);
+  if (size) parts.push(size);
+  if (mode === 'cloud' && point.deviceName) parts.push(`来自 ${point.deviceName}`);
+  if (point.syncState === 'pending') parts.push('待同步');
+  if (point.cloudRejected) parts.push('云端未保留 · 仅本机');
+  else if (point.syncState === 'local' && mode === 'cloud') parts.push('仅本机');
+  if (point.isCheckpoint) parts.push('保留中');
+  return parts.join(' · ');
+}
+
 const WorkspaceTimePoints: React.FC<WorkspaceTimePointsProps> = ({
-  snapshots, restoring, onCreate, onRestore, onExport, cloudDates, cloudError, onCloudRestore,
+  snapshots, mode = 'local', notice, restoring, onCreate, onRestore, onExport, onDelete,
+  cloudDates, cloudError, onCloudRestore, onSaveInterval,
 }) => {
   const [creating, setCreating] = useState(false);
   const initialInterval = splitInterval(readAutoSnapshotIntervalMinutes());
@@ -85,6 +106,18 @@ const WorkspaceTimePoints: React.FC<WorkspaceTimePointsProps> = ({
   const [intervalError, setIntervalError] = useState<string | null>(null);
   const [intervalNotice, setIntervalNotice] = useState<string | null>(null);
   const ordered = [...snapshots].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+
+  useEffect(() => {
+    const refresh = () => {
+      const minutes = readAutoSnapshotIntervalMinutes();
+      setSavedMinutes(minutes);
+      const next = splitInterval(minutes);
+      setIntervalValue(String(next.value));
+      setIntervalUnit(next.unit);
+    };
+    window.addEventListener(AUTO_SNAPSHOT_SETTINGS_EVENT, refresh);
+    return () => window.removeEventListener(AUTO_SNAPSHOT_SETTINGS_EVENT, refresh);
+  }, []);
 
   const handleCreate = async () => {
     if (creating) return;
@@ -96,7 +129,7 @@ const WorkspaceTimePoints: React.FC<WorkspaceTimePointsProps> = ({
     }
   };
 
-  const handleSaveInterval = () => {
+  const handleSaveInterval = async () => {
     const raw = intervalValue.trim();
     const value = Number(raw);
     if (raw === '' || !Number.isFinite(value) || !Number.isInteger(value) || value <= 0) {
@@ -105,7 +138,9 @@ const WorkspaceTimePoints: React.FC<WorkspaceTimePointsProps> = ({
       return;
     }
     const minutes = value * UNIT_MINUTES[intervalUnit];
-    const error = saveAutoSnapshotIntervalMinutes(minutes);
+    const error = onSaveInterval
+      ? await onSaveInterval(minutes)
+      : saveAutoSnapshotIntervalMinutes(minutes);
     if (error) {
       setIntervalNotice(null);
       setIntervalError(error);
@@ -122,6 +157,7 @@ const WorkspaceTimePoints: React.FC<WorkspaceTimePointsProps> = ({
         <div className="tl-timepoints-heading">
           <span className="tl-timepoints-title"><History size={15} />时间点恢复</span>
           <p className="tl-timepoints-desc">选一个时间点，把项目、日程、复习、知识、白板、复盘全部一次还原到当时的样子。恢复前会自动保存当前状态，可再还原回来。</p>
+          {notice && <p className="tl-timepoints-cloud-note">{notice}</p>}
         </div>
         <button type="button" className="tl-timepoints-save" disabled={creating || restoring} onClick={() => void handleCreate()}>
           {creating ? '保存中…' : '保存当前为恢复点'}
@@ -145,7 +181,7 @@ const WorkspaceTimePoints: React.FC<WorkspaceTimePointsProps> = ({
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               event.preventDefault();
-              handleSaveInterval();
+              void handleSaveInterval();
             }
           }}
         />
@@ -163,46 +199,52 @@ const WorkspaceTimePoints: React.FC<WorkspaceTimePointsProps> = ({
           ))}
         </select>
         <span>自动保存一次</span>
-        <button type="button" className="tl-timepoint-restore tl-timepoints-setting-save" onClick={handleSaveInterval}>保存间隔</button>
+        <button type="button" className="tl-timepoint-restore tl-timepoints-setting-save" onClick={() => void handleSaveInterval()}>保存间隔</button>
       </div>
       {intervalError && <p className="tl-timepoints-setting-error" role="alert">{intervalError}</p>}
       {intervalNotice && <p className="tl-timepoints-setting-ok">{intervalNotice}</p>}
       {ordered.length === 0
         ? <p className="tl-timepoints-empty">还没有可用的恢复点。系统每 {describeAutoSnapshotInterval(savedMinutes)}自动保存一次，现在也可以先手动保存一个。</p>
         : <ol className="tl-timepoints-list">
-          {ordered.map((snapshot) => {
-            const size = formatPointSize(snapshot.storedBytes);
-            return (
-              <li key={snapshot.id} className="tl-timepoint">
-                <span className="tl-timepoint-dot" aria-hidden="true" />
-                <div className="tl-timepoint-body">
-                  <strong className="tl-timepoint-time">{formatPointTime(snapshot.createdAt)}</strong>
-                  <span className="tl-timepoint-meta">
-                    {describeReason(snapshot.reason)}{size ? ` · ${size}` : ''}{snapshot.isCheckpoint ? ' · 保留中' : ''}
-                  </span>
-                </div>
-                <div className="tl-timepoint-actions">
+          {ordered.map((snapshot) => (
+            <li key={snapshot.id} className="tl-timepoint">
+              <span className="tl-timepoint-dot" aria-hidden="true" />
+              <div className="tl-timepoint-body">
+                <strong className="tl-timepoint-time">{formatPointTime(snapshot.createdAt)}</strong>
+                <span className="tl-timepoint-meta">{describePointMeta(snapshot, mode)}</span>
+              </div>
+              <div className="tl-timepoint-actions">
+                <button
+                  type="button"
+                  className="tl-timepoint-export"
+                  title="把此时间点导出为备份文件留存"
+                  disabled={restoring}
+                  onClick={() => void onExport(snapshot)}
+                >
+                  <Download size={13} />导出
+                </button>
+                <button
+                  type="button"
+                  className="tl-timepoint-restore"
+                  disabled={restoring}
+                  onClick={() => void onRestore(snapshot)}
+                >
+                  <RotateCcw size={13} />恢复到此时间点
+                </button>
+                {onDelete && (
                   <button
                     type="button"
-                    className="tl-timepoint-export"
-                    title="把此时间点导出为备份文件留存"
+                    className="tl-timepoint-export tl-timepoint-delete"
+                    title={mode === 'cloud' ? '删除此恢复点（同账号设备会同步移除）' : '删除此恢复点'}
                     disabled={restoring}
-                    onClick={() => void onExport(snapshot)}
+                    onClick={() => void onDelete(snapshot)}
                   >
-                    <Download size={13} />导出
+                    <Trash2 size={13} />删除
                   </button>
-                  <button
-                    type="button"
-                    className="tl-timepoint-restore"
-                    disabled={restoring}
-                    onClick={() => void onRestore(snapshot)}
-                  >
-                    <RotateCcw size={13} />恢复到此时间点
-                  </button>
-                </div>
-              </li>
-            );
-          })}
+                )}
+              </div>
+            </li>
+          ))}
         </ol>}
       {onCloudRestore && (
         <div className="tl-cloud-points" aria-label="云端恢复点">

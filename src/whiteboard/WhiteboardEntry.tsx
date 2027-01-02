@@ -11,11 +11,11 @@ const WhiteboardWorkspace = lazy(() => {
   return import('./WhiteboardWorkspace');
 });
 
-export default function WhiteboardEntry() {
+export default function WhiteboardEntry({ onCanvasChange }: { onCanvasChange?: (open: boolean) => void } = {}) {
   return (
     <ViewErrorBoundary viewName="白板">
       <Suspense fallback={<p role="status">正在加载白板工具…</p>}>
-        <WhiteboardWorkspace />
+        <WhiteboardWorkspace onCanvasChange={onCanvasChange} />
       </Suspense>
     </ViewErrorBoundary>
   );

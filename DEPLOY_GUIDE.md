@@ -151,6 +151,13 @@ R2 保存可选的每日完整恢复点和月度归档。`/api/mind-map-files/{d
 - `/api/workspace-history/{YYYY-MM-DD}`：支持 GET、HEAD、PUT，对应对象键 `users/{userId}/workspace-history/{date}.json`。PUT 使用 ETag 条件写入，多设备冲突返回 409。
 - 客户端在当天首次完成云端校验后写入一次完整工作区快照；「时间点恢复 → 云端恢复点」读取日期列表，可按天恢复，恢复前仍会创建本机安全快照。
 
+共享恢复点 API（手动、自动、恢复前保存的恢复点，同账号多设备共用）：
+
+- `GET /api/workspace-points`：列出当前账号的恢复点元数据（按时间倒序）。
+- `/api/workspace-points/{id}`：支持 GET、PUT、DELETE。PUT 提交 `{ version: 1, meta, chunks }`，按内容指纹和可读性去重。与同一 ID 的内容不一致返回 409，保留策略不接纳时返回 422，客户端保留本机副本。新备份各有独立的 R2 数据对象，只有 ETag 条件写索引成功才确认保存。旧分块继续可读，自动负载清理只处理从索引退役的新对象。单个 PUT 最大 10 MiB。
+- `/api/workspace-settings`：GET/PUT `{ "autoSnapshotIntervalMinutes": 5..10080 }`，按账号共享自动恢复间隔。PUT 携带 GET 返回的 ETag，首次创建用 `If-None-Match: *`。共享恢复点及其设置请求须携带与登录会话一致的 `X-SmartLine-Account`。
+- 未登录返回 401，未绑定 R2 返回 503，跨站写请求返回 403。
+
 月度归档 API 路径为 `/api/archives/{YYYY-MM}`，支持 GET、HEAD、PUT：
 
 - 必须有有效 GitHub session；
@@ -162,6 +169,14 @@ R2 保存可选的每日完整恢复点和月度归档。`/api/mind-map-files/{d
 
 两类 R2 对象都按 GitHub 用户 ID 隔离、最大 10 MiB，并使用 ETag 条件写入避免设备间静默覆盖。R2 不是 Liveblocks 的替代品，也不是逐笔实时日志。
 
+### 统一工作区服务端提交预发布
+
+使用独立 D1 并绑定为 `WORKSPACE_SYNC_DB`，在该库应用 [0004_workspace_sync.sql](migrations/0004_workspace_sync.sql)。前端预览构建设置 `VITE_WORKSPACE_SERVER_SYNC=true`，后端使用 `WORKSPACE_SYNC_ROOMS` 指定逗号分隔的已初始化统一房间 ID（仅支持 `workspace-gh_<GitHub ID>-<房间号>`）。未列入的房间继续使用原有连接方式。预览使用独立 Liveblocks 项目和 D1，同一套授权仍可用于笔记等独立房间。
+
+加入名单前先安排短时暂停编辑，补传各端离线队列并导出源房间备份。入列后的授权将该 Liveblocks 房间设为浏览器只读，旧客户端已有的写令牌应先失效，尤其要确认不存在仍可写入的公开兼容连接。第一个新版连接从该房间原子导入一次。之后 D1 才是工作区的权威数据源，Liveblocks 用于通知，客户端还会定期检查版本。两台设备都验证过补传与恢复后再扩大名单。
+
+排查时从名单移除已迁移房间会暂停提交，同时保留 D1 数据。回滚前端不能使旧 Liveblocks 副本重新成为权威，恢复服务时应保留 D1 并恢复原名单。
+
 ## 7. 回滚
 
 静态版本回滚前先确认旧版本支持当前 `schemaVersion`。如果云端由更高版本写入，旧客户端会拒绝连接，这是保护行为，不应绕过。
@@ -171,7 +186,7 @@ R2 保存可选的每日完整恢复点和月度归档。`/api/mind-map-files/{d
 1. 暂停多设备编辑；
 2. 从当前版本导出完整备份；
 3. 保留当前 Pages deployment；
-4. 验证待回滚版本支持当前 schema 11（当前客户端支持 1–11）；任何只支持 schema 10 或更早版本的客户端都不能写入已升级的生产工作区；
+4. 验证待回滚版本支持当前 schema 12，并能访问该工作区当前使用的提交方式；
 5. 回滚静态部署但不删除 Liveblocks 数据或可选的 R2 归档；
 6. 登录、hydrate、离线队列和导出全部验证后恢复使用。
 

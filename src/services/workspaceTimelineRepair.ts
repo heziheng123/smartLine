@@ -298,6 +298,27 @@ export function timelineBlocksNeedRepair(plan: TimelineBlocksRepairPlan): boolea
   return plan.assignments.some((assignment) => assignment.action !== 'keep');
 }
 
+/**
+ * Cheap O(blocks) structural screen used on the hot sync path. It only
+ * answers "could a repair plan change anything?" (missing/invalid ids or a
+ * duplicate id inside the same task) using a Set — it never hashes or clones
+ * blocks. Building the full plan hashes every block sequentially and must stay
+ * reserved for the rare case where this screen actually fires.
+ */
+export function timelineBlocksHaveStructuralIssue(backup: WorkspaceBackup): boolean {
+  for (const task of backup.timeline.tasks) {
+    const blocks = Array.isArray(task.blocks) ? task.blocks : [];
+    const seen = new Set<string>();
+    for (const block of blocks) {
+      const id = (block as { id?: unknown } | null)?.id;
+      if (!validBlockId(id)) return true;
+      if (seen.has(id)) return true;
+      seen.add(id);
+    }
+  }
+  return false;
+}
+
 export async function prepareTimelineBlocksRepair(input: {
   workspaceId: string;
   local: WorkspaceBackup;

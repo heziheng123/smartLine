@@ -236,13 +236,26 @@ export function normalizeTimelineData(value: unknown): TimelineData & { lifeStag
     ? value as Partial<TimelineData>
     : {};
   const tasks = Array.isArray(data.tasks) ? data.tasks.filter(isValidTask).map(normalizeTimelineTask) : [];
+  const taskById = new Map(tasks.map((task) => [task.id, task]));
+  // `groups[].children` may be stored as `{ id }` references (cloud storage
+  // projection) instead of full task copies; resolve them against `tasks`.
+  const resolveChild = (child: unknown): unknown => {
+    if (child && typeof child === 'object' && !Array.isArray(child)) {
+      const record = child as Record<string, unknown>;
+      const keys = Object.keys(record);
+      if (keys.length === 1 && keys[0] === 'id' && typeof record.id === 'string') {
+        return taskById.get(record.id) ?? child;
+      }
+    }
+    return child;
+  };
   const groups = Array.isArray(data.groups)
     ? data.groups
       .filter(isValidGroup)
       .map((group) => {
         const fallbackDate = todayStr();
         const children = Array.isArray(group.children)
-          ? group.children.filter(isValidTask).map((child) => ({
+          ? group.children.map(resolveChild).filter(isValidTask).map((child) => ({
             ...normalizeTimelineTask(child),
             groupId: group.id,
           }))

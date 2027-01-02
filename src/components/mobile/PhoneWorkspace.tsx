@@ -68,6 +68,7 @@ interface PhoneWorkspaceProps {
   onAddProject: () => void;
   onOpenProject: (taskId: string, blockId?: string) => void;
   onOpenFullView: () => void;
+  onReviewOpenChange?: (open: boolean) => void;
 }
 
 interface PhoneHeaderProps {
@@ -176,8 +177,6 @@ const PhoneProjectView: React.FC<PhoneWorkspaceProps> = ({ tasks, groups, onAddP
         eyebrow="项目执行"
         title="项目规划"
         subtitle={`${tasks.filter((task) => !task.completed).length} 个进行中项目`}
-        onPrimaryAction={onAddProject}
-        primaryLabel="新建项目"
         onOpenFullView={onOpenFullView}
       />
       <div className="phone-segmented" role="tablist" aria-label="项目筛选">
@@ -214,6 +213,9 @@ const PhoneProjectView: React.FC<PhoneWorkspaceProps> = ({ tasks, groups, onAddP
         })}
         {rows.length === 0 && <EmptyCard icon={<FolderKanban size={20} />} title="这里还没有项目" detail="新建项目后，可以在手机上查看进度、下一步和关键日期。" />}
       </div>
+      <button type="button" className="phone-fab" onClick={onAddProject} aria-label="新建项目" title="新建项目">
+        <Plus size={24} />
+      </button>
     </section>
   );
 };
@@ -222,13 +224,18 @@ type PhoneScheduleEntry =
   | { kind: 'item'; value: ScheduledItem }
   | { kind: 'block'; value: TimeBlock };
 
-const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({
-  tasks, groups, onOpenProject, onOpenFullView, dailyNavigation, dailyWeekReturnContext,
+const PhoneTodayView: React.FC<PhoneWorkspaceProps & { onReviewOpenChange?: (open: boolean) => void }> = ({
+  tasks, groups, onOpenProject, onOpenFullView, dailyNavigation, dailyWeekReturnContext, onReviewOpenChange,
   dailyDate: selectedDate, today, onSelectDailyDate, onEditMilestone,
 }) => {
+  const [quickOpen, setQuickOpen] = useState(false);
   const [quickTitle, setQuickTitle] = useState('');
+  const [quickSlot, setQuickSlot] = useState<TimeSlot>('morning');
+  const [quickDuration, setQuickDuration] = useState(30);
   const clock = usePlanningClock(selectedDate === today);
   const [review, setReview] = useState<{ date: string; mode: 'today' | 'archive' } | null>(null);
+  useEffect(() => { onReviewOpenChange?.(review !== null); }, [review, onReviewOpenChange]);
+  useEffect(() => () => onReviewOpenChange?.(false), [onReviewOpenChange]);
   useEffect(() => {
     if (dailyNavigation?.panel === 'review') setReview({ date: dailyNavigation.date, mode: 'today' });
   }, [dailyNavigation]);
@@ -264,6 +271,27 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({
   const plannedMinutes = day.items.reduce((sum, item) => sum + (item.duration ?? 30), 0)
     + preciseMinutesInSlot(day.blocks, { startHour: 0, endHour: 24 });
   const dueReviews = reviewTasks.filter((task) => !task.isArchived && !task.isCompleted && task.dueDate <= selectedDate).length;
+  const overdueReviews = reviewTasks.filter((task) => !task.isArchived && !task.isCompleted && task.dueDate < selectedDate).length;
+  const heroProgress = entries.length === 0 ? 0 : completed / entries.length;
+
+  const slotOfEntry = (entry: PhoneScheduleEntry): TimeSlot => {
+    if (entry.kind === 'item') return entry.value.timeSlot;
+    const hour = Number(entry.value.startTime.slice(0, 2));
+    return slotConfigs.find((slot) => hour >= slot.startHour && hour < slot.endHour)?.slot ?? 'morning';
+  };
+  const describeEntry = (entry: PhoneScheduleEntry) => {
+    const detail = entry.kind === 'block' ? `${entry.value.startTime}—${entry.value.endTime}` : `${entry.value.duration ?? 30} 分钟`;
+    return `${SLOT_LABEL[slotOfEntry(entry)]} · ${detail}${entry.value.detail ? ` · ${entry.value.detail}` : ''}`;
+  };
+  const pending = entries.filter((entry) => !isComplete(entry));
+  const currentHour = selectedDate === today ? Number(clock.slice(0, 2)) : -1;
+  const currentSlot = currentHour >= 0 ? slotConfigs.find((slot) => currentHour >= slot.startHour && currentHour < slot.endHour) : undefined;
+  const focus = pending.find((entry) => {
+    if (!currentSlot) return false;
+    return slotOfEntry(entry) === currentSlot.slot
+      || (entry.kind === 'block' && Number(entry.value.startTime.slice(0, 2)) >= currentSlot.startHour && Number(entry.value.startTime.slice(0, 2)) < currentSlot.endHour);
+  }) ?? pending[0];
+  const focusLabel = focus && currentSlot && slotOfEntry(focus) === currentSlot.slot ? '现在要做的' : '下一项任务';
 
   const toggleEntry = async (entry: PhoneScheduleEntry) => {
     const parsed = parseSourceId(entry.value.sourceId);
@@ -298,11 +326,14 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({
       sourceId: `free-${Date.now().toString(36)}`,
       name: title,
       source: 'free',
-      timeSlot: 'morning',
-      duration: 30,
+      timeSlot: quickSlot,
+      duration: quickDuration,
     });
     setQuickTitle('');
+    setQuickOpen(false);
   };
+
+  const heroRing = 2 * Math.PI * 19;
 
   return (
     <section className="phone-page phone-page--daily" aria-label="每日安排手机视图">
@@ -311,6 +342,42 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({
         title={`${dayjs(selectedDate).format('M月D日')} · ${WEEKDAY_LABELS[dayjs(selectedDate).day()]}`}
         subtitle={`已排 ${completed}/${entries.length} 完成 · ${formatMinutes(plannedMinutes)}`}
       />
+      <div className="phone-hero" aria-label="今日总览">
+        <span className="phone-hero__ring" aria-hidden="true">
+          <svg viewBox="0 0 44 44">
+            <circle className="phone-hero__ring-track" cx="22" cy="22" r="19" />
+            <circle
+              className="phone-hero__ring-bar"
+              cx="22" cy="22" r="19"
+              strokeDasharray={heroRing}
+              strokeDashoffset={heroRing * (1 - heroProgress)}
+            />
+          </svg>
+          <strong>{completed}<i>/{entries.length}</i></strong>
+        </span>
+        <div className="phone-hero__copy">
+          <strong>{entries.length > 0 && completed === entries.length ? '今日安排全部完成 🎉' : `还剩 ${entries.length - completed} 项待完成`}</strong>
+          <span>已排 {formatMinutes(plannedMinutes)}{backlog.length ? ` · ${backlog.length} 项待安排` : ''}</span>
+          <div className="phone-hero__stats">
+            <div><strong>{entries.length}</strong><span>今日任务</span></div>
+            <div><strong>{dueReviews}</strong><span>待复习</span></div>
+            <div><strong className={overdueReviews > 0 ? 'is-alert' : ''}>{overdueReviews}</strong><span>逾期</span></div>
+            <div><strong>{backlog.length}</strong><span>待安排</span></div>
+          </div>
+        </div>
+      </div>
+      {focus && (
+        <div className="phone-focus-card" aria-label={focusLabel}>
+          <span className="phone-focus-card__body">
+            <span className="phone-focus-card__eyebrow"><Zap size={13} />{focusLabel}</span>
+            <strong>{focus.value.name}</strong>
+            <span className="phone-focus-card__meta">{describeEntry(focus)}</span>
+          </span>
+          <button type="button" onClick={() => void toggleEntry(focus)}>
+            <Check size={16} />完成
+          </button>
+        </div>
+      )}
       <div className="phone-daily-controls">
         <div className="phone-date-control">
           <button type="button" onClick={() => onSelectDailyDate(addDays(selectedDate, -1))} aria-label="前一天"><ChevronLeft size={18} /></button>
@@ -320,19 +387,16 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({
         </div>
         <div className="phone-review-actions">
           <button type="button" onClick={onOpenFullView}><ExternalLink size={15} />拖拽排程</button>
+          <button type="button" onClick={() => setReview({ date: selectedDate, mode: 'today' })}>写复盘</button>
           <button type="button" onClick={() => setReview({ date: selectedDate, mode: 'archive' })}>所有记录</button>
           {dailyWeekReturnContext && <button type="button" onClick={() => returnToWeek(dailyWeekReturnContext)}>返回本周</button>}
         </div>
       </div>
-      <React.Suspense fallback={<p className="phone-list-empty" role="status">正在加载日程摘要…</p>}>
-        <DailyAgenda date={selectedDate} today={today} clock={selectedDate === today ? clock : undefined} navigation={dailyNavigation} onSelectDate={onSelectDailyDate}
-          onEditMilestone={onEditMilestone} onOpenReview={() => setReview({ date: selectedDate, mode: 'today' })} reviewOpen={review !== null} />
+      <React.Suspense fallback={<p className="phone-list-empty" role="status">正在加载今日事件…</p>}>
+        <DailyAgenda variant="events-only" date={selectedDate} today={today} clock={selectedDate === today ? clock : undefined}
+          active navigation={dailyNavigation} onSelectDate={onSelectDailyDate} onEditMilestone={onEditMilestone}
+          onOpenReview={() => setReview({ date: selectedDate, mode: 'today' })} reviewOpen={review !== null} />
       </React.Suspense>
-      <form className="phone-quick-add" onSubmit={submitQuickItem}>
-        <Plus size={18} />
-        <input value={quickTitle} onChange={(event) => setQuickTitle(event.target.value)} placeholder="快速添加生活事项" aria-label="快速添加生活事项" />
-        <button type="submit" disabled={!quickTitle.trim()}>添加</button>
-      </form>
       <div className="phone-schedule">
         {slotEvents.outside.length > 0 && <section className="phone-section-card" aria-label="时段外事件">
           <ScheduleEventRows events={slotEvents.outside} onSelect={selectScheduleEvent} />
@@ -373,12 +437,34 @@ const PhoneTodayView: React.FC<PhoneWorkspaceProps> = ({
           );
         })}
       </div>
-      <div className="phone-summary-grid phone-daily-summary" aria-label="当天统计">
-        <button type="button" onClick={() => onOpenFullView()}><strong>{completed}/{entries.length}</strong><span>完成</span></button>
-        <button type="button" onClick={() => onOpenFullView()}><strong>{plannedMinutes}m</strong><span>已安排</span></button>
-        <button type="button" onClick={() => onOpenFullView()}><strong>{backlog.length}</strong><span>待安排</span></button>
-        <button type="button" onClick={() => onOpenFullView()}><strong>{dueReviews}</strong><span>待复习</span></button>
-      </div>
+      <button type="button" className="phone-fab" onClick={() => { setQuickOpen(true); setQuickTitle(''); }} aria-label="快速添加事项" title="快速添加事项">
+        <Plus size={24} />
+      </button>
+      {quickOpen && (
+        <div className="phone-sheet-backdrop" role="presentation" onClick={() => setQuickOpen(false)}>
+          <form className="phone-sheet" onSubmit={submitQuickItem} onClick={(event) => event.stopPropagation()}>
+            <div className="phone-sheet__handle" />
+            <h2>快速添加事项</h2>
+            <label>事项名称
+              <input autoFocus value={quickTitle} onChange={(event) => setQuickTitle(event.target.value)} placeholder="例如：整理错题本" aria-label="事项名称" />
+            </label>
+            <div className="phone-chip-row" role="group" aria-label="选择时段">
+              {(['morning', 'afternoon', 'evening'] as TimeSlot[]).map((slot) => (
+                <button key={slot} type="button" className={quickSlot === slot ? 'is-active' : ''} onClick={() => setQuickSlot(slot)}>{SLOT_LABEL[slot]}</button>
+              ))}
+            </div>
+            <div className="phone-chip-row" role="group" aria-label="选择时长">
+              {[30, 45, 60].map((minutes) => (
+                <button key={minutes} type="button" className={quickDuration === minutes ? 'is-active' : ''} onClick={() => setQuickDuration(minutes)}>{minutes} 分钟</button>
+              ))}
+            </div>
+            <div className="phone-sheet__actions">
+              <button type="button" onClick={() => setQuickOpen(false)}>取消</button>
+              <button type="submit" className="is-primary" disabled={!quickTitle.trim()}>添加到 {dayjs(selectedDate).format('M月D日')}</button>
+            </div>
+          </form>
+        </div>
+      )}
       {review && <div className="phone-review-overlay" role="presentation"><div className="phone-review-dialog" role="dialog" aria-modal="true" aria-label="每日复盘"><React.Suspense fallback={<p className="phone-review-loading">正在加载每日复盘…</p>}><ReviewView key={review.mode} targetDate={review.date} initialMode={review.mode} onClose={() => setReview(null)} /></React.Suspense></div></div>}
     </section>
   );
@@ -407,7 +493,7 @@ const PhoneWeekView: React.FC<PhoneWorkspaceProps> = ({ tasks, groups, onOpenPro
 
   return (
     <section className="phone-page" aria-label="周矩阵手机视图">
-      <PhoneHeader eyebrow="周执行" title="本周安排" subtitle={`${monday.format('M月D日')}—${monday.add(6, 'day').format('M月D日')}`} onOpenFullView={onOpenFullView} onPrimaryAction={() => openProjectTaskCreate({ date: selectedDate })} primaryLabel="新建项目任务" />
+      <PhoneHeader eyebrow="周执行" title="本周安排" subtitle={`${monday.format('M月D日')}—${monday.add(6, 'day').format('M月D日')}`} onOpenFullView={onOpenFullView} />
       <div className="phone-week-nav">
         <button type="button" onClick={() => changeWeek(-1)} aria-label="上一周"><ChevronLeft size={18} /></button>
         <button type="button" className="phone-week-nav__range" onClick={() => { setWeekOffset(0); setSelectedDate(today); }}>回到本周</button>
@@ -440,6 +526,9 @@ const PhoneWeekView: React.FC<PhoneWorkspaceProps> = ({ tasks, groups, onOpenPro
         {selected.length === 0 && <EmptyCard icon={<CalendarDays size={20} />} title="当天没有项目任务" detail="可以新建任务，或从完整周矩阵中安排待规划任务。" />}
       </div>
       <button type="button" className="phone-backlog-card" onClick={onOpenFullView}><FolderKanban size={18} /><span><strong>{backlog.length} 项待安排</strong><small>打开完整周矩阵进行批量规划</small></span><ArrowRight size={17} /></button>
+      <button type="button" className="phone-fab" onClick={() => openProjectTaskCreate({ date: selectedDate })} aria-label="新建项目任务" title="新建项目任务">
+        <Plus size={24} />
+      </button>
     </section>
   );
 };
@@ -469,7 +558,7 @@ const PhoneReviewView: React.FC<PhoneWorkspaceProps> = ({ onOpenFullView }) => {
 
   return (
     <section className="phone-page" aria-label="艾宾浩斯复习手机视图">
-      <PhoneHeader eyebrow="学习执行" title="今日复习" subtitle={`${due.length} 轮 · 预计 ${dueMinutes} 分钟`} onOpenFullView={onOpenFullView} onPrimaryAction={onOpenFullView} primaryLabel="添加复习内容" />
+      <PhoneHeader eyebrow="学习执行" title="今日复习" subtitle={`${due.length} 轮 · 预计 ${dueMinutes} 分钟`} onOpenFullView={onOpenFullView} />
       <div className="phone-summary-grid phone-summary-grid--review">
         <button type="button"><Target size={17} /><strong>{due.length}</strong><span>待复习</span></button>
         <button type="button"><AlertTriangle size={17} /><strong>{overdue}</strong><span>逾期</span></button>
@@ -592,7 +681,7 @@ const PhoneWorkspace: React.FC<PhoneWorkspaceProps> = (props) => {
   const content = props.currentView === 'timeline'
     ? <PhoneProjectView {...props} />
     : props.currentView === 'daily-schedule'
-      ? <PhoneTodayView {...props} />
+      ? <PhoneTodayView {...props} onReviewOpenChange={props.onReviewOpenChange} />
       : props.currentView === 'week-matrix'
         ? <PhoneWeekView {...props} />
         : props.currentView === 'ebb'

@@ -1,6 +1,6 @@
 import type { WorkspaceBackup } from './workspaceBackup.ts';
 import { createEmptyLifeMapData } from '../lifeMap/data.ts';
-import { canonicalizeWorkspaceValue as canonicalize, hashWorkspaceValueDirect } from './workspaceHashCore.ts';
+import { hashWorkspaceValueDirect, jsonValuesEqual } from './workspaceHashCore.ts';
 
 export interface WorkspaceStoreReadiness {
   syncEnabled?: boolean;
@@ -48,9 +48,10 @@ export function assertWorkspaceSchemaSupported(
   const metadata = root.metadata && typeof root.metadata === 'object'
     ? root.metadata as Record<string, unknown>
     : {};
-  const schemaVersion = typeof metadata.schemaVersion === 'number'
-    ? metadata.schemaVersion
-    : 0;
+  const schemaVersion = Math.max(
+    typeof metadata.schemaVersion === 'number' ? metadata.schemaVersion : 0,
+    typeof metadata.minimumWriterSchemaVersion === 'number' ? metadata.minimumWriterSchemaVersion : 0,
+  );
   if (schemaVersion > supportedVersion) {
     throw new Error(`云端工作区由更新版本的应用创建（数据版本 ${schemaVersion}），当前版本仅支持到 ${supportedVersion}。请先更新应用，已阻止连接以避免覆盖数据。`);
   }
@@ -197,7 +198,9 @@ export function buildUnifiedRoomCandidates(
 }
 
 export function workspaceValuesEqual(left: unknown, right: unknown): boolean {
-  return JSON.stringify(canonicalize(left)) === JSON.stringify(canonicalize(right));
+  // Reference-identical and structurally equal values return immediately;
+  // canonicalized copies are never allocated on this hot path.
+  return jsonValuesEqual(left, right);
 }
 
 /** A later successful full-workspace verification turns an unresolved conflict
@@ -463,11 +466,17 @@ export function filterConflictingLeaves(
       if (!blockedEntities.has(id)) return record;
       const remoteEntity = remoteById.get(id);
       if (!remoteEntity) return record;
-      const propertyPaths = pathsForField
+      const parsedPaths = pathsForField
         .map(parseWorkspaceConflictPath)
-        .filter((parsed) => parsed.entityId === id && parsed.property && !parsed.isOrder);
-      // No property paths => entity-level conflict: the whole entity yields.
-      if (propertyPaths.length === 0) return remoteEntity;
+        .filter((parsed) => parsed.entityId === id);
+      // An entity-level conflict (no property) yields the whole entity.
+      if (parsedPaths.some((parsed) => !parsed.property)) return remoteEntity;
+      const propertyPaths = parsedPaths.filter((parsed) => parsed.property && !parsed.isOrder);
+      // Only a nested list-order conflict (`tasks[t].blocks.$order`): the
+      // three-way merge already applied the remote order while keeping the
+      // entity's clean local edits, so keep the merged entity instead of
+      // discarding those edits by replacing it with the cloud copy.
+      if (propertyPaths.length === 0) return record;
       let result: Record<string, unknown> = { ...record };
       for (const parsed of propertyPaths) {
         const remoteLeaf = readWorkspacePathValue(remoteEntity, parsed.property);
@@ -503,6 +512,7 @@ export interface WorkspaceMergeAlternate {
   localHash: string;
   remoteHash: string;
   resolution: 'remote-current';
+  graphRecovery?: { side: 'local' | 'remote'; nodes: Record<string, unknown>[] };
 }
 
 interface RawWorkspaceMergeAlternate {
@@ -510,6 +520,7 @@ interface RawWorkspaceMergeAlternate {
   baseValue: unknown;
   localValue: unknown;
   remoteValue: unknown;
+  graphRecovery?: WorkspaceMergeAlternate['graphRecovery'];
 }
 
 interface ThreeWayMergeResult {
@@ -542,32 +553,42 @@ function mergeWorkspaceValue(
     const localMoved = !workspaceValuesEqual(order(local), baseOrder);
     const remoteMoved = !workspaceValuesEqual(order(remote), baseOrder);
     const orderConflict = localMoved && remoteMoved && !workspaceValuesEqual(order(local), order(remote));
-    const primary = localMoved && !remoteMoved ? local : remote;
+    // Preserve one-sided moves. For concurrent insertions into an otherwise
+    // unchanged order, choose the same primary sequence on both devices.
+    const localSequence = JSON.stringify(local.map(entityId));
+    const remoteSequence = JSON.stringify(remote.map(entityId));
+    const primary = localMoved && !remoteMoved
+      || !localMoved && !remoteMoved && localSequence < remoteSequence ? local : remote;
     const secondary = (primary === local ? remote : local).map((item) => entityId(item)!);
     const baseIds = [...new Set(primary.map((item) => entityId(item)!))];
     const knownIds = new Set(baseIds);
-    // O(n) single-pass placement: group missing ids by their next neighbour,
-    // then sweep once. No indexOf/splice per insertion.
+    // O(n) single-pass placement: group missing ids by their next surviving
+    // neighbour, then sweep once. Insertions are anchored to the nearest id
+    // that still exists in `primary`, so an inserted entity whose successor was
+    // deleted concurrently keeps its position instead of falling to the end
+    // (and both merge directions agree on the same order).
     const pendingByAnchor = new Map<string | undefined, string[]>();
     const primarySet = new Set(baseIds);
+    let nearestPrimaryAfter: string | undefined;
     for (let index = secondary.length - 1; index >= 0; index--) {
       const id = secondary[index]!;
-      if (knownIds.has(id)) continue;
-      const nextId = secondary[index + 1];
-      const anchor: string | undefined = nextId !== undefined && primarySet.has(nextId) ? nextId : undefined;
-      const list = pendingByAnchor.get(anchor);
-      if (list) list.unshift(id);
-      else pendingByAnchor.set(anchor, [id]);
-      knownIds.add(id);
+      if (!knownIds.has(id)) {
+        const anchor = nearestPrimaryAfter;
+        const list = pendingByAnchor.get(anchor);
+        if (list) list.push(id);
+        else pendingByAnchor.set(anchor, [id]);
+        knownIds.add(id);
+      }
+      if (primarySet.has(id)) nearestPrimaryAfter = id;
     }
     const orderedIds: string[] = [];
     for (const id of baseIds) {
       const waiting = pendingByAnchor.get(id);
-      if (waiting) orderedIds.push(...waiting);
+      if (waiting) orderedIds.push(...waiting.reverse());
       orderedIds.push(id);
     }
     const tail = pendingByAnchor.get(undefined);
-    if (tail) orderedIds.push(...tail);
+    if (tail) orderedIds.push(...tail.reverse());
     for (const id of baseById.keys()) if (!knownIds.has(id)) orderedIds.push(id);
     const merged: unknown[] = [];
     const conflicts: string[] = orderConflict ? [`${path}.$order`] : [];
@@ -625,7 +646,6 @@ function keepGraphSubtreeDeletions(
   const baseById = new Map(base.map((node) => [entityId(node)!, node]));
   const remoteById = new Map(remote.map((node) => [entityId(node)!, node]));
   const deleted = new Set(base.map((node) => entityId(node)!).filter((id) => !localIds.has(id)));
-  if (deleted.size === 0) return result;
 
   // A concurrent cloud edit must not turn a locally deleted descendant into a
   // new root. Keep changed remote values in the existing conflict recovery log.
@@ -642,15 +662,82 @@ function keepGraphSubtreeDeletions(
   }
   const alternates = [...result.alternates];
   const conflicts = [...result.conflicts];
+  const recoveryBranch = (
+    start: string,
+    source: Map<string, Record<string, unknown>>,
+    unavailable: ReadonlySet<string>,
+  ): Record<string, unknown>[] => {
+    const roots = new Set([start]);
+    let parent = source.get(start)?.parentId;
+    while (typeof parent === 'string' && unavailable.has(parent) && !roots.has(parent)) {
+      roots.add(parent);
+      parent = source.get(parent)?.parentId;
+    }
+    const children = new Map<string, string[]>();
+    for (const [id, node] of source) {
+      if (typeof node.parentId !== 'string' || !unavailable.has(id)) continue;
+      const siblings = children.get(node.parentId) ?? [];
+      siblings.push(id);
+      children.set(node.parentId, siblings);
+    }
+    const branch = [...roots];
+    for (const id of branch) {
+      for (const child of children.get(id) ?? []) {
+        if (roots.has(child)) continue;
+        roots.add(child);
+        branch.push(child);
+      }
+    }
+    return branch.flatMap((id) => {
+      const node = source.get(id);
+      return node ? [node] : [];
+    });
+  };
   for (const id of deleted) {
     const remoteNode = remoteById.get(id);
     if (!remoteNode || workspaceValuesEqual(remoteNode, baseById.get(id))) continue;
     const path = `nodes[${id}]`;
-    if (alternates.some((alternate) => alternate.path === path)) continue;
-    alternates.push({ path, baseValue: baseById.get(id), localValue: undefined, remoteValue: remoteNode });
-    conflicts.push(path);
+    const graphRecovery = { side: 'remote' as const, nodes: recoveryBranch(id, remoteById, deleted) };
+    const previous = alternates.find((alternate) => alternate.path === path);
+    if (previous) previous.graphRecovery = graphRecovery;
+    else {
+      alternates.push({ path, baseValue: baseById.get(id), localValue: undefined, remoteValue: remoteNode, graphRecovery });
+      conflicts.push(path);
+    }
   }
-  return { ...result, value: result.value.filter((node) => !deleted.has(entityId(node)!)), conflicts, alternates };
+  const localById = new Map(local.map((node) => [entityId(node)!, node]));
+  const remotelyDeleted = new Set([...baseById.keys()].filter((id) => !remoteById.has(id)));
+  for (const node of local) {
+    const id = entityId(node)!;
+    let parent = node.parentId;
+    const visited = new Set([id]);
+    while (typeof parent === 'string' && !visited.has(parent)) {
+      if (remotelyDeleted.has(parent)) {
+        remotelyDeleted.add(id);
+        break;
+      }
+      visited.add(parent);
+      parent = localById.get(parent)?.parentId;
+    }
+  }
+  for (const id of remotelyDeleted) {
+    const localNode = localById.get(id);
+    if (!localNode || workspaceValuesEqual(localNode, baseById.get(id))) continue;
+    const path = `nodes[${id}]`;
+    const graphRecovery = { side: 'local' as const, nodes: recoveryBranch(id, localById, remotelyDeleted) };
+    const previous = alternates.find((alternate) => alternate.path === path);
+    if (previous) previous.graphRecovery = graphRecovery;
+    else {
+      alternates.push({ path, baseValue: baseById.get(id), localValue: localNode, remoteValue: undefined, graphRecovery });
+      conflicts.push(path);
+    }
+  }
+  return {
+    ...result,
+    value: result.value.filter((node) => !deleted.has(entityId(node)!) && !remotelyDeleted.has(entityId(node)!)),
+    conflicts,
+    alternates,
+  };
 }
 
 export function mergeWorkspaceFieldChanges(
@@ -749,37 +836,55 @@ export function mergePendingWorkspaceMigrationFields(
 }
 
 let hashWorker: Worker | null = null;
-let hashWorkerDisabled = false;
+/** True only when this browser cannot run module workers at all. */
+let hashWorkerUnavailable = false;
+let hashWorkerTimeouts = 0;
 let nextHashId = 0;
+const HASH_WORKER_JOB_TIMEOUT_MS = 10_000;
+const HASH_WORKER_MAX_TIMEOUTS = 2;
 const hashJobs = new Map<number, { value: unknown; resolve: (hash: string) => void; timer: number }>();
 
-function disableHashWorker(): void {
-  hashWorkerDisabled = true;
-  hashWorker?.terminate();
+/** Resolves one job on the main thread without touching the worker or other jobs. */
+function settleHashJobDirectly(id: number): void {
+  const job = hashJobs.get(id);
+  if (!job) return;
+  hashJobs.delete(id);
+  window.clearTimeout(job.timer);
+  void hashWorkspaceValueDirect(job.value).then(job.resolve);
+}
+
+/**
+ * Drops the current worker so a later call creates a fresh one. Pending jobs
+ * always settle on the main thread, and the worker path is never disabled
+ * permanently: a single slow hash must not degrade every later hash.
+ */
+function resetHashWorker(fallbackPending: boolean): void {
+  const worker = hashWorker;
   hashWorker = null;
-  for (const [id, job] of hashJobs) {
-    hashJobs.delete(id);
-    window.clearTimeout(job.timer);
-    void hashWorkspaceValueDirect(job.value).then(job.resolve);
-  }
+  try { worker?.terminate(); } catch { /* worker already gone */ }
+  if (!fallbackPending) return;
+  for (const id of [...hashJobs.keys()]) settleHashJobDirectly(id);
 }
 
 function getHashWorker(): Worker | null {
-  if (hashWorkerDisabled) return null;
+  if (hashWorkerUnavailable) return null;
   if (hashWorker) return hashWorker;
   try {
-    hashWorker = new Worker(new URL('./workspaceHash.worker.ts', import.meta.url), { type: 'module' });
-    hashWorker.onmessage = (event: MessageEvent<{ id: number; hash?: string }>) => {
+    const worker = new Worker(new URL('./workspaceHash.worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (event: MessageEvent<{ id: number; hash?: string }>) => {
       const job = hashJobs.get(event.data.id);
       if (!job) return;
+      hashWorkerTimeouts = 0;
       hashJobs.delete(event.data.id);
       window.clearTimeout(job.timer);
       void (event.data.hash === undefined ? hashWorkspaceValueDirect(job.value) : Promise.resolve(event.data.hash)).then(job.resolve);
     };
-    hashWorker.onerror = disableHashWorker;
+    worker.onerror = () => resetHashWorker(true);
+    worker.onmessageerror = () => resetHashWorker(true);
+    hashWorker = worker;
   } catch {
     hashWorker = null;
-    hashWorkerDisabled = true;
+    hashWorkerUnavailable = true;
   }
   return hashWorker;
 }
@@ -790,14 +895,22 @@ export function hashWorkspaceValue(value: unknown): Promise<string> {
   if (!worker) return hashWorkspaceValueDirect(value);
   return new Promise((resolve) => {
     const id = ++nextHashId;
-    const timer = window.setTimeout(disableHashWorker, 10_000);
+    const timer = window.setTimeout(() => {
+      // Only this job falls back to the main thread; the worker stays alive.
+      // Repeated timeouts mean the worker thread is stuck, so it is replaced.
+      hashWorkerTimeouts += 1;
+      if (hashWorkerTimeouts >= HASH_WORKER_MAX_TIMEOUTS) {
+        hashWorkerTimeouts = 0;
+        resetHashWorker(true);
+        return;
+      }
+      settleHashJobDirectly(id);
+    }, HASH_WORKER_JOB_TIMEOUT_MS);
     hashJobs.set(id, { value, resolve, timer });
     try {
       worker.postMessage({ id, value });
     } catch {
-      hashJobs.delete(id);
-      window.clearTimeout(timer);
-      void hashWorkspaceValueDirect(value).then(resolve);
+      settleHashJobDirectly(id);
     }
   });
 }
@@ -924,15 +1037,25 @@ export function applyWorkspaceAlternateToField(
   let parent: unknown = null;
   let lastKey: string | number | null = null;
   let node: unknown = nextRoot;
-  for (const step of steps) {
+  for (let stepIndex = 0; stepIndex < steps.length; stepIndex += 1) {
+    const step = steps[stepIndex]!;
+    const isLastStep = stepIndex === steps.length - 1;
     if (step.id === undefined) {
-      if (!node || typeof node !== 'object' || Array.isArray(node)
-        || !(step.key as string in (node as Record<string, unknown>))) {
-        return { ok: false, reason: `当前数据中找不到位置：${step.key}` };
+      const key = step.key as string;
+      if (!node || typeof node !== 'object' || Array.isArray(node)) {
+        return { ok: false, reason: `当前数据中找不到位置：${key}` };
       }
-      parent = node;
-      lastKey = step.key as string;
-      node = (node as Record<string, unknown>)[step.key as string];
+      const record = node as Record<string, unknown>;
+      if (!(key in record) || record[key] === undefined) {
+        if (isLastStep && !parsed.isOrder) {
+          if (alternateValue !== undefined) record[key] = cloneAlternateBranch(alternateValue);
+          return { ok: true, value: nextRoot };
+        }
+        return { ok: false, reason: `当前数据中找不到位置：${key}` };
+      }
+      parent = record;
+      lastKey = key;
+      node = record[key];
       continue;
     }
     if (step.key !== undefined) {
@@ -943,12 +1066,32 @@ export function applyWorkspaceAlternateToField(
     }
     if (!Array.isArray(node)) return { ok: false, reason: '当前数据中找不到对应的列表。' };
     const index = node.findIndex((item) => alternateEntityId(item) === step.id);
-    if (index < 0) return { ok: false, reason: `当前数据中已找不到记录 ${step.id}。` };
+    if (index < 0) {
+      // The entity was deleted on the other side. A deletion alternate is
+      // already satisfied; an entity-level alternate can be restored by
+      // appending the saved entity again.
+      if (isLastStep && alternateValue === undefined) return { ok: true, value: nextRoot };
+      if (isLastStep && alternateValue && typeof alternateValue === 'object' && !Array.isArray(alternateValue)) {
+        const entity = cloneAlternateBranch(alternateValue) as Record<string, unknown>;
+        if (alternateEntityId(entity) === null) entity.id = step.id;
+        node.push(entity);
+        return { ok: true, value: nextRoot };
+      }
+      return { ok: false, reason: `当前数据中已找不到记录 ${step.id}。` };
+    }
     parent = node;
     lastKey = index;
     node = node[index];
   }
   if (parent === null || lastKey === null) return { ok: false, reason: '无法识别要找回的位置。' };
+  // `undefined` records a deletion in alternate history (the local side
+  // removed the value). Restoring it removes the target instead of writing an
+  // undefined slot into the list or object.
+  if (!parsed.isOrder && alternateValue === undefined) {
+    if (Array.isArray(parent) && typeof lastKey === 'number') parent.splice(lastKey, 1);
+    else if (parent && typeof parent === 'object') delete (parent as Record<string, unknown>)[String(lastKey)];
+    return { ok: true, value: nextRoot };
+  }
   let replacement: unknown;
   if (parsed.isOrder) {
     if (!Array.isArray(node) || !Array.isArray(alternateValue)) {

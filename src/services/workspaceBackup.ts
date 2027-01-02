@@ -23,6 +23,7 @@ import {
   type WorkspaceMutationOrigin,
 } from './workspaceMutationOrigin';
 import { SUPPORTED_WORKSPACE_SCHEMA_VERSIONS, WORKSPACE_SCHEMA_VERSION } from './workspaceSchema';
+import { getWorkspaceSnapshotOwner } from './workspaceSnapshotSettings';
 
 export { SUPPORTED_WORKSPACE_SCHEMA_VERSIONS, WORKSPACE_SCHEMA_VERSION } from './workspaceSchema';
 const snapshotStorage = createScopedStorage('workspace_snapshots');
@@ -82,11 +83,37 @@ export interface WorkspaceSnapshot {
   chunks?: Partial<Record<SnapshotSection, string>>;
   isCheckpoint?: boolean;
   storedBytes?: number;
+  /** True when this entry is a cached copy of a shared cloud recovery point. */
+  mirrored?: boolean;
+  owner?: string;
+  localOriginal?: boolean;
+}
+
+export type WorkspaceSnapshotKind = 'manual' | 'auto' | 'pre-restore';
+
+export function workspaceSnapshotKind(reason: string): WorkspaceSnapshotKind {
+  if (reason === '手动恢复点') return 'manual';
+  if (reason === '自动恢复点') return 'auto';
+  return 'pre-restore';
+}
+
+/** Stable content identity for a snapshot: section hashes without the volatile
+ * header (export time, revision, device id), so identical workspace content
+ * taken on different devices or times shares one fingerprint. */
+export function workspaceSnapshotFingerprint(chunks: Partial<Record<SnapshotSection, string>> | undefined): string {
+  if (!chunks) return '';
+  return Object.entries(chunks)
+    .filter((entry): entry is [string, string] => (
+      entry[0] !== 'header' && typeof entry[1] === 'string' && entry[1].length > 0
+    ))
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([section, hash]) => `${section}:${hash}`)
+    .join('|');
 }
 
 export type SnapshotSection = 'header' | 'timeline' | 'lifeMap' | 'ebb' | 'graph' | 'daily' | 'settings' | 'mindMap' | 'whiteboards' | 'reviews';
 
-interface SnapshotChunk {
+export interface WorkspaceSnapshotChunk {
   encoding: 'gzip' | 'json';
   data: string;
   rawBytes: number;
@@ -598,7 +625,7 @@ async function hashText(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function compressText(value: string): Promise<SnapshotChunk> {
+async function compressText(value: string): Promise<WorkspaceSnapshotChunk> {
   const raw = new TextEncoder().encode(value);
   if (typeof CompressionStream === 'undefined') {
     return { encoding: 'json', data: value, rawBytes: raw.byteLength, storedBytes: raw.byteLength };
@@ -612,7 +639,7 @@ async function compressText(value: string): Promise<SnapshotChunk> {
   return { encoding: 'gzip', data: btoa(binary), rawBytes: raw.byteLength, storedBytes: compressed.byteLength };
 }
 
-async function decompressChunk(chunk: SnapshotChunk): Promise<string> {
+async function decompressChunk(chunk: WorkspaceSnapshotChunk): Promise<string> {
   if (chunk.encoding === 'json') return String(chunk.data);
   if (typeof DecompressionStream === 'undefined') throw new Error('当前浏览器无法解压此快照。');
   const binary = atob(chunk.data);
@@ -646,7 +673,7 @@ async function storeSnapshotChunks(backup: WorkspaceBackup): Promise<{ chunks: P
     const json = JSON.stringify(value);
     const hash = await hashText(json);
     chunks[section] = hash;
-    let chunk = await snapshotChunkStorage.getItem<SnapshotChunk>(hash);
+    let chunk = await snapshotChunkStorage.getItem<WorkspaceSnapshotChunk>(hash);
     if (!chunk || typeof chunk.data !== 'string') {
       chunk = await compressText(json);
       await snapshotChunkStorage.setItem(hash, chunk);
@@ -709,6 +736,9 @@ export function sameSnapshotContent(
     ...(Object.keys(chunks) as SnapshotSection[]),
   ]);
   for (const key of keys) {
+    // The header records export time, revision and device id, which change on
+    // every capture; only content sections determine whether anything changed.
+    if (key === 'header') continue;
     if ((snapshot.chunks[key] ?? '') !== (chunks[key] ?? '')) return false;
   }
   return true;
@@ -720,33 +750,57 @@ async function queueSnapshotOperation<T>(run: () => Promise<T>): Promise<T> {
   return await operation;
 }
 
+type WorkspaceSnapshotCreatedListener = (snapshot: WorkspaceSnapshot) => void;
+const snapshotCreatedListeners = new Set<WorkspaceSnapshotCreatedListener>();
+
+/** Lets the cloud recovery-point sync queue new local snapshots for upload. */
+export function subscribeWorkspaceSnapshotCreation(listener: WorkspaceSnapshotCreatedListener): () => void {
+  snapshotCreatedListeners.add(listener);
+  return () => { snapshotCreatedListeners.delete(listener); };
+}
+
+function notifySnapshotCreated(snapshot: WorkspaceSnapshot): void {
+  for (const listener of [...snapshotCreatedListeners]) {
+    try { listener(snapshot); } catch (error) { console.warn('[workspace] 恢复点创建回调失败：', error); }
+  }
+}
+
 async function persistSnapshotLocked(
   stored: { chunks: Partial<Record<SnapshotSection, string>>; storedBytes: number },
   reason: string,
+  owner: string | undefined,
 ): Promise<WorkspaceSnapshot> {
   const snapshot: WorkspaceSnapshot = {
     id: typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `snapshot-${Date.now()}`,
     createdAt: new Date().toISOString(), reason, format: 2,
-    chunks: stored.chunks, storedBytes: stored.storedBytes,
+    chunks: stored.chunks, storedBytes: stored.storedBytes, owner,
   };
-  const next = retainSnapshots([snapshot, ...await listLocalSnapshots()]);
+  const previous = await listLocalSnapshots();
+  const next = [
+    ...retainSnapshots([snapshot, ...previous.filter((item) => item.owner === owner && (!item.mirrored || item.localOriginal))]),
+    ...previous.filter((item) => item.owner !== owner || (item.mirrored && !item.localOriginal)),
+  ];
   await snapshotStorage.setItem('items', next);
   await cleanupSnapshotChunks(next);
-  return next.find((item) => item.id === snapshot.id) ?? snapshot;
+  const saved = next.find((item) => item.id === snapshot.id) ?? snapshot;
+  notifySnapshotCreated(saved);
+  return saved;
 }
 
 export async function createWorkspaceSnapshot(
   backup: WorkspaceBackup,
   reason: string,
+  context = { owner: getWorkspaceSnapshotOwner() },
 ): Promise<WorkspaceSnapshot> {
   return await queueSnapshotOperation(async () => {
     const stored = await storeSnapshotChunks(backup);
-    return await persistSnapshotLocked(stored, reason);
+    return await persistSnapshotLocked(stored, reason, context.owner);
   });
 }
 
 export async function createLocalSnapshot(reason: string): Promise<WorkspaceSnapshot> {
-  return await createWorkspaceSnapshot(await createWorkspaceBackupWithMindMap(), reason);
+  const owner = getWorkspaceSnapshotOwner();
+  return await createWorkspaceSnapshot(await createWorkspaceBackupWithMindMap(), reason, { owner });
 }
 
 /**
@@ -755,19 +809,98 @@ export async function createLocalSnapshot(reason: string): Promise<WorkspaceSnap
  * idle periods no longer add duplicate recovery points.
  */
 export async function createAutoRecoveryPoint(): Promise<WorkspaceSnapshot | null> {
+  const owner = getWorkspaceSnapshotOwner();
   const backup = await createWorkspaceBackupWithMindMap();
   return await queueSnapshotOperation(async () => {
     const stored = await storeSnapshotChunks(backup);
     const existing = await listLocalSnapshots();
-    const newest = [...existing].sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0];
-    if (newest && sameSnapshotContent(newest, stored.chunks)) return null;
-    return await persistSnapshotLocked(stored, '自动恢复点');
+    const newest = existing.filter((item) => item.owner === owner && (!item.mirrored || item.localOriginal))
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0];
+    if (newest && sameSnapshotContent(newest, stored.chunks)) {
+      await cleanupSnapshotChunks(existing);
+      return null;
+    }
+    return await persistSnapshotLocked(stored, '自动恢复点', owner);
   });
 }
 
 export async function listLocalSnapshots(): Promise<WorkspaceSnapshot[]> {
   const value = await snapshotStorage.getItem<WorkspaceSnapshot[]>('items');
   return Array.isArray(value) ? value : [];
+}
+
+export async function getLocalSnapshot(id: string): Promise<WorkspaceSnapshot | null> {
+  const items = await listLocalSnapshots();
+  return items.find((item) => item.id === id) ?? null;
+}
+
+/** Reads the compressed section chunks referenced by a snapshot so they can be uploaded. */
+export async function loadSnapshotChunkPayload(
+  snapshot: WorkspaceSnapshot,
+): Promise<Record<string, WorkspaceSnapshotChunk>> {
+  const payload: Record<string, WorkspaceSnapshotChunk> = {};
+  for (const hash of new Set(Object.values(snapshot.chunks ?? {}))) {
+    if (typeof hash !== 'string' || !hash) continue;
+    const chunk = await snapshotChunkStorage.getItem<WorkspaceSnapshotChunk>(hash);
+    if (!chunk || typeof chunk.data !== 'string') throw new Error('快照数据块缺失。');
+    payload[hash] = chunk;
+  }
+  return payload;
+}
+
+/** Stores a cloud recovery point in the local cache without running local retention. */
+export async function cacheCloudSnapshot(
+  snapshot: WorkspaceSnapshot,
+  chunks: Record<string, WorkspaceSnapshotChunk>,
+): Promise<void> {
+  await queueSnapshotOperation(async () => {
+    for (const [hash, chunk] of Object.entries(chunks)) {
+      if (!hash || typeof chunk?.data !== 'string') continue;
+      const existing = await snapshotChunkStorage.getItem<WorkspaceSnapshotChunk>(hash);
+      if (!existing) await snapshotChunkStorage.setItem(hash, chunk);
+    }
+    const items = await listLocalSnapshots();
+    const next = [
+      { ...snapshot, mirrored: true },
+      ...items.filter((item) => item.id !== snapshot.id || item.owner !== snapshot.owner),
+    ].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+    await snapshotStorage.setItem('items', next);
+    await cleanupSnapshotChunks(next);
+  });
+}
+
+export async function markLocalSnapshotMirrored(id: string, owner?: string): Promise<void> {
+  await queueSnapshotOperation(async () => {
+    const items = await listLocalSnapshots();
+    let changed = false;
+    const next = items.map((item) => {
+      if (item.id !== id || item.owner !== owner || item.mirrored) return item;
+      changed = true;
+      return { ...item, mirrored: true, localOriginal: true };
+    });
+    if (changed) await snapshotStorage.setItem('items', next);
+  });
+}
+
+export async function removeLocalSnapshot(id: string, owner = getWorkspaceSnapshotOwner()): Promise<void> {
+  await queueSnapshotOperation(async () => {
+    const items = await listLocalSnapshots();
+    const next = items.filter((item) => item.id !== id || item.owner !== owner);
+    if (next.length === items.length) return;
+    await snapshotStorage.setItem('items', next);
+    await cleanupSnapshotChunks(next);
+  });
+}
+
+/** Drops cached cloud copies that are no longer listed by the cloud. */
+export async function pruneMirroredSnapshots(cloudIds: Set<string>, owner?: string): Promise<void> {
+  await queueSnapshotOperation(async () => {
+    const items = await listLocalSnapshots();
+    const next = items.filter((item) => item.owner !== owner || !item.mirrored || item.localOriginal || cloudIds.has(item.id));
+    if (next.length === items.length) return;
+    await snapshotStorage.setItem('items', next);
+    await cleanupSnapshotChunks(next);
+  });
 }
 
 export async function clearRetiredFocusSnapshotData(): Promise<void> {
@@ -787,12 +920,15 @@ export async function clearRetiredFocusSnapshotData(): Promise<void> {
   await cleanupSnapshotChunks(next);
 }
 
-export async function materializeWorkspaceSnapshot(snapshot: WorkspaceSnapshot): Promise<WorkspaceBackup> {
+export async function materializeWorkspaceSnapshot(
+  snapshot: WorkspaceSnapshot,
+  providedChunks?: Record<string, WorkspaceSnapshotChunk>,
+): Promise<WorkspaceBackup> {
   if (snapshot.backup) return deepClone(snapshot.backup);
   if (snapshot.format !== 2 || !snapshot.chunks) throw new Error('快照格式不完整。');
   const values = {} as Record<SnapshotSection, unknown>;
   for (const [section, hash] of Object.entries(snapshot.chunks) as Array<[SnapshotSection, string]>) {
-    const chunk = await snapshotChunkStorage.getItem<SnapshotChunk>(hash);
+    const chunk = providedChunks?.[hash] ?? await snapshotChunkStorage.getItem<WorkspaceSnapshotChunk>(hash);
     if (!chunk) throw new Error(`快照数据块缺失：${section}`);
     values[section] = JSON.parse(await decompressChunk(chunk));
   }
@@ -819,7 +955,7 @@ export async function getSnapshotStorageStats(): Promise<SnapshotStorageStats> {
   const snapshots = await listLocalSnapshots();
   const keys = await snapshotChunkStorage.keys();
   let snapshotBytes = 0;
-  for (const key of keys) snapshotBytes += (await snapshotChunkStorage.getItem<SnapshotChunk>(key))?.storedBytes ?? 0;
+  for (const key of keys) snapshotBytes += (await snapshotChunkStorage.getItem<WorkspaceSnapshotChunk>(key))?.storedBytes ?? 0;
   const estimate = await navigator.storage?.estimate?.();
   return {
     snapshotCount: snapshots.length, chunkCount: keys.length, snapshotBytes,

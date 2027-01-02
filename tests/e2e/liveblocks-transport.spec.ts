@@ -131,7 +131,7 @@ test('real Liveblocks transport preserves offline disjoint edits and surfaces a 
         taskEntityCount: Object.keys(raw).filter((key) => key.startsWith('workspace-entity:tasks:')).length,
       };
     });
-    expect(entityState.schemaVersion).toBe(9);
+    expect(entityState.schemaVersion).toBe(12);
     expect(entityState.taskEntityCount).toBeGreaterThanOrEqual(2);
 
     // Simulate the legacy whole-array projection losing one concurrent write.

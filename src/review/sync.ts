@@ -7,11 +7,43 @@ import {
   type ReviewOutboxJob,
   type ReviewSyncState,
 } from './repository';
+import { syncBackoffDelay } from '@/services/syncBackoff';
 
 type SyncStates = Record<string, ReviewSyncState>;
 type RemoteReview = { review: DailyReview; serverRevision: number };
 const activeFlushes = new Map<string | undefined, Promise<SyncStates>>();
 const followUpFlushes = new Map<string | undefined, Promise<SyncStates>>();
+interface OutboxRetryState { attempts: number; nextAt: number; timer?: number }
+const outboxRetries = new Map<string | undefined, OutboxRetryState>();
+const backgroundOwners = new Map<string | undefined, number>();
+
+function clearOutboxRetry(ownerId?: string): void {
+  const state = outboxRetries.get(ownerId);
+  if (state?.timer !== undefined) window.clearTimeout(state.timer);
+  outboxRetries.delete(ownerId);
+}
+
+function outboxRetryDue(ownerId?: string): boolean {
+  const state = outboxRetries.get(ownerId);
+  return !state || Date.now() >= state.nextAt;
+}
+
+/** Background retries back off exponentially instead of hitting the API every tick. */
+function scheduleOutboxRetry(ownerId: string | undefined, attempts: number): void {
+  if (typeof window === 'undefined') return;
+  const state = outboxRetries.get(ownerId) ?? { attempts: 0, nextAt: 0 };
+  if (state.timer !== undefined) window.clearTimeout(state.timer);
+  const delay = syncBackoffDelay(Math.max(attempts - 1, 0));
+  state.attempts = attempts;
+  state.nextAt = Date.now() + delay;
+  state.timer = window.setTimeout(() => {
+    state.timer = undefined;
+    if (!backgroundOwners.has(ownerId) || !navigator.onLine || document.visibilityState === 'hidden') return;
+    void flushReviewOutbox(ownerId, { background: true })
+      .catch((error: unknown) => console.warn('[review] 后台同步重试失败。', error));
+  }, delay);
+  outboxRetries.set(ownerId, state);
+}
 
 function accountHeaders(ownerId?: string): Record<string, string> {
   return ownerId ? { 'X-SmartLine-Account': ownerId } : {};
@@ -177,7 +209,7 @@ async function uploadReview(job: ReviewOutboxJob): Promise<UploadOutcome> {
   }
 }
 
-async function flush(ownerId?: string): Promise<SyncStates> {
+async function flush(ownerId?: string): Promise<{ states: SyncStates; retryAttempt?: number }> {
   const jobs = await loadReviewOutbox();
   for (const initial of jobs) {
     if (initial.ownerId !== ownerId) continue;
@@ -188,7 +220,10 @@ async function flush(ownerId?: string): Promise<SyncStates> {
     if (!job) continue;
     const outcome = await uploadReview(job);
     const applied = await applyUploadOutcome(job, outcome);
-    if (outcome.kind === 'retry') break;
+    if (outcome.kind === 'retry') {
+      const pendingJob = (await loadReviewOutbox()).find((item) => item.operationId === job.operationId);
+      return { states: await loadReviewSyncStates(), retryAttempt: pendingJob?.attempts ?? job.attempts + 1 };
+    }
     if (applied && outcome.kind === 'accepted' && outcome.review) {
       const accepted = outcome.review;
       const submitted = job.review;
@@ -198,38 +233,56 @@ async function flush(ownerId?: string): Promise<SyncStates> {
       }));
     }
   }
-  return loadReviewSyncStates();
+  return { states: await loadReviewSyncStates() };
 }
 
-export function flushReviewOutbox(ownerId?: string): Promise<SyncStates> {
+export function flushReviewOutbox(ownerId?: string, options: { background?: boolean } = {}): Promise<SyncStates> {
+  const background = options.background === true;
+  if (!background) clearOutboxRetry(ownerId);
+  else if (!outboxRetryDue(ownerId)) return loadReviewSyncStates();
   const activeFlush = activeFlushes.get(ownerId);
   if (activeFlush) {
     const queued = followUpFlushes.get(ownerId);
     if (queued) return queued;
     const followUp = activeFlush.catch(() => undefined).then(() => {
       followUpFlushes.delete(ownerId);
-      return flushReviewOutbox(ownerId);
+      return flushReviewOutbox(ownerId, options);
     });
     followUpFlushes.set(ownerId, followUp);
     return followUp;
   }
-  const work = flush(ownerId).finally(() => { activeFlushes.delete(ownerId); });
+  const work = flush(ownerId).then(({ states, retryAttempt }) => {
+    if (retryAttempt === undefined) clearOutboxRetry(ownerId);
+    else if (background || backgroundOwners.has(ownerId)) scheduleOutboxRetry(ownerId, retryAttempt);
+    return states;
+  }).finally(() => { activeFlushes.delete(ownerId); });
   activeFlushes.set(ownerId, work);
   return work;
 }
 
 export function startReviewBackgroundSync(ownerId: string): () => void {
+  backgroundOwners.set(ownerId, (backgroundOwners.get(ownerId) ?? 0) + 1);
   const sync = () => {
     if (!navigator.onLine || document.visibilityState === 'hidden' || activeFlushes.has(ownerId)) return;
-    void flushReviewOutbox(ownerId).catch((error: unknown) => console.warn('[review] 后台同步队列读取失败。', error));
+    void flushReviewOutbox(ownerId, { background: true }).catch((error: unknown) => console.warn('[review] 后台同步队列读取失败。', error));
+  };
+  const online = () => {
+    clearOutboxRetry(ownerId);
+    sync();
   };
   const interval = window.setInterval(sync, 30_000);
-  window.addEventListener('online', sync);
+  window.addEventListener('online', online);
   document.addEventListener('visibilitychange', sync);
   sync();
   return () => {
+    const remaining = (backgroundOwners.get(ownerId) ?? 1) - 1;
+    if (remaining > 0) backgroundOwners.set(ownerId, remaining);
+    else {
+      backgroundOwners.delete(ownerId);
+      clearOutboxRetry(ownerId);
+    }
     window.clearInterval(interval);
-    window.removeEventListener('online', sync);
+    window.removeEventListener('online', online);
     document.removeEventListener('visibilitychange', sync);
   };
 }

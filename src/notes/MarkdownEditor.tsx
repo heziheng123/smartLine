@@ -4,10 +4,13 @@ import { defaultKeymap } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { foldGutter, foldKeymap, HighlightStyle, LanguageDescription, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { openSearchPanel, searchKeymap } from '@codemirror/search';
-import { Compartment, EditorState, Facet, StateEffect, type Range } from '@codemirror/state';
+import { Compartment, EditorState, Facet, StateEffect, StateField, type Range } from '@codemirror/state';
 import { Decoration, EditorView, drawSelection, keymap, placeholder, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { GFM } from '@lezer/markdown';
+import type { SyntaxNode } from '@lezer/common';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import * as Y from 'yjs';
 import { insertMarkup, insertTask } from './editorCommands';
@@ -49,6 +52,10 @@ class TaskCheckbox extends WidgetType {
   constructor(readonly from: number, readonly checked: boolean) { super(); }
   eq(other: TaskCheckbox) { return other.from === this.from && other.checked === this.checked; }
   toDOM(view: EditorView) {
+    // 用 span 包一层撑出 44×44 的点击热区（iOS 上 display:contents 不可点，故用真实盒子），
+    // 视觉仍由内部 21px 的 input 呈现。
+    const hit = document.createElement('span');
+    hit.className = 'notes-task-widget-hit';
     const input = document.createElement('input');
     input.type = 'checkbox';
     input.checked = this.checked;
@@ -62,7 +69,8 @@ class TaskCheckbox extends WidgetType {
       }
       view.dispatch({ changes: { from: this.from + 1, to: this.from + 2, insert: input.checked ? 'x' : ' ' }, userEvent: 'input' });
     });
-    return input;
+    hit.appendChild(input);
+    return hit;
   }
 }
 
@@ -195,6 +203,118 @@ const livePreview = ViewPlugin.fromClass(class {
   }
 }, { decorations: plugin => plugin.decorations });
 
+const inlineMath = /\$\$([^$\n]+?)\$\$|\$([^$\n]+?)\$/g;
+
+class MathWidget extends WidgetType {
+  constructor(readonly latex: string, readonly display: boolean) { super(); }
+  eq(other: MathWidget) { return other.latex === this.latex && other.display === this.display; }
+  toDOM() {
+    const node = document.createElement(this.display ? 'div' : 'span');
+    node.className = this.display ? 'notes-cm-math notes-cm-math--block' : 'notes-cm-math';
+    try {
+      node.innerHTML = katex.renderToString(this.latex, { displayMode: this.display, throwOnError: false, strict: 'ignore' });
+    } catch {
+      const mark = this.display ? '$$' : '$';
+      node.textContent = mark + this.latex + mark;
+    }
+    return node;
+  }
+}
+
+function insideCode(tree: ReturnType<typeof syntaxTree>, position: number) {
+  for (let node: SyntaxNode | null = tree.resolveInner(position, 1); node; node = node.parent) {
+    if (node.name === 'InlineCode' || node.name === 'FencedCode' || node.name === 'CodeBlock') return true;
+  }
+  return false;
+}
+
+// Renders $...$ and $$...$$ with KaTeX inside live preview. The source is revealed
+// whenever the cursor touches the math line, matching the rest of live preview.
+// Block replacements are only allowed from state fields, so both kinds live here.
+function mathDecorations(state: EditorState): DecorationSet {
+  const { doc } = state;
+  if (!doc.toString().includes('$')) return Decoration.none;
+  const tree = syntaxTree(state);
+  const decorations: Range<Decoration>[] = [];
+  const ranges = state.selection.ranges.map(range => ({ from: doc.lineAt(range.from).number, to: doc.lineAt(range.to).number }));
+  const active = (fromLine: number, toLine: number) => ranges.some(range => range.from <= toLine && range.to >= fromLine);
+  const add = (from: number, to: number, latex: string, display: boolean, block: boolean, fromLine: number, toLine: number) => {
+    if (!latex || active(fromLine, toLine)) return;
+    if (insideCode(tree, from) || insideCode(tree, Math.max(from, to - 1))) return;
+    const widget = new MathWidget(latex, display);
+    decorations.push(block
+      ? Decoration.replace({ widget, block: true }).range(from, to)
+      : Decoration.replace({ widget }).range(from, to));
+  };
+
+  let lineNumber = 1;
+  while (lineNumber <= doc.lines) {
+    const line = doc.line(lineNumber);
+    if (!line.text.includes('$')) { lineNumber++; continue; }
+    const trimmed = line.text.trim();
+    if (trimmed.startsWith('$$')) {
+      const openAt = line.from + line.text.search(/\S/);
+      const afterOpen = trimmed.slice(2);
+      const sameLineClose = afterOpen.indexOf('$$');
+      if (sameLineClose > 0 && afterOpen.slice(sameLineClose + 2).trim() === '') {
+        add(line.from, line.to, afterOpen.slice(0, sameLineClose).trim(), true, true, lineNumber, lineNumber);
+        lineNumber++;
+        continue;
+      }
+      if (sameLineClose < 0) {
+        let closeLine = lineNumber + 1;
+        let closeIndex = -1;
+        for (; closeLine <= doc.lines && closeLine <= lineNumber + 400; closeLine++) {
+          const candidate = doc.line(closeLine);
+          const index = candidate.text.indexOf('$$');
+          if (index < 0) continue;
+          if (candidate.text.slice(index + 2).trim() === '') closeIndex = index;
+          break;
+        }
+        if (closeIndex >= 0 && closeLine <= doc.lines) {
+          const closing = doc.line(closeLine);
+          add(line.from, closing.to, doc.sliceString(openAt + 2, closing.from + closeIndex).trim(), true, true, lineNumber, closeLine);
+          lineNumber = closeLine + 1;
+          continue;
+        }
+      }
+    }
+    if (!trimmed.startsWith('$$')) {
+      inlineMath.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = inlineMath.exec(line.text))) {
+        const raw = match[0];
+        const double = raw.startsWith('$$');
+        const inner = double ? match[1] ?? '' : match[2] ?? '';
+        if (double) {
+          add(line.from + match.index, line.from + match.index + raw.length, inner.trim(), true, false, lineNumber, lineNumber);
+          continue;
+        }
+        if (match.index > 0 && line.text[match.index - 1] === '\\') continue;
+        if (!inner.trim() || /^\s/.test(inner) || /\s$/.test(inner)) continue;
+        const end = match.index + raw.length;
+        if (end < line.text.length && /\d/.test(line.text[end])) continue;
+        add(line.from + match.index, line.from + end, inner.trim(), false, false, lineNumber, lineNumber);
+      }
+    }
+    lineNumber++;
+  }
+  return Decoration.set(decorations, true);
+}
+
+const mathField = StateField.define<DecorationSet>({
+  create: state => mathDecorations(state),
+  update(value, transaction) {
+    if (transaction.docChanged || transaction.selection
+      || syntaxTree(transaction.startState) !== syntaxTree(transaction.state)
+      || transaction.effects.some(effect => effect.is(refreshPreview))) {
+      return mathDecorations(transaction.state);
+    }
+    return value.map(transaction.changes);
+  },
+  provide: field => EditorView.decorations.from(field),
+});
+
 interface Props {
   value: Y.Text;
   live: boolean;
@@ -205,6 +325,8 @@ interface Props {
   savePlacement: (placement: Placement) => void;
   target?: { offset: number };
   owner?: string;
+  math?: boolean;
+  minimal?: boolean;
   editor: React.MutableRefObject<MarkdownEditorHandle | null>;
 }
 
@@ -218,16 +340,17 @@ export interface MarkdownEditorHandle {
   goTo: (position: number) => void;
 }
 
-export default function MarkdownEditor({ value, live, notes, editor, followLink, attachFiles, placement, savePlacement, target, owner }: Props) {
+export default function MarkdownEditor({ value, live, notes, editor, followLink, attachFiles, placement, savePlacement, target, owner, math = false, minimal = false }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const mode = useRef(new Compartment());
+  const mathMode = useRef(new Compartment());
   const currentNotes = useRef(notes);
   currentNotes.current = notes;
   const openLink = useRef(followLink);
   openLink.current = followLink;
-  const options = useRef({ attachFiles, placement, savePlacement });
-  options.current = { attachFiles, placement, savePlacement };
+  const options = useRef({ attachFiles, placement, savePlacement, minimal });
+  options.current = { attachFiles, placement, savePlacement, minimal };
 
   useEffect(() => {
     if (!host.current) return;
@@ -252,10 +375,11 @@ export default function MarkdownEditor({ value, live, notes, editor, followLink,
           markdown({ base: markdownLanguage, extensions: GFM, codeLanguages: languages }),
           syntaxHighlighting(mark),
           mode.current.of([]),
+          mathMode.current.of([]),
           EditorView.lineWrapping,
           EditorState.allowMultipleSelections.of(true),
           drawSelection(),
-          foldGutter(),
+          ...(options.current.minimal ? [] : [foldGutter()]),
           placeholder('开始写笔记…'),
           EditorView.contentAttributes.of({ 'aria-label': 'Markdown 正文', spellcheck: 'false' }),
           EditorView.domEventHandlers({
@@ -347,8 +471,11 @@ export default function MarkdownEditor({ value, live, notes, editor, followLink,
   }, [value, editor]);
 
   useEffect(() => {
-    viewRef.current?.dispatch({ effects: mode.current.reconfigure(live ? [livePreview, assetOwner.of(owner)] : []) });
-  }, [value, live, owner]);
+    viewRef.current?.dispatch({ effects: [
+      mode.current.reconfigure(live ? [livePreview, assetOwner.of(owner)] : []),
+      mathMode.current.reconfigure(live && math ? [mathField] : []),
+    ] });
+  }, [value, live, math, owner]);
 
   useEffect(() => {
     const view = viewRef.current;

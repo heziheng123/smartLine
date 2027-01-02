@@ -34,22 +34,12 @@ const project = {
 
 async function readPendingWorkspaceSync(page: Page) {
   return await page.evaluate(async () => {
-    const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('smart-timeline');
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    try {
-      if (!database.objectStoreNames.contains('workspace_sync_queue')) return null;
-      return await new Promise<Record<string, unknown> | null>((resolve, reject) => {
-        const transaction = database.transaction('workspace_sync_queue', 'readonly');
-        const request = transaction.objectStore('workspace_sync_queue').get('pending-v1');
-        request.onsuccess = () => resolve(request.result ?? null);
-        request.onerror = () => reject(request.error);
-      });
-    } finally {
-      database.close();
-    }
+    const { createScopedStorage } = await import('/src/utils/persistence.ts');
+    const { WORKSPACE_QUEUE_META_KEY, readPendingStorage } = await import('/src/services/workspaceQueueStorageV2.ts');
+    const storage = createScopedStorage('workspace_sync_queue');
+    const meta = await storage.getItem(WORKSPACE_QUEUE_META_KEY);
+    const pending = await readPendingStorage(storage, meta);
+    return pending ? { fields: pending.fields } : null;
   });
 }
 

@@ -115,11 +115,11 @@ flowchart TD
 
 ## 7. 统一工作区同步
 
-当前 schema 为 `11`。统一房间 ID 形如 `workspace-{identity}-{roomCode}`，工作区 store 进入同一 room 并映射到不同 storage 字段。
+当前 schema 为 `12`。统一房间 ID 形如 `workspace-{identity}-{roomCode}`，工作区 store 映射到同一工作区的不同字段。启用服务端提交的房间由 D1 条件更新当前版本、数据和操作回执，Liveblocks 提供版本通知。客户端读到较新版本后重新合并，只有已确认的队列版本才出队。
 
 schema 演进：schema 5 引入固定项目大类；schema 6 支持全局关键日期及项目—目标、关键日期—项目可选关系；schema 7 增加 `planningAreaId`；schema 8 增加实体投影和地图备份；schema 9 曾引入专注数据；schema 10 完整移除该功能及其同步字段；schema 11 为当前版本（专注数据移除后的同步格式修订）。
 
-支持的 schema 版本：1–11。远端 schema 高于 11 时拒绝连接。
+支持的 schema 版本为 1–12。云端要求更高的数据版本或写入协议时，拒绝旧版提交并保留本机队列。
 
 - **首次连接保护**：比较远端与本地完整内容 hash 和摘要；双方非空且不同则拒绝连接，需用户显式选择以哪端为准。
 - **版本门禁**：远端 schema 高于本地支持版本时立即拒绝连接，防止旧客户端覆盖更新格式的数据。
@@ -132,8 +132,9 @@ schema 演进：schema 5 引入固定项目大类；schema 6 支持全局关键�
 
 旧架构使用 Timeline、EBB、Daily、Graph、Life Map 五个房间。迁移读取所有旧房间、生成完整备份并比较摘要和 SHA-256；验证一致后才切换统一房间，且不删除源房间。已迁移设备的 `localStorage` 中 `smart-line-sync-architecture-v1` 为 `{"architecture":"unified"}`。
 
-- **时间点恢复**（`WorkspaceTimePoints`）：SyncDialog 主区域按时间倒序列出本地整库快照，显示相对时间与摘要，可单条导出为备份文件；「恢复到此时间点」先调用 `previewWorkspaceRestore` 展示将变更的域与实体差异，确认后自动创建一条「恢复前」快照再整体还原，并按 `restore` 来源强制推送云端，避免恢复结果被旧队列覆盖。
-- **自动恢复点**：`useWorkspaceLifecycle` 按可配置间隔（`workspaceSnapshotSettings.ts`，默认 360 分钟，范围 5 分钟–7 天，存于 `smart-line-auto-snapshot-interval-minutes`）生成自动快照；`createAutoRecoveryPoint` 比较内容 hash，与最新快照一致时不新增，避免无意义堆叠。
+- **时间点恢复**（`WorkspaceTimePoints`）：SyncDialog 主区域按时间倒序列出恢复点，显示相对时间、来源、来源设备与同步状态，可单条导出为备份文件；「恢复到此时间点」先调用 `previewWorkspaceRestore` 展示将变更的域与实体差异，确认后自动创建一条「恢复前」快照再整体还原，并按 `restore` 来源强制推送云端，避免恢复结果被旧队列覆盖。
+- **共享恢复点**（`workspacePoints.ts` + `/api/workspace-points`）：登录且启用云端存储后，手动/自动/恢复前恢复点先写本机 IndexedDB（离线缓存 + 上传队列 `smart-line-workspace-point-outbox-v1`）再上传到 R2 `users/{userId}/workspace-points/index.json`（单对象元数据索引，ETag 条件写重试）与 `users/{userId}/workspace-point-chunks/{hash}`（压缩分块，内容寻址去重）。上传按内容指纹去重（忽略 header 这类易变段），服务端写入后按保留策略裁剪索引并回收超过 10 分钟宽限期的孤儿分块；客户端把云端列表镜像到本地快照缓存，实现离线列表与离线恢复。未登录或接口不可用时退回纯本机恢复点。
+- **自动恢复点**：`useWorkspaceLifecycle` 按可配置间隔（`workspaceSnapshotSettings.ts`，默认 360 分钟，范围 5 分钟–7 天，存于 `smart-line-auto-snapshot-interval-minutes`）生成自动快照；`createAutoRecoveryPoint` 比较内容 hash（忽略 header 的导出时间/修订号/设备 ID），与最新快照一致时不新增，避免无意义堆叠。登录后该间隔通过 `/api/workspace-settings` 按账号共享。
 - **云端每日恢复点**：R2 的 `users/{userId}/workspace-history/{YYYY-MM-DD}.json` 通过 `/api/workspace-history`（列表，按前缀分页）与 `/api/workspace-history/{date}`（读取）接入时间点面板，可直接「恢复到此天」，同样走预览 + 恢复前快照流程。
 - **被覆盖的本地修改**：自动合并时保留落败一侧到 `workspaceAlternateHistory`（键 `alternate:{recoveryId}`，上限 500）。SyncDialog 的「被覆盖的本地修改」区可按实体路径单独找回（`applyWorkspaceAlternateToField` 只回写该路径，并支持 `$order` 重排），也可忽略丢弃。
 
@@ -153,6 +154,8 @@ timeline / lifeMap / ebb / graph / daily / settings
 导入验证顶层类型、唯一 ID、日期/时间、跨引用和各域结构，恢复前创建本地快照。快照为 format 2，按 section（header、timeline、lifeMap、ebb、graph、daily、settings，以及可选的 mindMap、whiteboards、reviews）分块存储；支持 `CompressionStream` 时使用 gzip，相同内容块按 hash 复用，`retainSnapshots` 保留最新 3 个检查点、48 小时内每小时、30 天内每日及每月归档，总数上限 48。Markdown 笔记及其附件不在整站备份与快照范围内。
 
 R2 归档以 GitHub 用户 ID 和 `YYYY-MM` 生成对象键（整库归档）；每日恢复点为 `workspace-history/{YYYY-MM-DD}.json`。PUT 最大 10 MiB，使用 ETag 与 `If-Match`/`If-None-Match` 防止多设备覆盖。未绑定 R2 时 API 返回 503，不影响本地和 Liveblocks 功能。
+
+共享恢复点位于 `users/{userId}/workspace-points/index.json`（元数据索引）与 `workspace-point-chunks/`（分块）；自动保存间隔位于 `users/{userId}/workspace-settings.json`。
 
 ## 9. 认证与安全边界
 

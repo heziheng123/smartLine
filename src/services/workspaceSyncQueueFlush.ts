@@ -7,19 +7,31 @@ import {
 } from './workspaceSyncQueueCore';
 import { recordWorkspaceSyncFailure, recordWorkspaceSyncRetry, clearWorkspaceSyncRetry } from './workspaceSyncDiagnostics';
 import { setWorkspaceSyncRuntimeOutcome, beginWorkspaceSyncActivity } from './workspaceSyncRuntime';
+import { isCurrentTabSyncLeader } from './workspaceTabCoordinator';
+import { syncBackoffDelay } from './syncBackoff';
 
 export interface WorkspaceSyncSettingsReader {
   (): { architecture: 'legacy' | 'unified' };
 }
 
+export interface WorkspaceQueueFlushResult {
+  applied: number;
+  conflict: boolean;
+  /**
+   * True when no connected room was available, so nothing was uploaded. The
+   * durable queue is untouched and must not be reported as cloud-confirmed.
+   */
+  skipped?: boolean;
+}
+
 export interface WorkspaceQueueFlushRuntime {
   /** The single in-flight flush promise, shared by every caller. */
-  getInFlight: () => Promise<{ applied: number; conflict: boolean }> | null;
-  setInFlight: (value: Promise<{ applied: number; conflict: boolean }> | null) => void;
+  getInFlight: () => Promise<WorkspaceQueueFlushResult> | null;
+  setInFlight: (value: Promise<WorkspaceQueueFlushResult> | null) => void;
   /** The connection-level activity, when a connection is already running. */
   isConnecting: () => boolean;
   /** Starts the real flush. */
-  flushInternal: () => Promise<{ applied: number; conflict: boolean }>;
+  flushInternal: () => Promise<WorkspaceQueueFlushResult>;
   /** Reconnects the configured workspace before retrying, if necessary. */
   resumeWorkspace: () => Promise<unknown>;
   /** Reads the architecture so a legacy workspace ignores queue events. */
@@ -29,7 +41,9 @@ export interface WorkspaceQueueFlushRuntime {
 export const QUEUE_FLUSH_LEADING_MS = 75;
 export const QUEUE_FLUSH_TRAILING_MS = 250;
 export const QUEUE_FLUSH_MAX_WAIT_MS = 1_000;
-const QUEUE_RETRY_DELAYS_MS = [1_000, 2_000, 5_000] as const;
+/** Exponential backoff (with jitter) for transport/confirmation failures. */
+const QUEUE_RETRY_BASE_MS = 1_000;
+const QUEUE_RETRY_MAX_MS = 30_000;
 
 let queueListenerStarted = false;
 let queueFlushTimer: number | null = null;
@@ -78,6 +92,11 @@ export function reportQueueFlushFailure(error: unknown): void {
   window.dispatchEvent(new CustomEvent(WORKSPACE_QUEUE_ERROR_EVENT, { detail }));
 }
 
+/** Exponential backoff with ±20 % jitter, capped at 30 s. */
+export function workspaceQueueRetryDelayMs(attempt: number, random: () => number = Math.random): number {
+  return syncBackoffDelay(attempt, { baseMs: QUEUE_RETRY_BASE_MS, maxMs: QUEUE_RETRY_MAX_MS }, random);
+}
+
 function clearScheduledWorkspaceQueueFlush(): void {
   if (queueFlushTimer) window.clearTimeout(queueFlushTimer);
   queueFlushTimer = null;
@@ -103,13 +122,19 @@ export function resetWorkspaceQueueRetry(): void {
 export function scheduleWorkspaceQueueRetry(): boolean {
   if (queueRetryTimer || (typeof navigator !== 'undefined' && !navigator.onLine)) return false;
   // Upload failures are transport failures, not edit failures. Keep the
-  // durable outbox draining in the background; after the short ramp, retry at
-  // the capped interval until the network or room recovers.
-  const delayMs = QUEUE_RETRY_DELAYS_MS[Math.min(queueRetryAttempt, QUEUE_RETRY_DELAYS_MS.length - 1)];
+  // durable outbox draining in the background with exponential backoff and
+  // jitter so retries never pile up into a storm against a slow connection.
+  const delayMs = workspaceQueueRetryDelayMs(queueRetryAttempt);
   const attempt = ++queueRetryAttempt;
   recordWorkspaceSyncRetry(attempt, delayMs);
   queueRetryTimer = window.setTimeout(() => {
     queueRetryTimer = null;
+    // Only the sync leader owns the room connection; a tab that lost
+    // leadership must not reconnect on its own retry.
+    if (!isCurrentTabSyncLeader()) {
+      resetWorkspaceQueueRetry();
+      return;
+    }
     void (async () => {
       if (!await readPendingWorkspaceSync()) {
         resetWorkspaceQueueRetry();
@@ -197,7 +222,7 @@ export function ensureQueueListener(): void {
   });
 }
 
-export function flushWorkspaceQueue(): Promise<{ applied: number; conflict: boolean }> {
+export function flushWorkspaceQueue(): Promise<WorkspaceQueueFlushResult> {
   const active = requireRuntime();
   const inFlight = active.getInFlight();
   if (inFlight) return inFlight;
@@ -209,12 +234,20 @@ export function flushWorkspaceQueue(): Promise<{ applied: number; conflict: bool
   operation.then(
     (result) => {
       if (active.getInFlight() === operation) active.setInFlight(null);
-      runtimeActivity?.finish(
-        result.conflict ? 'conflict' : 'connected',
-        result.conflict
-          ? '安全字段已同步，修复或自动归档门禁未通过的字段保持暂停。'
-          : '本机待同步修改已由云端确认。',
-      );
+      if (result.skipped) {
+        // Nothing was uploaded. Never report this as a confirmed cloud write:
+        // the durable queue stays intact and a backoff retry will reconnect.
+        runtimeActivity?.finish('idle', '云端暂未连接，本机修改已安全保存，稍后自动补传。');
+        if (isCurrentTabSyncLeader()) scheduleWorkspaceQueueRetry();
+      } else {
+        runtimeActivity?.finish(
+          result.conflict ? 'conflict' : 'connected',
+          result.conflict
+            ? '安全字段已同步，修复或自动归档门禁未通过的字段保持暂停。'
+            : '本机待同步修改已由云端确认。',
+        );
+        if (!result.conflict) resetWorkspaceQueueRetry();
+      }
       scheduleWorkspaceQueueFollowUp();
     },
     (error) => {
@@ -226,7 +259,7 @@ export function flushWorkspaceQueue(): Promise<{ applied: number; conflict: bool
 }
 
 /** Retries the latest durable revision; no stale batch is ever replayed. */
-export async function retryWorkspaceSyncNow(): Promise<{ applied: number; conflict: boolean }> {
+export async function retryWorkspaceSyncNow(): Promise<WorkspaceQueueFlushResult> {
   resetWorkspaceQueueRetry();
   if (!await readPendingWorkspaceSync()) return { applied: 0, conflict: false };
   try {

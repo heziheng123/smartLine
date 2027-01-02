@@ -1,6 +1,11 @@
 import { isSameOriginRequest, jsonResponse, readSession, type AuthEnv } from '../_lib/session.ts';
+import type { D1Database } from '../_lib/reviews.ts';
+import { workspaceCloudRevisionExists } from '../_lib/workspaceSyncStore.ts';
 
-interface FunctionContext { env: AuthEnv; request: Request }
+interface FunctionContext {
+  env: AuthEnv & { WORKSPACE_SYNC_ROOMS?: string; WORKSPACE_SYNC_DB?: D1Database };
+  request: Request;
+}
 const LIVEBLOCKS_AUTHORIZE_URL = 'https://api.liveblocks.io/v2/authorize-user';
 
 function isLocalRequest(): boolean {
@@ -70,6 +75,11 @@ export async function onRequestPost(context: FunctionContext): Promise<Response>
   if (!canAccessRoom(room, identity, context.env)) return jsonResponse({ error: 'The requested room does not belong to this user.' }, 403);
 
   try {
+    const owner = identity.userId.startsWith('gh_') ? identity.userId.slice(3) : undefined;
+    const managed = owner && room.startsWith(`workspace-${identity.userId}-`) && (
+      (context.env.WORKSPACE_SYNC_ROOMS ?? '').split(',').some((id) => id.trim() === room)
+      || (context.env.WORKSPACE_SYNC_DB && await workspaceCloudRevisionExists(context.env.WORKSPACE_SYNC_DB, { owner, room }))
+    );
     // Access tokens carry the exact room permission. This avoids issuing an ID
     // token that reaches the WebSocket server but is rejected because no room
     // permissions were provisioned in advance.
@@ -79,7 +89,7 @@ export async function onRequestPost(context: FunctionContext): Promise<Response>
       body: JSON.stringify({
         userId: identity.userId,
         permissions: {
-          [room]: ['*:write'],
+          [room]: [managed ? '*:read' : '*:write'],
         },
       }),
       signal: AbortSignal.timeout(10_000),

@@ -2,6 +2,7 @@ import { getYjsProviderForRoom } from '@liveblocks/yjs';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import * as Y from 'yjs';
 import { liveblocksClient } from '@/store/client';
+import { syncBackoffDelay } from '@/services/syncBackoff';
 import { collectWikiTargets } from './wikiLinks';
 import { saveVersion } from './noteVersions';
 
@@ -22,8 +23,56 @@ export function noteFolder(path: string): string {
     .map(part => part.slice(0, 100)).slice(0, 12).join('/');
 }
 
+export function openNoteCatalog(doc: Y.Doc) {
+  const records = doc.getMap<NoteInfo>('notes');
+  const titles = doc.getMap<string>('note-titles');
+  const folders = doc.getMap<string>('note-folders');
+  const get = (id: string): NoteInfo | undefined => {
+    const original = records.get(id);
+    if (!original) return undefined;
+    return {
+      ...original,
+      title: titles.get(id) ?? original.title,
+      folder: (folders.get(id) ?? original.folder) || undefined,
+    };
+  };
+  return {
+    get,
+    has: (id: string) => records.has(id),
+    *values() {
+      for (const id of records.keys()) {
+        const record = get(id);
+        if (record) yield record;
+      }
+    },
+    create: (note: NoteInfo) => records.set(note.id, note),
+    update(previous: NoteInfo, next: NoteInfo) {
+      doc.transact(() => {
+        const current = get(previous.id);
+        if (!current) return;
+        if (next.title !== previous.title) titles.set(previous.id, next.title);
+        if ((next.folder ?? '') !== (previous.folder ?? '')) folders.set(previous.id, next.folder ?? '');
+        // Keep the original catalog readable to installed clients during the upgrade.
+        records.set(next.id, get(next.id) ?? current);
+      });
+    },
+    observe(listener: () => void) {
+      records.observe(listener);
+      titles.observe(listener);
+      folders.observe(listener);
+    },
+    unobserve(listener: () => void) {
+      records.unobserve(listener);
+      titles.unobserve(listener);
+      folders.unobserve(listener);
+    },
+  };
+}
+
 type SessionState = 'loading' | 'local' | 'connecting' | 'offline' | 'syncing' | 'synced' | 'error' | 'sync-error';
 const failureKey = (owner: string, id: string) => `smartline.notes.sync-failure.${owner}.${id}`;
+/** Automatic room reconnects stop after this many consecutive failures; the manual retry button stays available. */
+const NOTE_RECONNECT_MAX_ATTEMPTS = 5;
 
 export function noteSyncFailure(owner: string | undefined, id: string) {
   if (!owner) return 0;
@@ -46,6 +95,8 @@ export function openNoteDocument(owner: string | undefined, id: string) {
   let cached = false;
   let syncError = false;
   let markPromise: Promise<void> | undefined;
+  let reconnectAttempt = 0;
+  let reconnectTimer: number | undefined;
 
   const markCached = () => {
     if (cached) return Promise.resolve();
@@ -83,6 +134,27 @@ export function openNoteDocument(owner: string | undefined, id: string) {
     refresh();
   }
 
+  const clearReconnect = () => {
+    if (reconnectTimer !== undefined) { window.clearTimeout(reconnectTimer); reconnectTimer = undefined; }
+  };
+
+  /** Reconnect with exponential backoff after the room reports an error. */
+  const scheduleReconnect = () => {
+    if (disposed || !connection || reconnectTimer !== undefined || reconnectAttempt >= NOTE_RECONNECT_MAX_ATTEMPTS) return;
+    if (!navigator.onLine) return;
+    const delay = syncBackoffDelay(reconnectAttempt, { baseMs: 1_500, maxMs: 60_000 });
+    reconnectAttempt += 1;
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = undefined;
+      if (disposed || !connection || !navigator.onLine) return;
+      const status = connection.room.getStatus();
+      if (status === 'connected') return;
+      if (status === 'connecting' || status === 'reconnecting') { scheduleReconnect(); return; }
+      connection.room.reconnect();
+      refresh();
+    }, delay);
+  };
+
   const ready = (async () => {
     try {
       // get() also rejects if opening the IndexedDB failed.
@@ -101,7 +173,11 @@ export function openNoteDocument(owner: string | undefined, id: string) {
     }
   })();
   const unsubscribe = connection?.room.subscribe('status', status => {
-    if (status === 'connected') syncError = false;
+    if (status === 'connected') {
+      syncError = false;
+      reconnectAttempt = 0;
+      clearReconnect();
+    }
     refresh();
   });
   const unsubscribeError = connection?.room.subscribe('error', () => {
@@ -110,9 +186,18 @@ export function openNoteDocument(owner: string | undefined, id: string) {
       try { localStorage.setItem(failureKey(owner, id), String(Date.now())); } catch { /* Status is still available in this session. */ }
     }
     refresh();
+    scheduleReconnect();
   });
   provider?.on('status', refresh);
-  window.addEventListener('online', refresh);
+  const handleOnline = () => {
+    if (syncError && connection && !disposed) {
+      reconnectAttempt = 0;
+      clearReconnect();
+      connection.room.reconnect();
+    }
+    refresh();
+  };
+  window.addEventListener('online', handleOnline);
   window.addEventListener('offline', refresh);
   return {
     doc,
@@ -123,6 +208,8 @@ export function openNoteDocument(owner: string | undefined, id: string) {
     retry() {
       if (!connection) return;
       syncError = false;
+      reconnectAttempt = 0;
+      clearReconnect();
       connection.room.reconnect();
       refresh();
     },
@@ -132,8 +219,9 @@ export function openNoteDocument(owner: string | undefined, id: string) {
     },
     close() {
       disposed = true;
+      clearReconnect();
       listeners.clear();
-      window.removeEventListener('online', refresh);
+      window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', refresh);
       provider?.off('status', refresh);
       unsubscribe?.();
@@ -253,7 +341,7 @@ function openNotebook(owner?: string) {
   }
 
   const catalog = open('catalog');
-  const notes = catalog.doc.getMap<NoteInfo>('notes');
+  const notes = openNoteCatalog(catalog.doc);
   const trash = catalog.doc.getMap<boolean>('trash');
   const links = catalog.doc.getMap<string[]>('wiki-links');
   const aliases = catalog.doc.getMap<string>('aliases');
@@ -321,7 +409,7 @@ function openNotebook(owner?: string) {
       if (closed) throw new Error('笔记工作区已关闭。');
       if (markdown) document.doc.getText('markdown').insert(0, markdown.replace(/\r\n?/g, '\n'));
       const path = noteFolder(folder);
-      notes.set(id, { id, title: noteTitle(title), createdAt: Date.now(), ...(path ? { folder: path } : {}) });
+      notes.create({ id, title: noteTitle(title), createdAt: Date.now(), ...(path ? { folder: path } : {}) });
       return id;
     },
     readForExport(id: string) {

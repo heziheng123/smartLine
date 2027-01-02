@@ -55,9 +55,21 @@ for (const viewport of [
     await waitForBusinessHydration(page);
     const before = await businessSnapshot(page);
     await page.getByTitle('白板', { exact: true }).click();
-    await expect(page.getByTestId('whiteboard-canvas')).toBeVisible();
-    await page.getByLabel('白板名称').fill(`隔离验收 ${viewport.width}`);
-    await page.getByRole('button', { name: '新建白板', exact: true }).focus();
+    if (viewport.width < 600) {
+      await expect(page.getByTestId('whiteboard-mobile-library')).toBeVisible();
+      await page.getByRole('button', { name: /空白画布/ }).click();
+      await expect(page.getByTestId('whiteboard-canvas')).toBeVisible();
+      await page.getByRole('button', { name: '重命名白板' }).click();
+      const rename = page.getByRole('dialog', { name: '重命名' });
+      await rename.getByLabel('白板名称').fill(`隔离验收 ${viewport.width}`);
+      await rename.getByRole('button', { name: '保存', exact: true }).click();
+      await page.getByRole('button', { name: '白板操作', exact: true }).focus();
+      await page.getByRole('button', { name: '返回白板库' }).click();
+    } else {
+      await expect(page.getByTestId('whiteboard-canvas')).toBeVisible();
+      await page.getByLabel('白板名称').fill(`隔离验收 ${viewport.width}`);
+      await page.getByRole('button', { name: '新建白板', exact: true }).focus();
+    }
     await page.getByTitle('项目规划', { exact: true }).click();
     expect(await businessSnapshot(page)).toBe(before);
   });

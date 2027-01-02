@@ -116,8 +116,33 @@ test('independent inserts preserve both devices and their shared neighbour', () 
   const base = [{ id: 'a' }, { id: 'b' }];
   const result = mergeWorkspaceFieldChanges({ tasks: [base[0], { id: 'x' }, base[1]] },
     { tasks: base }, { tasks: [base[0], { id: 'y' }, base[1]] });
-  assert.deepEqual(result.fields.tasks, [base[0], { id: 'y' }, { id: 'x' }, base[1]]);
+  const reversed = mergeWorkspaceFieldChanges({ tasks: [base[0], { id: 'y' }, base[1]] },
+    { tasks: base }, { tasks: [base[0], { id: 'x' }, base[1]] });
+  assert.deepEqual(result.fields.tasks, [base[0], { id: 'x' }, { id: 'y' }, base[1]]);
+  assert.deepEqual(reversed, result);
   assert.deepEqual(result.conflicts, []);
+});
+
+test('an insertion whose following neighbour was deleted keeps its position in both merge directions', () => {
+  const base = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  const local = [{ id: 'x' }, base[0], base[1], base[2]];
+  const remote = [base[1], base[2]];
+  const localFirst = mergeWorkspaceFieldChanges({ tasks: local }, { tasks: base }, { tasks: remote });
+  const remoteFirst = mergeWorkspaceFieldChanges({ tasks: remote }, { tasks: base }, { tasks: local });
+  assert.deepEqual(localFirst.conflicts, []);
+  assert.deepEqual(remoteFirst.conflicts, []);
+  assert.deepEqual(localFirst.fields.tasks, [{ id: 'x' }, base[1], base[2]]);
+  assert.deepEqual(remoteFirst.fields.tasks, [{ id: 'x' }, base[1], base[2]]);
+});
+
+test('an insertion between two deleted neighbours stays between the surviving entities', () => {
+  const base = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }];
+  const local = [base[0], { id: 'x' }, base[2]];
+  const remote = [base[0], base[2], base[3]];
+  const localFirst = mergeWorkspaceFieldChanges({ tasks: local }, { tasks: base }, { tasks: remote });
+  const remoteFirst = mergeWorkspaceFieldChanges({ tasks: remote }, { tasks: base }, { tasks: local });
+  assert.deepEqual(localFirst.fields.tasks, [base[0], { id: 'x' }, base[2]]);
+  assert.deepEqual(remoteFirst.fields.tasks, [base[0], { id: 'x' }, base[2]]);
 });
 
 test('sync diagnostics distinguish local durability, cloud confirmation, and a queued retry', () => {
@@ -148,12 +173,12 @@ test('first unified connection never overlays two different non-empty workspaces
 });
 
 test('future cloud schemas are rejected before the room can hydrate local stores', () => {
-  assert.equal(WORKSPACE_SCHEMA_VERSION, 11);
-  assert.deepEqual([...SUPPORTED_WORKSPACE_SCHEMA_VERSIONS], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-  assert.doesNotThrow(() => assertWorkspaceSchemaSupported({ metadata: { schemaVersion: 11 } }, 11));
+  assert.equal(WORKSPACE_SCHEMA_VERSION, 12);
+  assert.deepEqual([...SUPPORTED_WORKSPACE_SCHEMA_VERSIONS], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  assert.doesNotThrow(() => assertWorkspaceSchemaSupported({ metadata: { schemaVersion: 12 } }, 12));
   assert.throws(
-    () => assertWorkspaceSchemaSupported({ metadata: { schemaVersion: 11 } }, 10),
-    /11/,
+    () => assertWorkspaceSchemaSupported({ metadata: { schemaVersion: 12 } }, 11),
+    /12/,
   );
 });
 

@@ -25,14 +25,21 @@ import {
 } from './workspaceSyncFormat';
 import { compareWorkspaceFields } from './workspaceHashCore';
 import { applyWorkspaceFields } from './workspaceOfflineQueue';
-import { materializeWorkspaceEntityRoot, buildWorkspaceEntityWrites } from './workspaceEntityStorage';
-import { readPendingWorkspaceSync, listWorkspaceConflicts, type WorkspaceStorageField } from './workspaceSyncQueueCore';
+import {
+  materializeWorkspaceEntityRoot,
+  buildWorkspaceEntityWrites,
+  encodeWorkspaceStorageFields,
+  workspaceRawFieldForComparison,
+} from './workspaceEntityStorage';
+import { isActiveWorkspaceConflict, readPendingWorkspaceSync, listWorkspaceConflicts, type WorkspaceStorageField } from './workspaceSyncQueueCore';
 import { saveWorkspaceDailyHistoryOnce } from './workspaceHistory';
 import {
   beginWorkspaceSyncActivity,
   setWorkspaceSyncRuntimeOutcome,
   type WorkspaceSyncActivity,
 } from './workspaceSyncRuntime';
+import { getWorkspaceSyncDirtyCounter, markWorkspaceSyncDirty } from './workspaceSyncDirty';
+import { getWorkspaceSnapshotOwner } from './workspaceSnapshotSettings';
 
 export interface WorkspaceConvergenceBridge {
   /** The periodic verification currently running, if any. */
@@ -60,6 +67,44 @@ let workspaceVerificationInFlight: Promise<'connected' | 'pending' | 'conflict' 
 let workspaceVerificationRoomId: string | null = null;
 let workspaceVerificationGeneration = 0;
 let workspaceVerificationActivity: WorkspaceSyncActivity | null = null;
+/**
+ * Dirty counter value of the last clean verification pass. When the counter is
+ * unchanged (no local queue write and no storage change since then) the next
+ * tick skips the full comparison entirely.
+ */
+let lastCleanDirtyCounter: number | null = null;
+let storageSubscriptionCleanup: (() => void) | null = null;
+
+/**
+ * Subscribes to the room root so any local or remote storage change marks the
+ * verification dirty. Returns true only while the subscription is active;
+ * without it the monitor never skips a pass.
+ */
+function ensureStorageSubscription(roomId: string): boolean {
+  if (storageSubscriptionCleanup) return true;
+  const room = useTimelineStore.getState().liveblocks?.room;
+  if (!room || room.id !== roomId) return false;
+  let root: unknown = null;
+  try {
+    root = room.getStorageOrNull?.() ?? null;
+  } catch {
+    root = null;
+  }
+  if (!root) return false;
+  try {
+    const subscribe = room.subscribe as unknown as (
+      node: unknown,
+      callback: () => void,
+    ) => () => void;
+    const unsubscribe = subscribe.call(room, root, () => markWorkspaceSyncDirty());
+    storageSubscriptionCleanup = () => {
+      try { unsubscribe(); } catch { /* room already gone */ }
+    };
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function stopWorkspaceVerificationMonitor(): void {
   if (workspaceVerificationTimer) window.clearTimeout(workspaceVerificationTimer);
@@ -68,6 +113,9 @@ export function stopWorkspaceVerificationMonitor(): void {
   workspaceVerificationGeneration += 1;
   workspaceVerificationActivity?.cancel();
   workspaceVerificationActivity = null;
+  lastCleanDirtyCounter = null;
+  storageSubscriptionCleanup?.();
+  storageSubscriptionCleanup = null;
 }
 
 /** Pause background verification without disconnecting the workspace or dropping its queue. */
@@ -97,7 +145,16 @@ export function startWorkspaceVerificationMonitor(roomId: string): void {
         schedule();
         return;
       }
+      const subscribed = ensureStorageSubscription(roomId);
+      if (subscribed && lastCleanDirtyCounter !== null
+        && lastCleanDirtyCounter === getWorkspaceSyncDirtyCounter()) {
+        // No local queue write and no storage change since the last clean
+        // pass: skip the full four-snapshot comparison entirely.
+        schedule();
+        return;
+      }
 
+      const startedDirtyCounter = getWorkspaceSyncDirtyCounter();
       const runtimeActivity = beginWorkspaceSyncActivity('verifying', '正在进行周期性云端一致性校验…');
       workspaceVerificationActivity = runtimeActivity;
       const operation = (async (): Promise<'connected' | 'pending' | 'conflict' | 'deferred'> => {
@@ -115,7 +172,7 @@ export function startWorkspaceVerificationMonitor(roomId: string): void {
         if (repairedFields.length > 0) recordWorkspaceVerification(roomId, repairedFields);
         const conflicts = await listWorkspaceConflicts();
         if (!isCurrent()) return 'deferred';
-        return conflicts.some((conflict) => conflict.status !== 'resolved') ? 'conflict' : 'connected';
+        return conflicts.some(isActiveWorkspaceConflict) ? 'conflict' : 'connected';
       })();
       workspaceVerificationInFlight = operation;
       void operation.then(
@@ -123,6 +180,11 @@ export function startWorkspaceVerificationMonitor(roomId: string): void {
           if (!isCurrent() || outcome === 'deferred') {
             runtimeActivity.cancel();
             return;
+          }
+          // Only remember a clean pass when nothing changed while it ran;
+          // otherwise the next tick re-verifies the newer state.
+          if (getWorkspaceSyncDirtyCounter() === startedDirtyCounter) {
+            lastCleanDirtyCounter = startedDirtyCounter;
           }
           runtimeActivity.finish(
             outcome === 'conflict' ? 'conflict' : outcome === 'pending' ? 'idle' : 'connected',
@@ -175,10 +237,59 @@ export function recordWorkspaceVerification(roomId: string, repairedFields: stri
     : '云端五个数据域校验一致。');
   if (liveblocksAuthMode === 'authenticated') {
     // Optional R2 history must never hold up or downgrade real-time sync.
-    void createWorkspaceBackupWithMindMap({ includeWhiteboards: false }).then(saveWorkspaceDailyHistoryOnce).catch(() => undefined);
+    const owner = getWorkspaceSnapshotOwner();
+    if (owner) void createWorkspaceBackupWithMindMap({ includeWhiteboards: false })
+      .then((backup) => saveWorkspaceDailyHistoryOnce(backup, owner)).catch(() => undefined);
   }
 }
 
+let compareWorker: Worker | null = null;
+let compareWorkerUnavailable = false;
+let compareWorkerNextId = 0;
+let compareWorkerTimeouts = 0;
+const COMPARE_JOB_TIMEOUT_MS = 15_000;
+const compareWorkerJobs = new Map<number, { resolve: (result?: string[][]) => void; timer: number }>();
+
+function settleCompareJob(id: number, result?: string[][]): void {
+  const job = compareWorkerJobs.get(id);
+  if (!job) return;
+  compareWorkerJobs.delete(id);
+  window.clearTimeout(job.timer);
+  job.resolve(result);
+}
+
+function disposeCompareWorker(): void {
+  const worker = compareWorker;
+  compareWorker = null;
+  try { worker?.terminate(); } catch { /* already gone */ }
+  for (const id of [...compareWorkerJobs.keys()]) settleCompareJob(id, undefined);
+}
+
+function getCompareWorker(): Worker | null {
+  if (compareWorkerUnavailable) return null;
+  if (compareWorker) return compareWorker;
+  try {
+    const worker = new Worker(new URL('./workspaceCompare.worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (event: MessageEvent<{ id: number; result?: string[][] }>) => {
+      compareWorkerTimeouts = 0;
+      settleCompareJob(event.data.id, event.data.result);
+    };
+    worker.onerror = () => disposeCompareWorker();
+    compareWorker = worker;
+  } catch {
+    compareWorker = null;
+    compareWorkerUnavailable = true;
+  }
+  return compareWorker;
+}
+
+/**
+ * Compares workspace fields off the main thread. One persistent worker is
+ * reused across periodic verifications instead of spawning a new worker on
+ * every compare; a slow job falls back on the main thread without tearing the
+ * worker down (two consecutive timeouts mean the worker is stuck and it is
+ * recreated).
+ */
 function compareWorkspaceFieldsAsync(
   lefts: Record<string, unknown>[],
   right: Record<string, unknown>,
@@ -186,29 +297,27 @@ function compareWorkspaceFieldsAsync(
 ): Promise<string[][]> {
   const fallback = () => compareWorkspaceFields(lefts, right, fields);
   if (typeof window === 'undefined' || typeof Worker === 'undefined') return Promise.resolve(fallback());
+  const worker = getCompareWorker();
+  if (!worker) return Promise.resolve(fallback());
   return new Promise((resolve) => {
-    let worker: Worker;
+    const id = ++compareWorkerNextId;
+    const timer = window.setTimeout(() => {
+      compareWorkerTimeouts += 1;
+      if (compareWorkerTimeouts >= 2) {
+        compareWorkerTimeouts = 0;
+        disposeCompareWorker();
+        return;
+      }
+      settleCompareJob(id, undefined);
+    }, COMPARE_JOB_TIMEOUT_MS);
+    compareWorkerJobs.set(id, {
+      timer,
+      resolve: (result) => resolve(result ?? fallback()),
+    });
     try {
-      worker = new Worker(new URL('./workspaceCompare.worker.ts', import.meta.url), { type: 'module' });
+      worker.postMessage({ id, lefts, right, fields: [...fields] });
     } catch {
-      resolve(fallback());
-      return;
-    }
-    let completed = false;
-    const finish = (result?: string[][]) => {
-      if (completed) return;
-      completed = true;
-      window.clearTimeout(timer);
-      worker.terminate();
-      resolve(result ?? fallback());
-    };
-    const timer = window.setTimeout(() => finish(), 15_000);
-    worker.onmessage = (event: MessageEvent<string[][]>) => finish(event.data);
-    worker.onerror = () => finish();
-    try {
-      worker.postMessage({ lefts, right, fields: [...fields] });
-    } catch {
-      finish();
+      settleCompareJob(id, undefined);
     }
   });
 }
@@ -258,8 +367,15 @@ export async function ensureUnifiedWorkspaceConvergence(
     const localBackup = createWorkspaceBackup();
     const local = workspaceRootFromBackup(localBackup) as Record<string, unknown>;
     const canonicalRemote = workspaceRootFromBackup(rootToBackup(remote, localBackup)) as Record<string, unknown>;
+    // The raw root stores `groups[].children` as `{ id }` references while the
+    // materialized value holds full task copies. Compare in the logical view so
+    // the intentional storage projection is not mistaken for stale data.
+    const rawComparable = {
+      ...rawRemote,
+      groups: workspaceRawFieldForComparison(rawRemote, 'groups', remote.tasks),
+    };
     const [localMismatches, projectionMismatches, canonicalMismatches] = await compareWorkspaceFieldsAsync(
-      [local, rawRemote, canonicalRemote], remote, EXPECTED_KEYS,
+      [local, rawComparable, canonicalRemote], remote, EXPECTED_KEYS,
     );
     assertCurrent();
     const mismatches = [...new Set([
@@ -314,18 +430,23 @@ export async function ensureUnifiedWorkspaceConvergence(
         ...findWorkspaceFieldsSafeToBackfill(remote, latestRemote, latestLocal, mismatches),
         ...projectionMismatches.filter((key) => (
           workspaceValuesEqual(rawRemote[key], latestRaw[key])
-          && !workspaceValuesEqual(latestRaw[key], latestRemote[key])
+          && !workspaceValuesEqual(
+            workspaceRawFieldForComparison(latestRaw, key, latestRemote.tasks),
+            latestRemote[key],
+          )
         )),
       ])];
       if (fieldsToBackfill.length === 0) continue;
       const backfillFields = Object.fromEntries(fieldsToBackfill.map((key) => [key, latestLocal[key]]));
+      const storageBackfillFields = encodeWorkspaceStorageFields(backfillFields, latestRemote.tasks);
       const entityWrites = buildWorkspaceEntityWrites(latestRemote, backfillFields, crypto.randomUUID());
       const metadata = isJsonRecord(latestRemote.metadata) ? latestRemote.metadata : {};
+      const nextMetadata = workspaceProtocolMetadata(metadata);
       assertCurrent();
       room.batch(() => {
-        for (const [key, value] of Object.entries(backfillFields)) root.set(key, value as Json);
+        for (const [key, value] of Object.entries(storageBackfillFields)) root.set(key, value as Json);
         for (const [key, value] of Object.entries(entityWrites)) root.set(key, value as unknown as Json);
-        root.set('metadata', workspaceProtocolMetadata(metadata));
+        root.set('metadata', nextMetadata);
       });
     }
   }
@@ -337,9 +458,10 @@ export async function ensureUnifiedWorkspaceConvergence(
 }
 
 export function waitForRoomStorageSynchronized(
-  room: { getStatus: () => string; getStorageStatus?: () => string },
+  room: { getStatus: () => string; getStorageStatus?: () => string; waitForStorageCommit?: () => Promise<void> },
   timeoutMs = 20_000,
 ): Promise<void> {
+  if (room.waitForStorageCommit) return room.waitForStorageCommit();
   if (typeof room.getStorageStatus !== 'function') return Promise.resolve();
   return new Promise((resolve, reject) => {
     const startedAt = Date.now();

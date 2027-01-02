@@ -88,6 +88,12 @@ export default function NoteReadingView({ value, followLink, owner, target }: {
             return <div className="notes-code-preview"><button type="button" onClick={() => void navigator.clipboard.writeText(text).then(
               () => setCopyMessage('已复制代码。'), () => setCopyMessage('复制失败。'))}>复制代码</button><pre>{children}</pre></div>;
           },
+          input(props) {
+            if (props.type === 'checkbox') {
+              return <input type="checkbox" checked={Boolean(props.checked)} readOnly className="notes-task-widget" aria-label={props.checked ? '未完成待办' : '已完成待办'} />;
+            }
+            return <input {...props} />;
+          },
           li({ node, children, className }) {
             const hasCheckedBox = node?.children.some(child => child.type === 'element' && (
               child.tagName === 'input' && child.properties.checked === true

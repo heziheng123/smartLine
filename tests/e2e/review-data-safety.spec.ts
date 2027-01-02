@@ -454,8 +454,14 @@ test(`cloud changes during ${phase} keep the pending queue recoverable`, async (
     const root = {
       toJSON() {
         reads++;
+        // `hash` phase: the remote edit lands while the final pre-commit root
+        // snapshot is taken, so the snapshot re-check must observe it and keep
+        // the durable queue instead of committing over the newer remote value.
+        // The first read checks the writer protocol, the second is the merge base,
+        // and the third is the last pre-commit read.
+        if (reads === 3 && phase === 'hash' && !injected) injectRemote();
         const snapshot = structuredClone(rootData);
-        if (reads === 2 && phase === 'commit') queueMicrotask(injectRemote);
+        if (reads === 3 && phase === 'commit') queueMicrotask(injectRemote);
         return snapshot;
       },
       set(key: string, value: unknown) { rootData[key] = value; },
@@ -495,3 +501,51 @@ test(`cloud changes during ${phase} keep the pending queue recoverable`, async (
   expect(result.pending).toBe(true);
 });
 }
+
+test('background review sync backs off failed uploads while an interactive flush retries immediately', async ({ page }) => {
+  await openHarness(page);
+  await page.clock.install();
+  let failing = true;
+  let requests = 0;
+  await page.route('**/api/reviews/**', async (route) => {
+    requests += 1;
+    if (failing) await route.fulfill({ status: 503, json: { error: 'unavailable' } });
+    else await route.fulfill({ json: { serverRevision: 1 } });
+  });
+  const attempts = () => page.evaluate(async () => (await import('/src/review/repository.ts')).loadReviewOutbox()
+    .then((jobs) => jobs[0]?.attempts ?? 0));
+  await page.evaluate(async () => {
+    const { enqueueReviewSync, startReviewBackgroundSync } = await import('/src/review/sync.ts');
+    const { createDailyReview } = await import('/src/review/model.ts');
+    await enqueueReviewSync(createDailyReview('2026-10-02'), 'gh_retry');
+    (window as unknown as { stopReviewSync?: () => void }).stopReviewSync = startReviewBackgroundSync('gh_retry');
+  });
+  await expect.poll(attempts).toBe(1);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  // First failure retries after ~1 s (800–1200 ms with jitter).
+  await page.clock.runFor(500);
+  expect(requests).toBe(1);
+  await page.clock.runFor(900);
+  await expect.poll(() => requests).toBe(2);
+  await expect.poll(attempts).toBe(2);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  // The second failure waits for the next step (~2 s, 1600–2400 ms) instead of another ~1 s.
+  await page.clock.runFor(800);
+  expect(requests).toBe(2);
+  await page.clock.runFor(1900);
+  await expect.poll(() => requests).toBe(3);
+  await expect.poll(attempts).toBe(3);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  failing = false;
+  const states = await page.evaluate(async () => (await import('/src/review/sync.ts')).flushReviewOutbox('gh_retry'));
+  expect(requests).toBe(4);
+  expect(Object.values(states)[0]?.status).toBe('synced');
+  expect(await page.evaluate(async () => (await import('/src/review/repository.ts')).loadReviewOutbox())).toEqual([]);
+
+  await page.evaluate(() => { (window as unknown as { stopReviewSync?: () => void }).stopReviewSync?.(); });
+  await page.clock.runFor(60_000);
+  expect(requests).toBe(4);
+});

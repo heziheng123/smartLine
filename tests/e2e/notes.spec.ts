@@ -159,26 +159,39 @@ test('inserts and continues Markdown task items in live preview', async ({ page 
   await expect(body.locator('.cm-line')).toHaveText(['- [x] 整理笔记', '- [ ] 发送给同事']);
 });
 
-test('phone layout imports notes, opens a wiki link, and restores a trashed note', async ({ page }) => {
+test('phone layout imports notes, renders formulas, follows a wiki link, and restores a trashed note', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   await openNotes(page);
   await page.locator('#view-notes input[type=file]').setInputFiles([
-    { name: '索引.md', mimeType: 'text/markdown', buffer: Buffer.from('跳到 [[目标|另一篇]]。') },
+    { name: '索引.md', mimeType: 'text/markdown', buffer: Buffer.from('跳到 [[目标|另一篇]]。\n\n$a^2+b^2=c^2$') },
     { name: '目标.md', mimeType: 'text/markdown', buffer: Buffer.from('# 中文笔记') },
   ]);
   await expect(page.getByRole('textbox', { name: '笔记标题' })).toHaveValue('目标');
   await page.getByRole('button', { name: '返回笔记列表' }).click();
+  // 手机端列表卡片带正文摘要，且文档打开时隐藏全局底部导航
+  await expect(page.locator('.notes-m-library')).toContainText('跳到');
   await page.getByRole('button', { name: '索引', exact: true }).click();
-  await page.getByRole('button', { name: '阅读', exact: true }).click();
+  await expect(page.locator('.tl-dock-wrapper')).toBeHidden();
+  // 手机端默认进入阅读模式，正文公式直接排版
+  await expect(page.getByRole('article', { name: 'Markdown 阅读' })).toBeVisible();
+  await expect(page.locator('.notes-reading .katex')).toBeVisible();
+  // 进入编辑：实时预览里也渲染公式
+  await page.getByRole('button', { name: '编辑', exact: true }).click();
+  await expect(page.locator('.notes-writing .katex')).toBeVisible();
+  await page.getByRole('button', { name: '完成', exact: true }).click();
+  await expect(page.getByRole('article', { name: 'Markdown 阅读' })).toBeVisible();
   await page.getByRole('button', { name: '另一篇', exact: true }).click();
   await expect(page.getByRole('textbox', { name: '笔记标题' })).toHaveValue('目标');
   await expect(page.locator('.notes-backlinks summary')).toHaveText('反向链接（1）');
-  await page.getByRole('button', { name: '移到回收站' }).click();
+  await page.getByRole('button', { name: '笔记操作' }).click();
+  await page.getByRole('dialog', { name: '笔记操作' }).getByRole('button', { name: '移到回收站' }).click();
   await expect(page.getByRole('heading', { name: '中文笔记' })).toBeVisible();
-  await page.getByRole('button', { name: '恢复笔记' }).click();
+  await page.getByRole('button', { name: '笔记操作' }).click();
+  await page.getByRole('dialog', { name: '笔记操作' }).getByRole('button', { name: '恢复笔记' }).click();
   await page.getByRole('button', { name: '返回笔记列表' }).click();
   await expect(page.getByRole('button', { name: '目标', exact: true })).toBeVisible();
+  await expect(page.locator('.tl-dock-wrapper')).toBeVisible();
   expect(await page.locator('#view-notes').evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
 });
 

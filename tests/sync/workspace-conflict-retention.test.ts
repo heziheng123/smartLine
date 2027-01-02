@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  MAX_ACTIVE_WORKSPACE_CONFLICTS,
   MAX_RESOLVED_WORKSPACE_CONFLICTS,
+  MAX_WORKSPACE_CONFLICT_RECORD_BYTES,
+  compactWorkspaceConflictRecord,
+  isActiveWorkspaceConflict,
   retainWorkspaceConflictRecords,
   slimResolvedWorkspaceConflictRecord,
   type WorkspaceConflictRecord,
@@ -147,4 +151,132 @@ test('瘦身：所有字段都与当前一致时结果为空字段集，记录�
 
   assert.deepEqual(slimmed.pending.fields, {});
   assert.equal(slimmed.id, 'copy');
+});
+
+test('active 冲突超过上限 5 条时保留最新 5 条，其余降级进恢复归档', () => {
+  const records: WorkspaceConflictRecord[] = Array.from({ length: MAX_ACTIVE_WORKSPACE_CONFLICTS + 2 }, (_, index) => ({
+    id: `active-${index}`,
+    detectedAt: `2026-12-0${index + 1}T00:00:00.000Z`,
+    remoteUpdatedAt: `2026-12-0${index + 1}T00:00:00.000Z`,
+    status: 'active',
+    pending: {
+      version: 1,
+      deviceId: 'device-a',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      fields: { tasks: [{ id: `task-${index}`, title: `冲突 ${index}` }] },
+    },
+  }));
+
+  const retained = retainWorkspaceConflictRecords(records);
+  const active = retained.filter((record) => record.status === 'active');
+  const archived = retained.filter((record) => record.status !== 'active');
+
+  assert.equal(active.length, MAX_ACTIVE_WORKSPACE_CONFLICTS);
+  // Newest five stay active in their original order.
+  assert.deepEqual(active.map((record) => record.id), [
+    'active-2', 'active-3', 'active-4', 'active-5', 'active-6',
+  ]);
+  // Oldest overflow copies stay recoverable in the archive instead of vanishing.
+  assert.deepEqual(archived.map((record) => record.id).sort(), [
+    'active-0', 'active-1',
+  ]);
+  assert.ok(archived.every((record) => record.status === 'discarded'));
+});
+
+test('只有待处理（active / 未标注状态）冲突才算待处理，归档与降级副本不再阻塞同步状态', () => {
+  assert.equal(isActiveWorkspaceConflict({ status: 'active' }), true);
+  assert.equal(isActiveWorkspaceConflict({ status: undefined }), true);
+  assert.equal(isActiveWorkspaceConflict({ status: 'resolved' }), false);
+  assert.equal(isActiveWorkspaceConflict({ status: 'discarded' }), false);
+
+  const records: WorkspaceConflictRecord[] = Array.from({ length: MAX_ACTIVE_WORKSPACE_CONFLICTS + 1 }, (_, index) => ({
+    id: `active-${index}`,
+    detectedAt: `2026-12-0${index + 1}T00:00:00.000Z`,
+    remoteUpdatedAt: `2026-12-0${index + 1}T00:00:00.000Z`,
+    status: 'active',
+    pending: {
+      version: 1,
+      deviceId: 'device-a',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      fields: { tasks: [{ id: `task-${index}`, title: `冲突 ${index}` }] },
+    },
+  }));
+  const retained = retainWorkspaceConflictRecords(records);
+  assert.equal(retained.filter(isActiveWorkspaceConflict).length, MAX_ACTIVE_WORKSPACE_CONFLICTS);
+  assert.equal(retained.filter((record) => !isActiveWorkspaceConflict(record)).length, 1);
+});
+
+test('冲突副本按冲突路径只保留涉及的实体，其余字段与实体丢弃', () => {
+  const makeTasks = () => Array.from({ length: 30 }, (_, index) => ({
+    id: `task-${index}`,
+    name: `任务 ${index}`,
+    blocks: [{ id: `block-${index}`, header: { date: '2026-12-01' }, body: '内容'.repeat(10) }],
+  }));
+  const record = conflictRecord({
+    id: 'compact-entity',
+    status: 'active',
+    resolvedAt: undefined,
+    pending: {
+      version: 1,
+      deviceId: 'device-a',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      fields: { tasks: makeTasks(), notes: [{ id: 'note-1', name: '未冲突字段' }] },
+      baseFields: { tasks: makeTasks(), notes: [] },
+      baseHashes: { tasks: 'hash-tasks', notes: 'hash-notes' },
+    },
+    remoteFields: { tasks: makeTasks(), notes: [{ id: 'note-1', name: '远端' }] },
+    conflictingFields: ['tasks'],
+    conflictPaths: ['tasks[task-7].name', 'tasks[task-7].blocks[block-7].header.date'],
+  });
+
+  const compacted = compactWorkspaceConflictRecord(record, record.conflictingFields, record.conflictPaths);
+
+  assert.deepEqual(Object.keys(compacted.pending.fields), ['tasks']);
+  assert.deepEqual((compacted.pending.fields.tasks as Array<{ id: string }>).map((task) => task.id), ['task-7']);
+  assert.deepEqual((compacted.pending.baseFields?.tasks as Array<{ id: string }>).map((task) => task.id), ['task-7']);
+  assert.deepEqual((compacted.remoteFields?.tasks as Array<{ id: string }>).map((task) => task.id), ['task-7']);
+  assert.deepEqual(compacted.pending.forceFields, undefined);
+  assert.equal(compacted.pending.baseHashes?.notes, undefined);
+});
+
+test('冲突副本超出单条字节上限时依次丢弃远端对照、基线，最后丢弃超大字段', () => {
+  const hugeText = '超长内容'.repeat(MAX_WORKSPACE_CONFLICT_RECORD_BYTES / 8);
+  const record = conflictRecord({
+    id: 'compact-budget',
+    status: 'active',
+    resolvedAt: undefined,
+    pending: {
+      version: 1,
+      deviceId: 'device-a',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      fields: {
+        notes: [{ id: 'note-huge', text: hugeText }],
+        tasks: [{ id: 'task-small', name: '小任务' }],
+      },
+      baseFields: {
+        notes: [{ id: 'note-huge', text: '基线' }],
+        tasks: [{ id: 'task-small', name: '旧任务' }],
+      },
+    },
+    remoteFields: {
+      notes: [{ id: 'note-huge', text: '远端' }],
+      tasks: [{ id: 'task-small', name: '远端旧任务' }],
+    },
+    conflictingFields: ['notes', 'tasks'],
+  });
+
+  const compacted = compactWorkspaceConflictRecord(record, record.conflictingFields);
+
+  // The oversized notes field is dropped and flagged; the small field survives.
+  assert.deepEqual(compacted.truncatedFields, ['notes']);
+  assert.deepEqual(Object.keys(compacted.pending.fields), ['tasks']);
+  assert.equal(compacted.remoteFields, undefined);
+  assert.equal(compacted.pending.baseFields?.notes, undefined);
+  assert.ok(
+    JSON.stringify(compacted.pending.fields).length < MAX_WORKSPACE_CONFLICT_RECORD_BYTES,
+  );
 });

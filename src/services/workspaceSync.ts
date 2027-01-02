@@ -19,8 +19,10 @@ import {
   acknowledgeAppliedWorkspaceSync,
   acknowledgeOrRebaseWorkspaceSyncFields,
   acknowledgeWorkspaceSyncFields,
+  broadcastWorkspaceFields,
   clearPendingWorkspaceSync,
   getPendingWorkspaceSyncToken,
+  isActiveWorkspaceConflict,
   listWorkspaceConflicts,
   markWorkspaceConflictResolved,
   preserveWorkspaceConflict,
@@ -54,7 +56,8 @@ import {
   workspaceHasUserContent,
   workspaceValuesEqual,
 } from './workspaceSyncCore';
-import { applyWorkspaceFields } from './workspaceOfflineQueue';
+import { applyWorkspaceFields, readCurrentWorkspaceFields } from './workspaceOfflineQueue';
+import { openWorkspaceServerRoom, WorkspaceServerRoom } from './workspaceServerRoom';
 import {
   configureWorkspaceConvergence,
   ensureUnifiedWorkspaceConvergence,
@@ -86,12 +89,19 @@ import {
   resetWorkspaceQueueFlushSchedule,
   resetWorkspaceQueueRetry,
   scheduleWorkspaceQueueFlush,
+  type WorkspaceQueueFlushResult,
 } from './workspaceSyncQueueFlush';
 import {
   WORKSPACE_ENTITY_STORAGE_VERSION,
+  WORKSPACE_ENTITY_TOMBSTONE_RETENTION_MS,
   WORKSPACE_WRITER_PROTOCOL_VERSION,
   buildWorkspaceEntityInitializationWrites,
   buildWorkspaceEntityWrites,
+  collectStaleWorkspaceEntityTombstones,
+  countWorkspaceEntityTombstones,
+  encodeWorkspaceGroupsForStorage,
+  encodeWorkspaceStorageFields,
+  estimateWorkspaceRootBytes,
   hasCompleteWorkspaceEntitySidecar,
   materializeWorkspaceEntityRoot,
   workspaceFieldsMatchEntityProjection,
@@ -114,10 +124,86 @@ import {
   listPendingTimelineBlocksRepairUploads,
   prepareTimelineBlocksRepair,
   readTimelineBlocksRepairUpload,
+  timelineBlocksHaveStructuralIssue,
   timelineBlocksNeedRepair,
   type TimelineBlocksRepairUpload,
 } from './workspaceTimelineRepair';
-import { recordWorkspaceCloudConfirmed } from './workspaceSyncDiagnostics';
+import { readWorkspaceSyncDiagnostics, recordWorkspaceCloudConfirmed, recordWorkspaceStorageUsage } from './workspaceSyncDiagnostics';
+import { currentWorkspaceHistoryDate } from './workspaceHistory';
+
+/** Liveblocks caps a single LiveObject at 2 MB including keys and values. */
+const WORKSPACE_ROOT_LIVE_OBJECT_LIMIT_BYTES = 2 * 1024 * 1024;
+const WORKSPACE_ROOT_CAPACITY_WARN_RATIO = 0.75;
+const WORKSPACE_STORAGE_WARN_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Preflight capacity guard. When the last known root size is already past half
+ * the LiveObject budget, measure the exact post-write size before touching the
+ * room. Without this guard an oversized batch never gets acknowledged and the
+ * UI sits on "等待云端确认" until the sync timeout, which looks like a broken
+ * connection instead of a full room.
+ */
+function assertWorkspaceBatchFitsCapacity(
+  rawRoot: Record<string, unknown>,
+  storageFields: Record<string, unknown>,
+  entityWrites: Record<string, unknown>,
+  removedKeys: readonly string[],
+): void {
+  const knownBytes = readWorkspaceSyncDiagnostics().storageBytes ?? 0;
+  if (knownBytes <= WORKSPACE_ROOT_LIVE_OBJECT_LIMIT_BYTES * 0.5) return;
+  // Measure the real post-write raw root: the previous representation was the
+  // raw root itself, and `storageFields` is already encoded for storage.
+  const projected: Record<string, unknown> = { ...rawRoot };
+  for (const [key, value] of Object.entries(storageFields)) projected[key] = value;
+  for (const [key, value] of Object.entries(entityWrites)) projected[key] = value;
+  for (const key of removedKeys) {
+    if (!Object.prototype.hasOwnProperty.call(entityWrites, key)) delete projected[key];
+  }
+  const projectedBytes = estimateWorkspaceRootBytes(projected);
+  recordWorkspaceStorageUsage(projectedBytes);
+  if (projectedBytes <= WORKSPACE_ROOT_LIVE_OBJECT_LIMIT_BYTES) return;
+  throw new Error(
+    `云端工作区存储已达上限（约 ${(projectedBytes / 1024 / 1024).toFixed(2)} MB，单个房间根对象上限 2 MB）。`
+    + '本次修改已保留在本机，请先在“云同步与完整备份”导出完整备份，再清理历史项目或归档旧数据后重试同步。',
+  );
+}
+
+/**
+ * Estimates the room's serialized root size off the critical path and warns
+ * when the root LiveObject approaches its hard 2 MB limit. The root holds
+ * every workspace field plus every entity record, so this is the real budget
+ * that a large deletion or import can push a workspace over.
+ */
+function scheduleWorkspaceStorageUsageCheck(snapshot: Record<string, unknown> | null): void {
+  if (!snapshot) return;
+  const run = () => {
+    const bytes = estimateWorkspaceRootBytes(snapshot);
+    const metadata = snapshot.metadata;
+    const tombstoneGcAt = metadata && typeof metadata === 'object'
+      && typeof (metadata as { entityTombstoneGcAt?: unknown }).entityTombstoneGcAt === 'string'
+      ? (metadata as { entityTombstoneGcAt: string }).entityTombstoneGcAt
+      : undefined;
+    const overLimit = bytes >= WORKSPACE_ROOT_LIVE_OBJECT_LIMIT_BYTES * WORKSPACE_ROOT_CAPACITY_WARN_RATIO;
+    let shouldNotify = false;
+    if (overLimit) {
+      const lastWarnAt = readWorkspaceSyncDiagnostics().lastStorageWarnAt;
+      shouldNotify = !lastWarnAt || Date.now() - Date.parse(lastWarnAt) > WORKSPACE_STORAGE_WARN_INTERVAL_MS;
+    }
+    recordWorkspaceStorageUsage(bytes, shouldNotify, {
+      tombstoneCount: countWorkspaceEntityTombstones(snapshot),
+      tombstoneGcAt,
+    });
+    if (!shouldNotify) return;
+    const message = `云端房间存储占用约 ${(bytes / 1024 / 1024).toFixed(2)} MB（根对象上限 2 MB），建议归档或清理历史数据以免写入失败。`;
+    console.warn('[workspace-sync]', message);
+    setWorkspaceSyncRuntimeOutcome('connected', message);
+  };
+  const idle = (window as Window & {
+    requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+  }).requestIdleCallback;
+  if (typeof idle === 'function') idle(run, { timeout: 3000 });
+  else window.setTimeout(run, 1500);
+}
 export { buildUnifiedRoomId, hashWorkspaceBackup } from './workspaceSyncCore';
 export {
   createMergedBackup,
@@ -140,6 +226,124 @@ export interface WorkspaceSyncSettings {
   unifiedRoomId?: string;
   migratedAt?: string;
   migrationHash?: string;
+  serverManaged?: boolean;
+}
+
+let activeServerRoom: WorkspaceServerRoom | null = null;
+let stopServerMonitor: (() => void) | null = null;
+
+function stopWorkspaceServerConnection(): void {
+  stopServerMonitor?.();
+  stopServerMonitor = null;
+  activeServerRoom = null;
+}
+
+async function openUnifiedWorkspaceStorage(roomId: string) {
+  const settings = readWorkspaceSyncSettings();
+  const server = await openWorkspaceServerRoom(roomId,
+    settings.unifiedRoomId === roomId && settings.serverManaged === true);
+  return server ? { room: server, leave: () => undefined }
+    : createLiveblocksClient().enterRoom(roomId, { initialPresence: {} });
+}
+
+async function hydrateWorkspaceServerRoom(room: WorkspaceServerRoom, shouldContinue: () => boolean): Promise<string[]> {
+  if (queueFlushInFlight) return [];
+  const { root } = await room.getStorage();
+  const revision = room.getRevision();
+  const remote = materializeWorkspaceEntityRoot(root.toJSON());
+  assertWorkspaceSchemaSupported(remote, WORKSPACE_SCHEMA_VERSION);
+  const pending = await readPendingWorkspaceSync();
+  if (!shouldContinue() || activeServerRoom !== room || room.getStatus() !== 'connected'
+    || queueFlushInFlight || room.getRevision() !== revision) return [];
+  const current = readCurrentWorkspaceFields([...EXPECTED_KEYS]);
+  const fields = Object.fromEntries(EXPECTED_KEYS.flatMap((key) => (
+    Object.prototype.hasOwnProperty.call(remote, key)
+      && !Object.prototype.hasOwnProperty.call(pending?.fields ?? {}, key)
+      && !workspaceValuesEqual(current[key], remote[key]) ? [[key, remote[key]]] : []
+  )));
+  if (Object.keys(fields).length) {
+    await applyWorkspaceFields(fields, 'convergence');
+    if (shouldContinue() && activeServerRoom === room) {
+      broadcastWorkspaceFields(readCurrentWorkspaceFields(Object.keys(fields) as WorkspaceStorageField[]));
+    }
+  }
+  return Object.keys(fields);
+}
+
+export async function readWorkspaceServerRestoreRevision(): Promise<string | null> {
+  const room = activeServerRoom;
+  if (!room) {
+    if (readWorkspaceSyncSettings().serverManaged) throw new Error('请连接工作区后再确认整库恢复。');
+    return null;
+  }
+  await room.getStorage();
+  if (activeServerRoom !== room || room.getStatus() !== 'connected') throw new Error('工作区连接已切换。');
+  return `${room.id}:${room.getRevision()}`;
+}
+
+async function connectWorkspaceServerRoom(
+  room: WorkspaceServerRoom,
+  roomCode: string,
+  shouldContinue: () => boolean,
+): Promise<UnifiedWorkspaceConnectionResult> {
+  const roomId = room.id;
+  stopWorkspaceServerConnection();
+  stopWorkspaceVerificationMonitor();
+  const stores = [useTimelineStore, useEbbStore, useDailyScheduleStore, useGraphStore, useLifeMapStore] as const;
+  for (const store of stores) store.getState().liveblocks?.leaveRoom?.();
+  if (!shouldContinue()) throw new Error('工作区连接已切换。');
+  writeWorkspaceSyncSettings({ ...readWorkspaceSyncSettings(), architecture: 'unified', roomCode, unifiedRoomId: roomId, serverManaged: true });
+  activeServerRoom = room;
+  enableAll(roomCode);
+  ensureQueueListener();
+  reportWorkspaceConnectionProgress('正在提交本机待同步修改…', 'flushing');
+  const result = await flushWorkspaceQueue();
+  if (!shouldContinue() || activeServerRoom !== room) throw new Error('工作区连接已切换。');
+  const repairedFields = await hydrateWorkspaceServerRoom(room, shouldContinue);
+  if (!shouldContinue() || activeServerRoom !== room) throw new Error('工作区连接已切换。');
+  for (const store of stores) store.getState().setSyncStatus('connected');
+  let verifiedDate: string | undefined;
+  if (result.conflict) reportWorkspaceConnectionProgress('仍有同步冲突等待处理。', 'conflict');
+  else if (await readPendingWorkspaceSync()) reportWorkspaceConnectionProgress('本机仍有修改等待补传。', 'idle');
+  else {
+    verifiedDate = currentWorkspaceHistoryDate();
+    recordWorkspaceVerification(roomId, repairedFields);
+  }
+
+  let refreshing = false;
+  const refresh = async () => {
+    if (refreshing || !shouldContinue() || activeServerRoom !== room || navigator.onLine === false
+      || document.visibilityState === 'hidden') return;
+    refreshing = true;
+    try {
+      if (await readPendingWorkspaceSync()) {
+        await flushWorkspaceQueue();
+      } else {
+        const changed = await hydrateWorkspaceServerRoom(room, shouldContinue);
+        const date = currentWorkspaceHistoryDate();
+        if ((changed.length || verifiedDate !== date) && activeServerRoom === room && shouldContinue()
+          && !(await listWorkspaceConflicts()).some(isActiveWorkspaceConflict)) {
+          verifiedDate = date;
+          recordWorkspaceVerification(roomId, changed);
+        }
+      }
+    } catch (error) {
+      if (activeServerRoom === room && shouldContinue()) reportQueueFlushFailure(error);
+    } finally {
+      refreshing = false;
+    }
+  };
+  const notification = createLiveblocksClient().enterRoom(roomId, { initialPresence: {} });
+  const unsubscribe = notification.room.subscribe('event', ({ event }) => {
+    if (isJsonRecord(event) && event.type === 'WORKSPACE_REVISION') void refresh();
+  });
+  const timer = window.setInterval(() => void refresh(), 5_000);
+  stopServerMonitor = () => {
+    window.clearInterval(timer);
+    unsubscribe();
+    notification.leave();
+  };
+  return { roomId, applied: result.applied, repairedFields };
 }
 
 export interface WorkspaceMigrationReport {
@@ -214,7 +418,10 @@ async function clearRetiredFocusCloudData(room: {
   batch: (callback: () => void) => void;
 }): Promise<void> {
   const { root } = await room.getStorage();
-  const keys = retiredFocusRootKeysToDelete(root.toJSON() as Record<string, unknown>);
+  const snapshot = root.toJSON() as Record<string, unknown>;
+  assertWorkspaceSchemaSupported(snapshot, WORKSPACE_SCHEMA_VERSION);
+  workspaceProtocolMetadata(isJsonRecord(snapshot.metadata) ? snapshot.metadata : {});
+  const keys = retiredFocusRootKeysToDelete(snapshot);
   if (keys.length === 0) return;
   room.batch(() => keys.forEach((key) => root.delete(key)));
 }
@@ -332,7 +539,9 @@ export function readWorkspaceSyncSettings(): WorkspaceSyncSettings {
 }
 
 function writeWorkspaceSyncSettings(settings: WorkspaceSyncSettings): void {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  const previous = readWorkspaceSyncSettings();
+  const preserveServerMode = previous.serverManaged && previous.unifiedRoomId === settings.unifiedRoomId;
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(preserveServerMode ? { ...settings, serverManaged: true } : settings));
   if (settings.architecture === 'unified') localStorage.removeItem(AUTO_DISCOVERY_PAUSED_KEY);
   if (settings.architecture === 'unified') clearPendingWorkspaceActivationConflict();
 }
@@ -385,6 +594,7 @@ function waitForRoomConnected(
 }
 
 export function disconnectWorkspace(disable = false): void {
+  stopWorkspaceServerConnection();
   stopWorkspaceVerificationMonitor();
   resetWorkspaceQueueFlushSchedule();
   setWorkspaceSyncRuntimeOutcome('idle', disable ? '同步已关闭。' : '工作区已断开。');
@@ -400,6 +610,7 @@ export function disconnectWorkspace(disable = false): void {
 }
 
 export function connectLegacyWorkspace(fallbackCode?: string): void {
+  stopWorkspaceServerConnection();
   stopWorkspaceVerificationMonitor();
   const timeline = useTimelineStore.getState();
   const ebb = useEbbStore.getState();
@@ -441,6 +652,11 @@ export async function connectUnifiedWorkspace(
   assertCurrent();
   const settings = readWorkspaceSyncSettings();
   const targetRoomId = roomId || settings.unifiedRoomId || buildUnifiedRoomId(roomCode);
+  const server = await openWorkspaceServerRoom(targetRoomId,
+    settings.unifiedRoomId === targetRoomId && settings.serverManaged === true);
+  assertCurrent();
+  if (server) return await connectWorkspaceServerRoom(server, roomCode, shouldContinue);
+  stopWorkspaceServerConnection();
   stopWorkspaceVerificationMonitor();
   setWorkspaceQueueSuppressed(true);
   try {
@@ -468,8 +684,18 @@ export async function connectUnifiedWorkspace(
     assertCurrent();
     reportWorkspaceConnectionProgress('云端已连接，正在补传本机离线修改…', 'flushing');
     resetWorkspaceQueueFlushSchedule(false);
-    const flushed = await flushWorkspaceQueue();
+    let flushed = await flushWorkspaceQueue();
     assertCurrent();
+    // Edits made while the flush was in flight create a newer durable
+    // revision. Drain those in bounded rounds instead of reporting a false
+    // "still waiting to upload" connection failure.
+    for (let round = 0; round < 4 && !flushed.conflict; round += 1) {
+      const pendingNow = await readPendingWorkspaceSync();
+      if (!pendingNow || Object.keys(pendingNow.fields).length === 0) break;
+      assertCurrent();
+      flushed = await flushWorkspaceQueue();
+      assertCurrent();
+    }
     const remaining = await readPendingWorkspaceSync();
     assertWorkspaceQueueDrained({
       pendingFieldCount: Object.keys(remaining?.fields ?? {}).length,
@@ -613,6 +839,14 @@ export function resumeConfiguredWorkspace(
   const operation = (async (): Promise<UnifiedWorkspaceConnectionResult | null> => {
     if (!shouldContinue()) throw new Error('当前标签页已失去同步领导权，已取消旧连接。');
     const settings = readWorkspaceSyncSettings();
+    if (stopServerMonitor && activeServerRoom?.id === settings.unifiedRoomId && activeServerRoom
+      && activeServerRoom.getStatus() === 'connected') {
+      const server = activeServerRoom;
+      const repairedFields = await hydrateWorkspaceServerRoom(server, shouldContinue);
+      if (!shouldContinue()) throw new Error('工作区连接已切换。');
+      if (await readPendingWorkspaceSync()) scheduleWorkspaceQueueFlush('leading');
+      return { roomId: server.id, applied: 0, repairedFields };
+    }
     if (
       settings.architecture === 'unified'
       && settings.unifiedRoomId
@@ -621,12 +855,23 @@ export function resumeConfiguredWorkspace(
       ensureQueueListener();
       startWorkspaceVerificationMonitor(settings.unifiedRoomId);
       const pending = await readPendingWorkspaceSync();
+      const activeConflictCount = (await listWorkspaceConflicts())
+        .filter(isActiveWorkspaceConflict).length;
       if (!shouldContinue()) throw new Error('当前标签页已失去同步领导权，已取消旧连接。');
       if (pending) scheduleWorkspaceQueueFlush('leading');
-      setWorkspaceSyncRuntimeOutcome(
-        'connected',
-        pending ? '云端连接已复用，本机修改等待云端确认。' : '云端连接已复用。',
-      );
+      if (activeConflictCount > 0) {
+        setWorkspaceSyncRuntimeOutcome(
+          'conflict',
+          `云端连接已复用，但仍有 ${activeConflictCount} 条同步冲突等待处理。`,
+        );
+      } else if (pending) {
+        setWorkspaceSyncRuntimeOutcome(
+          'idle',
+          '云端连接已复用，本机修改等待云端确认。',
+        );
+      } else {
+        setWorkspaceSyncRuntimeOutcome('connected', '云端连接已复用。');
+      }
       return { roomId: settings.unifiedRoomId, applied: 0, repairedFields: [] };
     }
     return await reconnectConfiguredWorkspace(identity, historicalIdentity, shouldContinue);
@@ -707,7 +952,7 @@ function isUnifiedStorageReady(targetRoomId: string): boolean {
 }
 
 async function inspectRoom(roomId: string, label: string): Promise<Record<string, unknown>> {
-  const { room, leave } = createLiveblocksClient().enterRoom(roomId, { initialPresence: {} });
+  const { room, leave } = await openUnifiedWorkspaceStorage(roomId);
   try {
     // getStorage() remains resolved while an existing Room is disconnected and
     // would otherwise expose its stale pre-disconnect cache as "cloud" data.
@@ -1007,7 +1252,7 @@ async function overwriteUnifiedRoomFromBackup(
     if (!shouldContinue()) throw new Error('当前标签页已失去同步领导权，已取消旧连接。');
   };
   assertCurrent();
-  const { room, leave } = createLiveblocksClient().enterRoom(roomId, { initialPresence: {} });
+  const { room, leave } = await openUnifiedWorkspaceStorage(roomId);
   try {
     const { root } = await withTimeout(
       room.getStorage(),
@@ -1016,15 +1261,17 @@ async function overwriteUnifiedRoomFromBackup(
     );
     assertCurrent();
     const fields = workspaceRootFromBackup(backup);
+    const storageFields = encodeWorkspaceStorageFields(fields);
     const currentRoot = materializeWorkspaceEntityRoot(root.toJSON() as Record<string, unknown>);
     const writeId = crypto.randomUUID();
     const entityWrites = buildWorkspaceEntityWrites(currentRoot, fields, writeId);
     const metadata = isJsonRecord(currentRoot.metadata) ? currentRoot.metadata : {};
+    const nextMetadata = workspaceProtocolMetadata(metadata);
     assertCurrent();
     room.batch(() => {
-      for (const [key, value] of Object.entries(fields)) root.set(key, value as Json);
+      for (const [key, value] of Object.entries(storageFields)) root.set(key, value as Json);
       for (const [key, value] of Object.entries(entityWrites)) root.set(key, value as unknown as Json);
-      root.set('metadata', workspaceProtocolMetadata(metadata));
+      root.set('metadata', nextMetadata);
     });
     await waitForRoomStorageSynchronized(room);
   } finally {
@@ -1044,7 +1291,7 @@ async function initializeUnifiedRoomBeforeConnect(
   };
   assertCurrent();
   reportWorkspaceConnectionProgress('正在确认云端工作区结构和初始化状态…', 'initializing');
-  const { room, leave } = createLiveblocksClient().enterRoom(roomId, { initialPresence: {} });
+  const { room, leave } = await openUnifiedWorkspaceStorage(roomId);
   try {
     const { root } = await withTimeout(
       room.getStorage(),
@@ -1069,6 +1316,12 @@ async function initializeUnifiedRoomBeforeConnect(
     );
     const currentMetadata = isJsonRecord(currentRoot.metadata) ? currentRoot.metadata : {};
     const expectedRoot = { ...currentRoot, ...initializationFields };
+    if (currentMetadata.schemaVersion !== WORKSPACE_SCHEMA_VERSION && expectedRoot.groups !== undefined) {
+      // Schema upgrades re-encode the top-level `groups` field with child
+      // references so the legacy full task copies inside group children are
+      // removed from the root LiveObject.
+      initializationFields.groups = expectedRoot.groups;
+    }
     const expectedFields = Object.fromEntries(EXPECTED_KEYS.map((key) => [key, expectedRoot[key]]));
     const needsEntityInitialization = currentMetadata.entityStorageVersion !== WORKSPACE_ENTITY_STORAGE_VERSION
       || currentMetadata.schemaVersion !== WORKSPACE_SCHEMA_VERSION
@@ -1084,10 +1337,12 @@ async function initializeUnifiedRoomBeforeConnect(
       && currentMetadata.schemaVersion === WORKSPACE_SCHEMA_VERSION
       && currentMetadata.writerProtocolVersion === WORKSPACE_WRITER_PROTOCOL_VERSION) return;
     assertCurrent();
+    const storageInitializationFields = encodeWorkspaceStorageFields(initializationFields, expectedRoot.tasks);
+    const nextMetadata = workspaceProtocolMetadata(currentMetadata);
     room.batch(() => {
-      for (const [key, value] of Object.entries(initializationFields)) root.set(key, value as Json);
+      for (const [key, value] of Object.entries(storageInitializationFields)) root.set(key, value as Json);
       for (const [key, value] of Object.entries(entityWrites)) root.set(key, value as unknown as Json);
-      root.set('metadata', workspaceProtocolMetadata(currentMetadata));
+      root.set('metadata', nextMetadata);
     });
     await waitForRoomStorageSynchronized(room);
     assertCurrent();
@@ -1316,13 +1571,40 @@ export async function inspectLegacyWorkspace(roomCode: string): Promise<LegacyWo
   return await inspectLegacyWorkspaceWithBase(roomCode, createWorkspaceBackup());
 }
 
-async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflict: boolean }> {
-  const room = useTimelineStore.getState().liveblocks?.room;
-  if (!room || room.getStatus() !== 'connected') return { applied: 0, conflict: false };
+async function flushWorkspaceQueueInternal(): Promise<WorkspaceQueueFlushResult> {
+  const server = activeServerRoom;
+  const room = server ?? useTimelineStore.getState().liveblocks?.room;
+  const assertSameRoom = () => {
+    if (server && (activeServerRoom !== server || server.getStatus() !== 'connected')) {
+      throw new Error('工作区连接已切换，已保留本机待同步修改。');
+    }
+  };
+  if (!room || room.getStatus() !== 'connected') return { applied: 0, conflict: false, skipped: true };
   const { root } = await room.getStorage();
+  assertSameRoom();
+  const assertWritableRoot = (snapshot: Record<string, unknown>) => {
+    assertSameRoom();
+    assertWorkspaceSchemaSupported(snapshot, WORKSPACE_SCHEMA_VERSION);
+    workspaceProtocolMetadata(isJsonRecord(snapshot.metadata) ? snapshot.metadata : {});
+  };
+  const buildQueueEntityWrites = (
+    before: Record<string, unknown>,
+    fields: Record<string, unknown>,
+    revision: string,
+    writtenAt?: string,
+  ) => {
+    const metadata = isJsonRecord(before.metadata) ? before.metadata : {};
+    const writes = buildWorkspaceEntityWrites(before, fields, revision, writtenAt);
+    if (metadata.entityStorageVersion === WORKSPACE_ENTITY_STORAGE_VERSION) return writes;
+    // The first sidecar for a field must include its unchanged entities too.
+    // Once the protocol metadata is written, the sidecar is authoritative.
+    return { ...buildWorkspaceEntityInitializationWrites(fields, revision), ...writes };
+  };
+  assertWritableRoot(root.toJSON() as Record<string, unknown>);
   let timelineRepairBlocked = false;
   const uploadTimelineRepair = async (upload: TimelineBlocksRepairUpload): Promise<void> => {
     const rawBefore = root.toJSON() as Record<string, unknown>;
+    assertWritableRoot(rawBefore);
     const currentBefore = materializeWorkspaceEntityRoot(rawBefore);
     const repairFields = upload.fields;
     const currentIsBase = workspaceValuesEqual(currentBefore.tasks, upload.baseFields.tasks)
@@ -1334,11 +1616,14 @@ async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflic
     }
 
     const repairRevision = 'schema8-repair:' + upload.repairId;
-    const entityWrites = buildWorkspaceEntityWrites(currentBefore, repairFields, repairRevision);
+    const entityWrites = buildQueueEntityWrites(currentBefore, repairFields, repairRevision);
     const remoteMetadata = isJsonRecord(currentBefore.metadata) ? currentBefore.metadata : {};
     room.batch(() => {
       root.set('tasks', repairFields.tasks as unknown as Json);
-      root.set('groups', repairFields.groups as unknown as Json);
+      root.set(
+        'groups',
+        encodeWorkspaceGroupsForStorage(repairFields.groups, repairFields.tasks) as unknown as Json,
+      );
       for (const [key, value] of Object.entries(entityWrites)) root.set(key, value as unknown as Json);
       root.set('metadata', workspaceProtocolMetadata({
         ...remoteMetadata,
@@ -1379,33 +1664,38 @@ async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflic
     for (const upload of pendingRepairUploads) await uploadTimelineRepair(upload);
 
     const localBeforeRepair = createWorkspaceBackup();
-    const diagnosticPlan = await createTimelineBlocksRepairPlan(localBeforeRepair);
-    if (timelineBlocksNeedRepair(diagnosticPlan)) {
-      const rawRemoteBeforeRepair = root.toJSON() as Record<string, unknown>;
-      const remoteBeforeRepair = materializeWorkspaceEntityRoot(rawRemoteBeforeRepair);
-      const remoteMatchesSource = (
-        (!Object.prototype.hasOwnProperty.call(remoteBeforeRepair, 'tasks')
-          || workspaceValuesEqual(remoteBeforeRepair.tasks, localBeforeRepair.timeline.tasks))
-        && (!Object.prototype.hasOwnProperty.call(remoteBeforeRepair, 'groups')
-          || workspaceValuesEqual(remoteBeforeRepair.groups, localBeforeRepair.timeline.groups))
-      );
-      if (!remoteMatchesSource) {
-        throw new Error('timeline.blocks 修复源与云端当前值不同，已暂停该字段并保留双方数据。');
+    // The full repair plan hashes every block sequentially. Only build it when
+    // the cheap structural screen detects a missing/duplicate block id;
+    // otherwise every single flush would pay seconds of hashing for nothing.
+    if (timelineBlocksHaveStructuralIssue(localBeforeRepair)) {
+      const diagnosticPlan = await createTimelineBlocksRepairPlan(localBeforeRepair);
+      if (timelineBlocksNeedRepair(diagnosticPlan)) {
+        const rawRemoteBeforeRepair = root.toJSON() as Record<string, unknown>;
+        const remoteBeforeRepair = materializeWorkspaceEntityRoot(rawRemoteBeforeRepair);
+        const remoteMatchesSource = (
+          (!Object.prototype.hasOwnProperty.call(remoteBeforeRepair, 'tasks')
+            || workspaceValuesEqual(remoteBeforeRepair.tasks, localBeforeRepair.timeline.tasks))
+          && (!Object.prototype.hasOwnProperty.call(remoteBeforeRepair, 'groups')
+            || workspaceValuesEqual(remoteBeforeRepair.groups, localBeforeRepair.timeline.groups))
+        );
+        if (!remoteMatchesSource) {
+          throw new Error('timeline.blocks 修复源与云端当前值不同，已暂停该字段并保留双方数据。');
+        }
+        const prepared = await prepareTimelineBlocksRepair({
+          workspaceId: room.id,
+          local: localBeforeRepair,
+          remoteRoot: rawRemoteBeforeRepair,
+        });
+        const repaired = await executePreparedTimelineBlocksRepair(localBeforeRepair, prepared);
+        await uploadTimelineRepair(await readTimelineBlocksRepairUpload(repaired.plan.repairId));
       }
-      const prepared = await prepareTimelineBlocksRepair({
-        workspaceId: room.id,
-        local: localBeforeRepair,
-        remoteRoot: rawRemoteBeforeRepair,
-      });
-      const repaired = await executePreparedTimelineBlocksRepair(localBeforeRepair, prepared);
-      await uploadTimelineRepair(await readTimelineBlocksRepairUpload(repaired.plan.repairId));
     }
   } catch (error) {
     timelineRepairBlocked = true;
     console.warn('[workspace-repair] timeline.blocks 修复暂停：', error);
   }
   let recoveredApplied = 0;
-  const activeConflicts = (await listWorkspaceConflicts()).filter((conflict) => conflict.status !== 'resolved');
+  const activeConflicts = (await listWorkspaceConflicts()).filter(isActiveWorkspaceConflict);
   for (const conflict of activeConflicts) {
     const conflictKeys = Object.keys(conflict.pending.fields) as WorkspaceStorageField[];
     if (conflictKeys.some((key) =>
@@ -1414,6 +1704,7 @@ async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflic
       continue;
     }
     const currentRemote = materializeWorkspaceEntityRoot(root.toJSON() as Record<string, unknown>);
+    assertWritableRoot(currentRemote);
     const currentMetadata = isJsonRecord(currentRemote.metadata) ? currentRemote.metadata : {};
     const resolved = await mergeWorkspaceFieldChangesDetailed(
       conflict.pending.fields,
@@ -1434,9 +1725,8 @@ async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflic
     );
     await persistWorkspaceAlternates(alternateRecords);
     const recoveryIds = alternateRecords.map((record) => record.recoveryId);
-    const submittedHash = await hashWorkspaceValue(resolved.fields);
     const resolutionRevision = 'schema8-auto-resolution:' + conflict.id;
-    const entityWrites = buildWorkspaceEntityWrites(
+    const entityWrites = buildQueueEntityWrites(
       currentRemote,
       resolved.fields,
       resolutionRevision,
@@ -1450,8 +1740,9 @@ async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflic
     )) {
       throw new Error('旧冲突裁决期间云端已变化，已保留原冲突记录等待重试。');
     }
+    const storageResolvedFields = encodeWorkspaceStorageFields(resolved.fields, currentRemote.tasks);
     room.batch(() => {
-      for (const [key, value] of Object.entries(resolved.fields)) root.set(key, value as Json);
+      for (const [key, value] of Object.entries(storageResolvedFields)) root.set(key, value as Json);
       for (const [key, value] of Object.entries(entityWrites)) root.set(key, value as unknown as Json);
       root.set('metadata', workspaceProtocolMetadata({
         ...currentMetadata,
@@ -1463,7 +1754,6 @@ async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflic
     const confirmedMetadata = isJsonRecord(confirmed.metadata) ? confirmed.metadata : {};
     const confirmedFields = Object.fromEntries(conflictKeys.map((key) => [key, confirmed[key]]));
     if (!conflictKeys.every((key) => workspaceValuesEqual(confirmed[key], resolved.fields[key]))
-      || await hashWorkspaceValue(confirmedFields) !== submittedHash
       || confirmedMetadata.queueRevision !== resolutionRevision
       || !await verifyWorkspaceAlternatesPersisted(recoveryIds)) {
       throw new Error('旧冲突自动归档未能通过云端回读，已保留原冲突记录。');
@@ -1485,7 +1775,7 @@ async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflic
     recoveredApplied += conflictKeys.length;
   }
   const unresolvedActiveConflict = (await listWorkspaceConflicts())
-    .some((conflict) => conflict.status !== 'resolved');
+    .some(isActiveWorkspaceConflict);
 
   const pending = await readPendingWorkspaceSync();
   if (!pending) {
@@ -1584,6 +1874,20 @@ async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflic
   merged.alternates = merged.alternates.filter((alternate) =>
     !forcedKeys.has(alternate.path.split(/[.[]/, 1)[0] as WorkspaceStorageField));
   if (flushKeys.length === 0) {
+    // Every pending field was withheld this round. A transient timeline repair
+    // pause (or other non-baseline gate) is not a broken queue: keep the
+    // pending revision intact and report conflict so the next flush retries.
+    // Only fields that genuinely lack a restorable baseline raise the
+    // actionable missing-base error.
+    const blockedWithoutRepair = new Set<WorkspaceStorageField>([
+      ...legacyConflictFields
+        .filter((path) => !parseWorkspaceConflictPath(path).entityId)
+        .map((path) => path.split(/[.[]/, 1)[0] as WorkspaceStorageField),
+      ...(metadataConflict ? fieldsWithoutBaseline : []),
+    ].filter((key) => !forcedKeys.has(key)));
+    if (pendingKeys.every((key) => !blockedWithoutRepair.has(key))) {
+      return { applied: recoveredApplied, conflict: true };
+    }
     throw new Error('同步暂停：旧队列缺少可恢复的完整 base，已保留原队列且未覆盖云端。');
   }
 
@@ -1615,25 +1919,36 @@ async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflic
   );
   await persistWorkspaceAlternates(alternateRecords);
   const recoveryIds = alternateRecords.map((record) => record.recoveryId);
-  const submittedHash = await hashWorkspaceValue(merged.fields);
-  const entityWrites = buildWorkspaceEntityWrites(
+  const entityWrites = buildQueueEntityWrites(
     rootJson,
     merged.fields,
     queueRevision,
     pending.updatedAt,
   );
+  // Tombstones older than the retention window are no longer needed: an
+  // offline device converges through the three-way merge instead of relying on
+  // them. Collects at most a bounded batch per flush so the batch stays small.
+  const tombstoneCutoff = new Date(Date.now() - WORKSPACE_ENTITY_TOMBSTONE_RETENTION_MS).toISOString();
+  const staleTombstoneKeys = collectStaleWorkspaceEntityTombstones(rootJson, tombstoneCutoff);
   // Finish every asynchronous preparation before the final queue/root checks.
   // Keep journaling enabled while awaiting so newer user edits remain durable.
   const latest = await readPendingWorkspaceSync();
   if (!latest) return { applied: 0, conflict: false };
+  const rawRootSnapshot = root.toJSON() as Record<string, unknown>;
+  assertSameRoom();
   if (getPendingWorkspaceSyncToken(latest) !== queueRevision
     || hasWorkspaceFieldSnapshotChanged(rootJson,
-      materializeWorkspaceEntityRoot(root.toJSON() as Record<string, unknown>), [...pendingKeys, 'metadata'])) {
+      materializeWorkspaceEntityRoot(rawRootSnapshot), [...pendingKeys, 'metadata'])) {
     deferWorkspaceQueueFlush();
     return { applied: 0, conflict: false };
   }
+  const storageFields = encodeWorkspaceStorageFields(merged.fields, rootJson.tasks);
+  // Fail fast with an actionable message instead of writing a batch the room
+  // cannot accept (which would hang on confirmation).
+    if (!server) assertWorkspaceBatchFitsCapacity(rawRootSnapshot, storageFields, entityWrites, staleTombstoneKeys);
   // No await between checking the root and entering the synchronous batch.
   setWorkspaceQueueSuppressed(true);
+  const confirmed: { snapshot: Record<string, unknown> | null } = { snapshot: null };
   try {
     // The local queue is the last durable copy of offline edits. Keep it until
     // Liveblocks confirms that the batch reached the cloud; a disconnect or
@@ -1641,27 +1956,34 @@ async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflic
     let queueAdvancedDuringConfirmation = false;
     await commitWorkspaceQueueRevisionSafely({
       apply: () => room.batch(() => {
-        for (const [key, value] of Object.entries(merged.fields)) root.set(key, value as Json);
+        for (const [key, value] of Object.entries(storageFields)) root.set(key, value as Json);
         for (const [key, value] of Object.entries(entityWrites)) root.set(key, value as unknown as Json);
+        for (const key of staleTombstoneKeys) {
+          if (!Object.prototype.hasOwnProperty.call(entityWrites, key)) root.delete(key);
+        }
         root.set('metadata', workspaceProtocolMetadata({
           ...metadata,
           updatedAt: pending.updatedAt,
           deviceId: pending.deviceId,
           queueRevision,
+          ...(staleTombstoneKeys.length > 0 ? { entityTombstoneGcAt: new Date().toISOString() } : {}),
         }));
       }),
       confirm: async () => {
         await waitForRoomStorageSynchronized(room);
+        assertSameRoom();
         const confirmedRaw = root.toJSON() as Record<string, unknown>;
-        const confirmed = materializeWorkspaceEntityRoot(confirmedRaw);
-        const confirmedMetadata = confirmed.metadata && typeof confirmed.metadata === 'object'
-          ? confirmed.metadata as Record<string, unknown>
+        confirmed.snapshot = confirmedRaw;
+        const confirmedMaterialized = materializeWorkspaceEntityRoot(confirmedRaw);
+        const confirmedMetadata = confirmedMaterialized.metadata && typeof confirmedMaterialized.metadata === 'object'
+          ? confirmedMaterialized.metadata as Record<string, unknown>
           : {};
-        const confirmedFields = Object.fromEntries(flushKeys.map((key) => [key, confirmed[key]]));
+        // Both the raw root value and the materialized entity projection must
+        // equal the submitted fields; that already proves the confirmed values
+        // match, so a second full-payload hash compare is redundant.
         const fieldsConfirmed = workspaceFieldsMatchEntityProjection(confirmedRaw, merged.fields);
         const alternatesConfirmed = await verifyWorkspaceAlternatesPersisted(recoveryIds);
         if (!fieldsConfirmed
-          || await hashWorkspaceValue(confirmedFields) !== submittedHash
           || confirmedMetadata.queueRevision !== queueRevision
           || !alternatesConfirmed) {
           throw new Error('云端在本次提交期间发生变化，已保留本机队列并停止清除，请重试同步。');
@@ -1671,6 +1993,7 @@ async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflic
       // is durably removed. Releasing suppression first lets the Liveblocks
       // echo recreate an identical pending record while IndexedDB is clearing.
       clear: async () => {
+        assertSameRoom();
         // A user edit can land after the last pre-batch read. That newer
         // revision must remain queued, but it is not a failed confirmation of
         // the revision we just wrote. Continue draining it below.
@@ -1706,6 +2029,7 @@ async function flushWorkspaceQueueInternal(): Promise<{ applied: number; conflic
   } finally {
     window.setTimeout(() => setWorkspaceQueueSuppressed(false), 0);
   }
+  if (!server) scheduleWorkspaceStorageUsageCheck(confirmed.snapshot);
   window.dispatchEvent(new CustomEvent(WORKSPACE_QUEUE_EVENT));
   return {
     applied: recoveredApplied + Object.keys(merged.fields).length,
@@ -1783,7 +2107,7 @@ async function migrateLegacyWorkspaceInternal(
 
     // Seed and verify the target before attaching any store to it. If this
     // fails, settings and the pending queue stay intact.
-    const { room: targetRoom, leave } = createLiveblocksClient().enterRoom(targetRoomId, { initialPresence: {} });
+    const { room: targetRoom, leave } = await openUnifiedWorkspaceStorage(targetRoomId);
     try {
       const { root } = await withTimeout(
         targetRoom.getStorage(),
@@ -1810,17 +2134,19 @@ async function migrateLegacyWorkspaceInternal(
         ? {}
         : buildWorkspaceEntityInitializationWrites(fieldsToSeed, crypto.randomUUID());
       assertCurrent();
+      const storageSourceFields = encodeWorkspaceStorageFields(sourceFields);
+      const nextMetadata = workspaceProtocolMetadata({
+        ...metadata,
+        sourceRoomCode: roomCode,
+        migratedAt: new Date().toISOString(),
+        migrationHash: sourceHash,
+      });
       targetRoom.batch(() => {
         if (!targetAlreadyHasData) {
-          for (const [key, value] of Object.entries(sourceFields)) root.set(key, value);
+          for (const [key, value] of Object.entries(storageSourceFields)) root.set(key, value as Json);
         }
         for (const [key, value] of Object.entries(entityWrites)) root.set(key, value as unknown as Json);
-        root.set('metadata', workspaceProtocolMetadata({
-          ...metadata,
-          sourceRoomCode: roomCode,
-          migratedAt: new Date().toISOString(),
-          migrationHash: sourceHash,
-        }));
+        root.set('metadata', nextMetadata);
       });
       await waitForRoomStorageSynchronized(targetRoom);
       assertCurrent();
@@ -1845,7 +2171,7 @@ async function migrateLegacyWorkspaceInternal(
     const connection = await connectUnifiedWorkspace(roomCode, targetRoomId, shouldContinue);
     assertCurrent();
     const target = connection.roomId;
-    const timelineRoom = useTimelineStore.getState().liveblocks?.room;
+    const timelineRoom = activeServerRoom ?? useTimelineStore.getState().liveblocks?.room;
     if (!timelineRoom) throw new Error('统一工作区连接未建立。');
     const { root } = await timelineRoom.getStorage();
     await waitForRoomStorageSynchronized(timelineRoom);

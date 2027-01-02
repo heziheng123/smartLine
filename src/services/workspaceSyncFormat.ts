@@ -44,6 +44,11 @@ export function isJsonRecord(value: unknown): value is Record<string, Json> {
 }
 
 export function workspaceProtocolMetadata(metadata: Record<string, Json>): Record<string, Json> {
+  assertSchemaSupported({ metadata }, WORKSPACE_SCHEMA_VERSION);
+  if (typeof metadata.writerProtocolVersion === 'number'
+    && metadata.writerProtocolVersion > WORKSPACE_WRITER_PROTOCOL_VERSION) {
+    throw new Error('云端工作区需要更新的同步写入协议，请先更新应用。');
+  }
   return {
     ...metadata,
     schemaVersion: WORKSPACE_SCHEMA_VERSION,

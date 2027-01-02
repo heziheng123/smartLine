@@ -44,7 +44,7 @@ async function connect(context: BrowserContext, env: ReviewEnv, cookie: string) 
     startWhiteboardSync(userId);
     createRoot(probe).render(createElement(AuthContext.Provider, {
       value: { enabled: true, status: 'authenticated', userId, async logout() {}, retry() {} },
-    }, createElement(Workspace, { onOpenLegacy() {} })));
+    }, createElement(Workspace, {})));
   }, owner);
   await expect(page.getByTestId('whiteboard-canvas').locator('canvas.interactive')).toBeVisible();
   return page;
@@ -139,6 +139,68 @@ test('two devices sync existing boards and images, merge offline drawings, and k
     await expect.poll(() => readRemote()?.management?.trashedAt).toBeUndefined();
   } finally {
     await Promise.all([desktop.close(), other.close()]);
+    sqlite.close();
+  }
+});
+
+test('revalidates the cloud directory with If-None-Match and still uploads local boards when it is unchanged', async ({ browser, baseURL }) => {
+  const { db, sqlite } = createWhiteboardD1();
+  const env = { SMARTLINE_SESSION_SECRET: 'local-whiteboard-test-session-fixture-long-value', REVIEW_DB: db };
+  const cookie = (await createSessionCookie('12345', 'test', env)).split(';')[0];
+  const context = await browser.newContext({ baseURL, viewport: { width: 1200, height: 850 } });
+  const directoryCalls: Array<{ ifNoneMatch: string | null; status: number }> = [];
+  await context.route(/\/api\/(whiteboards|whiteboard-images)(\/|\?|$)/, async (route) => {
+    const incoming = route.request();
+    const url = new URL(incoming.url());
+    const [, , resource, id] = url.pathname.split('/');
+    const headers = new Headers(incoming.headers());
+    headers.set('Cookie', cookie);
+    headers.set('Origin', url.origin);
+    const request = new Request(url, {
+      method: incoming.method(),
+      headers,
+      body: incoming.postData() ?? undefined,
+    });
+    const put = request.method === 'PUT';
+    const handler = resource === 'whiteboard-images' ? (put ? saveImage : loadImage)
+      : id ? (put ? saveWhiteboard : loadWhiteboard) : listWhiteboards;
+    const response = await handler({ request, env, params: { id } });
+    if (!id && request.method === 'GET') {
+      directoryCalls.push({ ifNoneMatch: incoming.headers()['if-none-match'] ?? null, status: response.status });
+    }
+    await route.fulfill({
+      status: response.status,
+      headers: Object.fromEntries(response.headers),
+      body: response.status === 304 ? undefined : await response.text(),
+    });
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto('/');
+    const outcome = await page.evaluate(async (userId) => {
+      const { saveBoard } = await import('/src/whiteboard/repository.ts');
+      const { syncWhiteboards, whiteboardSyncState } = await import('/src/whiteboard/sync.ts');
+      await syncWhiteboards(userId);
+      await syncWhiteboards(userId);
+      await saveBoard({ id: 'local-directory-board', title: '本地目录测试', updatedAt: Date.now(), scene: { elements: [], files: {} } }, undefined, userId);
+      await syncWhiteboards(userId);
+      await syncWhiteboards(userId);
+      return { state: whiteboardSyncState(userId), cache: localStorage.getItem(`smartline.whiteboards.directory.v1.${userId}`) };
+    }, owner);
+    expect(outcome.state).toBe('synced');
+    expect(directoryCalls.map(({ status }) => status)).toEqual([200, 304, 304, 200]);
+    const initialEtag = directoryCalls[1]!.ifNoneMatch;
+    expect(directoryCalls[0]!.ifNoneMatch).toBeNull();
+    expect(initialEtag).toMatch(/^"[0-9a-f]{64}"$/);
+    expect(directoryCalls[2]!.ifNoneMatch).toBe(initialEtag);
+    expect(directoryCalls[3]!.ifNoneMatch).toBe(initialEtag);
+    const cache = JSON.parse(outcome.cache ?? '{}') as { etag?: string; entries?: unknown };
+    expect(cache.etag).toMatch(/^"[0-9a-f]{64}"$/);
+    expect(cache.etag).not.toBe(initialEtag);
+    expect(cache.entries).toEqual([['local-directory-board', expect.any(String)]]);
+    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM whiteboard_objects WHERE kind = 'board'").get()?.count).toBe(1);
+  } finally {
+    await context.close();
     sqlite.close();
   }
 });

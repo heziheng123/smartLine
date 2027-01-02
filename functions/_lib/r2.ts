@@ -16,7 +16,7 @@ export interface SmartLineR2Bucket {
   get(key: string): Promise<R2StoredObject | null>;
   delete(key: string): Promise<void>;
   list?(options: { prefix: string; cursor?: string }): Promise<{
-    objects: Array<{ key: string }>;
+    objects: Array<{ key: string; uploaded?: Date }>;
     truncated: boolean;
     cursor?: string;
   }>;

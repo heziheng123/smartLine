@@ -32,13 +32,43 @@ export function whiteboardHeaders(etag?: string): HeadersInit {
   };
 }
 
-export async function listWhiteboardObjects({ db, owner }: WhiteboardAccess, cursor = '') {
+export type WhiteboardDirectoryListing =
+  | { notModified: true; etag: string }
+  | { notModified: false; entries: Array<{ id: string; etag: string }>; cursor?: string; etag?: string };
+
+async function directoryEtag(entries: Array<{ id: string; etag: string }>): Promise<string> {
+  const data = new TextEncoder().encode(entries.map(({ id, etag }) => `${id}\u0000${etag}\n`).join(''));
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return `"${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')}"`;
+}
+
+function matchesIfNoneMatch(header: string | null | undefined, etag: string): boolean {
+  if (!header) return false;
+  return header.split(',').some((candidate) => {
+    const value = candidate.trim();
+    return value === '*' || value.replace(/^W\//, '') === etag;
+  });
+}
+
+export async function listWhiteboardObjects({ db, owner }: WhiteboardAccess, cursor = '',
+  ifNoneMatch?: string | null): Promise<WhiteboardDirectoryListing> {
   const pageSize = 100;
+  if (cursor) {
+    const { results } = await db.prepare(
+      "SELECT object_id AS id, etag FROM whiteboard_objects WHERE user_id = ? AND kind = 'board' AND object_id > ? ORDER BY object_id LIMIT ?",
+    ).bind(owner, cursor, pageSize + 1).all<{ id: string; etag: string }>();
+    const entries = results.slice(0, pageSize);
+    return { notModified: false, entries, cursor: results.length > pageSize ? entries[pageSize - 1]?.id : undefined };
+  }
+  // The first page carries a digest of the whole directory so a client can
+  // revalidate every board at once with a single conditional request.
   const { results } = await db.prepare(
-    "SELECT object_id AS id, etag FROM whiteboard_objects WHERE user_id = ? AND kind = 'board' AND object_id > ? ORDER BY object_id LIMIT ?",
-  ).bind(owner, cursor, pageSize + 1).all<{ id: string; etag: string }>();
+    "SELECT object_id AS id, etag FROM whiteboard_objects WHERE user_id = ? AND kind = 'board' ORDER BY object_id",
+  ).bind(owner).all<{ id: string; etag: string }>();
+  const etag = await directoryEtag(results);
+  if (matchesIfNoneMatch(ifNoneMatch, etag)) return { notModified: true, etag };
   const entries = results.slice(0, pageSize);
-  return { entries, cursor: results.length > pageSize ? entries[pageSize - 1]?.id : undefined };
+  return { notModified: false, entries, cursor: results.length > pageSize ? entries[pageSize - 1]?.id : undefined, etag };
 }
 
 export async function readWhiteboardObject({ db, owner }: WhiteboardAccess, kind: ObjectKind, id: string, cachedEtag?: string | null) {
