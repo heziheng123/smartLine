@@ -1,4 +1,5 @@
 import { generateNKeysBetween } from 'fractional-indexing';
+import { sha256Hex } from './platform';
 
 export interface BoardElement {
   id: string;
@@ -159,6 +160,5 @@ export function mergeBoardContent<File>(
 
 export async function imageContentKey(image: BoardImage): Promise<string> {
   const data = new TextEncoder().encode(JSON.stringify(image));
-  const hash = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return sha256Hex(data);
 }

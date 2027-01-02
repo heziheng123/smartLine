@@ -10,7 +10,8 @@ import {
   boardIsOpenable, changeBoardManagement, duplicateBoard, fromBoardContent, getBoard, getRecentBoardId,
   listBoards, rememberBoard, renameBoard, saveBoard, subscribeToBoards, type BoardSummary, type BoardVersion, type Whiteboard,
 } from './repository';
-import { subscribeToWhiteboardSync, syncWhiteboards, whiteboardSyncState } from './sync';
+import { subscribeToWhiteboardSync, syncWhiteboards, whiteboardSyncDiagnostic, whiteboardSyncState } from './sync';
+import { randomUUID } from './platform';
 import { templateScene, whiteboardTemplates } from './templates';
 import styles from './WhiteboardWorkspace.module.css';
 
@@ -38,6 +39,7 @@ export default function WhiteboardWorkspace({ onCanvasChange }: { onCanvasChange
 
 function Workspace({ owner, onCanvasChange }: { owner?: string; onCanvasChange?: (open: boolean) => void }) {
   const syncStatus = useSyncExternalStore(subscribeToWhiteboardSync, () => owner ? whiteboardSyncState(owner) : null);
+  const syncDiagnostic = useSyncExternalStore(subscribeToWhiteboardSync, () => owner ? whiteboardSyncDiagnostic(owner) : null);
   const phone = usePhoneLayout();
   const [boards, setBoards] = useState<BoardSummary[]>([]);
   const [board, setBoard] = useState<Whiteboard | null>(null);
@@ -102,7 +104,7 @@ function Workspace({ owner, onCanvasChange }: { owner?: string; onCanvasChange?:
   }, [showBoard]);
 
   const createBoard = useCallback(async (title = untitledBoard, scene: Whiteboard['scene'] = { elements: [], appState: {}, files: {} }) => saveBoard({
-    id: crypto.randomUUID(), title, updatedAt: Date.now(), scene,
+    id: randomUUID(), title, updatedAt: Date.now(), scene,
   }, undefined, owner), [owner]);
 
   useEffect(() => {
@@ -128,6 +130,12 @@ function Workspace({ owner, onCanvasChange }: { owner?: string; onCanvasChange?:
         let summaries = await listBoards(owner);
         if (!summaries.length && owner) {
           await syncWhiteboards(owner);
+          summaries = await listBoards(owner);
+        } else if (owner) {
+          // Devices that already hold older boards (a tablet opened long ago) used to
+          // wait for the 15s heartbeat before pulling changes. Pull once now, but do
+          // not block the library forever if the network or a large image is slow.
+          await Promise.race([syncWhiteboards(owner), new Promise<void>((resolve) => setTimeout(resolve, 5000))]);
           summaries = await listBoards(owner);
         }
         if (cancelled) return;
@@ -250,8 +258,9 @@ function Workspace({ owner, onCanvasChange }: { owner?: string; onCanvasChange?:
   }
 
   const showIncoming = incoming && !interacting;
+  const failureLabel = syncDiagnostic ? `白板同步失败：${syncDiagnostic.message}` : '白板同步失败，将自动重试';
   const cloudLabel = !owner ? '仅保存在本机' : syncStatus === 'offline' ? '白板等待联网' : confirmed ? '白板已同步'
-    : syncStatus === 'syncing' ? '正在同步白板…' : syncStatus === 'error' ? '白板同步失败，将自动重试' : '等待同步到云端';
+    : syncStatus === 'syncing' ? '正在同步白板…' : syncStatus === 'error' ? failureLabel : '等待同步到云端';
 
   if (phone) {
     if (canvasOpen && board) {
@@ -265,7 +274,8 @@ function Workspace({ owner, onCanvasChange }: { owner?: string; onCanvasChange?:
       <WhiteboardMobileLibrary boards={boards} owner={owner} openedAt={openedAt} activeId={lastBoardId}
         busy={busy} loading={busy && !boards.length} error={error}
         syncLabel={syncStatus === 'offline' ? '离线，仅保存在本机' : syncStatus === 'syncing' ? '正在同步…'
-          : syncStatus === 'error' ? '同步失败，将自动重试' : syncStatus === 'synced' ? '已同步到云端' : '仅保存在本机'}
+          : syncStatus === 'error' ? (syncDiagnostic ? `同步失败：${syncDiagnostic.message}` : '同步失败，将自动重试')
+            : syncStatus === 'synced' ? '已同步到云端' : '仅保存在本机'}
         onOpen={(id) => void open(id)} onNew={() => void open()} onBuiltIn={(index) => void openTemplate(index)}
         onDuplicate={(item) => void copy(item)} onChange={(item, patch) => void manage(item, patch)}
         onRename={(item, title) => void rename(item, title)} onSync={() => void syncNow()}

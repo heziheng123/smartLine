@@ -1,6 +1,7 @@
 import localforage from 'localforage';
 import type { ExcalidrawInitialDataState } from '@excalidraw/excalidraw/types';
 import { boardContentIsEqual, boardIdIsValid, imageIsValid, mergeBoardContent, parseBoard, type BoardContent, type BoardManagement, type CloudBoard } from './model';
+import { randomUUID, sha256Hex, withBrowserLock } from './platform';
 
 export interface BoardSummary {
   id: string;
@@ -131,9 +132,7 @@ export function subscribeToBoards(listener: (source: 'local' | 'cloud') => void)
 }
 
 function write<T>(operation: () => Promise<T>, source: 'local' | 'cloud' = 'local'): Promise<T> {
-  const work = writes.then(() => typeof navigator !== 'undefined' && navigator.locks
-    ? navigator.locks.request('smart-line-whiteboards', operation)
-    : operation());
+  const work = writes.then(() => withBrowserLock('smart-line-whiteboards', operation));
   writes = work.catch(() => undefined);
   void work.then(() => listeners.forEach((listener) => listener(source)), () => undefined);
   return work;
@@ -167,16 +166,16 @@ export function fromBoardContent(content: BoardContent): Whiteboard {
 
 const accessible = (board: { ownerId?: string }, owner: string | undefined) => !board.ownerId || board.ownerId === owner;
 
-function makeCopy(board: Whiteboard, id = crypto.randomUUID() as string): Whiteboard {
+function makeCopy(board: Whiteboard, id = randomUUID() as string): Whiteboard {
   return { ...board, id, title: `${board.title.slice(0, 105)}（冲突副本）`, cloud: undefined, management: { conflictAt: Date.now() },
-    updatedAt: Date.now(), revision: crypto.randomUUID() };
+    updatedAt: Date.now(), revision: randomUUID() };
 }
 
 export function saveBoard(board: Whiteboard, base?: Whiteboard, owner = account): Promise<Whiteboard> {
   return write(async () => {
     const current = await readBoard(board.id);
     if (current && !accessible(current, owner)) throw new Error('白板属于另一个账号。');
-    let next: Whiteboard = { ...board, ownerId: owner ?? current?.ownerId, cloud: current?.cloud, revision: crypto.randomUUID() };
+    let next: Whiteboard = { ...board, ownerId: owner ?? current?.ownerId, cloud: current?.cloud, revision: randomUUID() };
     const staged: Whiteboard[] = [];
     if (base && current && base.revision !== current.revision) {
       const merged = mergeBoardContent(toBoardContent(base), toBoardContent(board), toBoardContent(current));
@@ -199,7 +198,7 @@ export function changeBoardManagement(id: string, patch: Partial<BoardManagement
     const current = await readBoard(id);
     if (!current || !accessible(current, owner)) throw new Error('白板不存在。');
     const management = Object.fromEntries(Object.entries({ ...current.management, ...patch }).filter(([, value]) => value !== undefined));
-    const next = { ...current, management, revision: crypto.randomUUID(), updatedAt: Date.now() };
+    const next = { ...current, management, revision: randomUUID(), updatedAt: Date.now() };
     await writeBoards([next]);
     return next;
   });
@@ -210,14 +209,14 @@ export function renameBoard(id: string, title: string, owner = account): Promise
     const current = await readBoard(id);
     if (!current || !accessible(current, owner)) throw new Error('白板不存在。');
     const next = { ...current, title: title.trim().slice(0, 120) || '未命名白板',
-      revision: crypto.randomUUID(), updatedAt: Date.now() };
+      revision: randomUUID(), updatedAt: Date.now() };
     await writeBoards([next]);
     return next;
   });
 }
 
 export function duplicateBoard(board: Whiteboard, title: string, template: boolean, owner = account): Promise<Whiteboard> {
-  return saveBoard({ id: crypto.randomUUID(), title: title.trim().slice(0, 120) || '未命名白板',
+  return saveBoard({ id: randomUUID(), title: title.trim().slice(0, 120) || '未命名白板',
     scene: board.scene, updatedAt: Date.now(), ...(template && { management: { template: true } }) }, undefined, owner);
 }
 
@@ -241,7 +240,7 @@ async function rememberVersion(board: Whiteboard, label?: string): Promise<Board
   // Keep one recovery point per five minutes of editing and skip identical snapshots.
   if (automatic && (!snapshot.elements.length || (latestAuto && now - latestAuto.createdAt < 300_000)
     || (versions[0] && boardContentIsEqual(versions[0].board, snapshot)))) return undefined;
-  const version = { id: crypto.randomUUID(), label: label || '自动保存', createdAt: now, automatic, board: snapshot };
+  const version = { id: randomUUID(), label: label || '自动保存', createdAt: now, automatic, board: snapshot };
   let autoCount = 0;
   await historyStorage.setItem(board.id, [version, ...versions].filter((item) => !item.automatic || ++autoCount <= 8));
   return version;
@@ -271,7 +270,7 @@ export function applyCloudBoard(owner: string, observed: Whiteboard | null, boar
       const copy = makeCopy({ ...current, ownerId: owner }, `conflict-${current.revision ?? current.id}`);
       if (!(await readBoard(copy.id))) staged.push(copy);
     }
-    const revision = crypto.randomUUID();
+    const revision = randomUUID();
     await writeBoards([...staged, { ...board, ownerId: owner, revision,
       cloud: { ...cloud, confirmedRevision: confirmed ? revision : undefined } }]);
     if (current && !boardContentIsEqual(toBoardContent(current), toBoardContent(board))) {
@@ -354,12 +353,12 @@ export async function restoreWhiteboardBackup(backup: WhiteboardBackup, owner = 
     const staged: Whiteboard[] = [];
     for (const content of backup.boards) {
       const current = await readBoard(content.id);
-      const board = { ...fromBoardContent(content), ownerId: owner, revision: crypto.randomUUID() };
+      const board = { ...fromBoardContent(content), ownerId: owner, revision: randomUUID() };
       if (!current) staged.push(board);
       else if (!accessible(current, owner) || !boardContentIsEqual(toBoardContent(current), content)) {
         const data = new TextEncoder().encode(JSON.stringify({ owner, content }));
-        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
-        const copyId = `restore-${Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+        const digest = await sha256Hex(data);
+        const copyId = `restore-${digest}`;
         if (!await readBoard(copyId)) staged.push(makeCopy(board, copyId));
       }
     }

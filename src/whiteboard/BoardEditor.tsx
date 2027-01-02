@@ -10,6 +10,7 @@ import {
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { Dialog } from '@/design/dialogs/Dialog';
 import { boardContentIsEqual } from './model';
+import { randomUUID } from './platform';
 import { fromBoardContent, listBoardVersions, saveBoard, saveBoardVersion, toBoardContent, type BoardVersion, type Whiteboard } from './repository';
 import { MobileRow, MobileSheet, VersionThumb } from './WhiteboardMobile';
 import styles from './WhiteboardWorkspace.module.css';
@@ -397,7 +398,7 @@ export function BoardEditor({ board, owner, onSaved, onInteraction, onRestoreVer
         const fit = Math.min(1, (state.width * 0.72) / zoom / canvas.width, (state.height * 0.58) / zoom / canvas.height);
         const width = canvas.width * fit;
         const height = canvas.height * fit;
-        const fileId = crypto.randomUUID() as BinaryFileData['id'];
+        const fileId = randomUUID() as BinaryFileData['id'];
         api.addFiles([{ id: fileId, mimeType: 'image/png', dataURL: dataURL as DataURL, created: Date.now() }]);
         const [element] = convertToExcalidrawElements([{
           type: 'image', x: centerX - width / 2, y: centerY - height / 2, width, height, fileId,
